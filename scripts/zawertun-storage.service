@@ -1,0 +1,13 @@
+[Unit]
+Description=Zawertun bounded storage broker
+Before=docker.service
+After=local-fs.target
+[Service]
+Type=simple
+ExecStartPre=/opt/zawertun-host/scripts/network-guard.sh
+ExecStartPre=/usr/bin/python3 /opt/zawertun-host/scripts/storage.py --restore
+ExecStart=/usr/bin/python3 /opt/zawertun-host/scripts/storage.py
+Restart=on-failure
+UMask=0077
+[Install]
+WantedBy=multi-user.target

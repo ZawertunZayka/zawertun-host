@@ -1,0 +1,36 @@
+pid /tmp/nginx.pid;
+worker_processes 1;
+error_log /dev/stderr;
+events { worker_connections 32; }
+http {
+  include /etc/nginx/mime.types;
+  access_log /dev/stdout;
+  map $http_cookie $net2ftp_cookie {
+    default "";
+    "~*(?:^|;\\s*)ZHNet2Ftp=([^;]+)" "ZHNet2Ftp=$1";
+  }
+  server {
+    listen __INGRESS_IP__:8080;
+    server_name _;
+    location = /_net2ftp/__PROJECT_ID__ { return 308 /_net2ftp/__PROJECT_ID__/; }
+    location ^~ /_net2ftp/__PROJECT_ID__/ {
+      rewrite ^/_net2ftp/__PROJECT_ID__/(.*)$ /$1 break;
+      resolver 127.0.0.11 valid=10s ipv6=off;
+      set $net2ftp_upstream net2ftp;
+      proxy_pass http://$net2ftp_upstream:8080;
+      proxy_http_version 1.1;
+      proxy_set_header Host $http_host;
+      proxy_set_header Cookie $net2ftp_cookie;
+      proxy_set_header Authorization "";
+      proxy_set_header Origin "";
+      proxy_set_header X-Forwarded-For "";
+      proxy_set_header X-Forwarded-Host "";
+      proxy_set_header X-Forwarded-Proto https;
+      proxy_set_header X-Forwarded-Prefix /_net2ftp/__PROJECT_ID__;
+      proxy_set_header X-ZH-Project "";
+      proxy_redirect ~^(/.*)$ /_net2ftp/__PROJECT_ID__$1;
+      proxy_read_timeout 60s;
+    }
+    location / { return 404; }
+  }
+}

@@ -1,0 +1,301 @@
+#!/usr/bin/env python3
+"""Narrow root-owned UNIX service: bounded filesystems; fd-relative file operations."""
+import os, pathlib, json, uuid, stat, base64, subprocess, socketserver, http.server, sys, shutil, zipfile, urllib.parse
+BASE=pathlib.Path('/opt/zawertun-host/data')
+MAX=20*1024*1024
+STATIC_MIME={'.html':'text/html; charset=utf-8','.htm':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'application/javascript; charset=utf-8','.mjs':'application/javascript; charset=utf-8','.json':'application/json; charset=utf-8','.txt':'text/plain; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.gif':'image/gif','.webp':'image/webp','.ico':'image/vnd.microsoft.icon','.woff':'font/woff','.woff2':'font/woff2'}
+
+def parts(s):
+ if not isinstance(s,str) or len(s)>1024 or s.startswith('/') or '\\' in s or '\0' in s or any(x in ('.','..') for x in s.split('/')): raise ValueError('Invalid path')
+ return [x for x in s.split('/') if x]
+
+def open_static_file(root,request_path):
+ decoded=urllib.parse.unquote(request_path,errors='strict')
+ trailing=decoded.endswith('/')
+ names=parts(decoded.rstrip('/')) if decoded else []
+ current=os.open(root,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+ try:
+  if not names:
+   name='index.html'
+   result=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=current)
+  else:
+   result=None
+   for index,name in enumerate(names):
+    last=index==len(names)-1
+    flags=os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK
+    if not last or trailing: flags|=os.O_DIRECTORY
+    child=os.open(name,flags,dir_fd=current)
+    try:
+     info=os.fstat(child)
+     if stat.S_ISDIR(info.st_mode):
+      os.close(current);current=child;child=-1
+      if last:
+       result=os.open('index.html',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=current)
+     elif last and stat.S_ISREG(info.st_mode):
+      result=child;child=-1
+     else: raise ValueError('Static path is not a regular file')
+    finally:
+     if child>=0: os.close(child)
+   if result is None: raise ValueError('Static file not found')
+  info=os.fstat(result)
+  if not stat.S_ISREG(info.st_mode) or info.st_size>MAX:
+   os.close(result);raise ValueError('Static file is not a bounded regular file')
+  suffix=pathlib.PurePosixPath(names[-1] if names else 'index.html').suffix.lower()
+  return result,STATIC_MIME.get(suffix,'application/octet-stream'),info.st_size
+ finally: os.close(current)
+
+def parent(root,p):
+ xs=parts(p)
+ if not xs: raise ValueError('Root operation forbidden')
+ fd=os.open(root,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+ try:
+  for x in xs[:-1]:
+   nxt=os.open(x,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fd);os.close(fd);fd=nxt
+  return fd,xs[-1]
+ except: os.close(fd); raise
+
+def child_dir(fd,name,owner=1000):
+ mode=0o700 if owner!=1000 else 0o755
+ try: os.mkdir(name,mode,dir_fd=fd)
+ except FileExistsError: pass
+ nxt=os.open(name,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fd)
+ if os.geteuid()==0:
+  os.fchown(nxt,owner,owner);os.chmod(name,mode,dir_fd=fd,follow_symlinks=False)
+ return nxt
+
+def clean_entry(fd,name):
+ try: info=os.stat(name,dir_fd=fd,follow_symlinks=False)
+ except FileNotFoundError: return
+ if stat.S_ISDIR(info.st_mode):
+  child=os.open(name,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fd)
+  try:
+   for item in os.listdir(child): clean_entry(child,item)
+  finally: os.close(child)
+  os.rmdir(name,dir_fd=fd)
+ else: os.unlink(name,dir_fd=fd)
+
+def extract_zip(root,p,owner=1000):
+ fd,name=parent(root,p);tmp='.extract-'+uuid.uuid4().hex
+ try:
+  archive_fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=fd)
+  with os.fdopen(archive_fd,'rb') as source:
+   if not stat.S_ISREG(os.fstat(source.fileno()).st_mode): raise ValueError('Archive must be a regular file')
+   stem=name[:-4] if name.lower().endswith('.zip') else ''
+   if not stem or stem in ('.','..') or ':' in stem: raise ValueError('Expected a .zip file')
+   try: os.stat(stem,dir_fd=fd,follow_symlinks=False)
+   except FileNotFoundError: pass
+   else: raise ValueError('Extraction folder already exists: '+stem)
+   os.mkdir(tmp,0o700,dir_fd=fd)
+   tmp_stat=os.stat(tmp,dir_fd=fd,follow_symlinks=False)
+   tmp_fd=os.open(tmp,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fd)
+   try:
+    seen=set();total=0;count=0
+    with zipfile.ZipFile(source) as archive:
+     infos=archive.infolist()
+     if len(infos)>1000: raise ValueError('Archive contains too many entries')
+     for info in infos:
+      raw=info.filename[:-1] if info.is_dir() and info.filename.endswith('/') else info.filename
+      names=parts(raw)
+      if not names or ':' in names[0]: raise ValueError('Invalid archive path')
+      path='/'.join(names)
+      if path in seen: raise ValueError('Duplicate archive path')
+      seen.add(path);count+=1
+      if count>1000: raise ValueError('Archive contains too many entries')
+      mode=(info.external_attr>>16)&0xffff;kind=stat.S_IFMT(mode)
+      if kind not in (0,stat.S_IFREG,stat.S_IFDIR): raise ValueError('Archive contains a special file')
+      if info.flag_bits&1: raise ValueError('Encrypted archives are not supported')
+      if info.is_dir():
+       if kind not in (0,stat.S_IFDIR): raise ValueError('Invalid archive directory')
+       out=tmp_fd
+       for part in names:
+        nxt=child_dir(out,part,owner)
+        if out!=tmp_fd: os.close(out)
+        out=nxt
+       if out!=tmp_fd: os.close(out)
+       continue
+      if kind==stat.S_IFDIR: raise ValueError('Invalid archive file')
+      if info.file_size>MAX: raise ValueError('Archive file exceeds 20 MiB')
+      total+=info.file_size
+      if total>100*1024*1024: raise ValueError('Expanded archive exceeds 100 MiB')
+      out=tmp_fd
+      for part in names[:-1]:
+       nxt=child_dir(out,part,owner)
+       if out!=tmp_fd: os.close(out)
+       out=nxt
+      file_fd=os.open(names[-1],os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=out)
+      try:
+       written=0
+       with archive.open(info,'r') as item:
+        while True:
+         chunk=item.read(64*1024)
+         if not chunk: break
+         written+=len(chunk)
+         if written>MAX or written>info.file_size or total-info.file_size+written>100*1024*1024: raise ValueError('Expanded archive exceeds its size limit')
+         view=memoryview(chunk)
+         while view:
+          n=os.write(file_fd,view);view=view[n:]
+       if written!=info.file_size: raise ValueError('Archive entry size mismatch')
+       if os.geteuid()==0: os.fchown(file_fd,owner,owner)
+       os.fchmod(file_fd,0o600 if owner!=1000 else 0o644);os.fsync(file_fd)
+      finally: os.close(file_fd)
+      if out!=tmp_fd: os.close(out)
+    current=os.stat(tmp,dir_fd=fd,follow_symlinks=False)
+    if (current.st_dev,current.st_ino)!=(tmp_stat.st_dev,tmp_stat.st_ino) or not stat.S_ISDIR(current.st_mode): raise ValueError('Temporary extraction path changed')
+    os.rename(tmp,stem,src_dir_fd=fd,dst_dir_fd=fd)
+    if os.geteuid()==0: os.fchown(tmp_fd,owner,owner)
+    os.fchmod(tmp_fd,0o700 if owner!=1000 else 0o755)
+    return {'ok':True,'directory':stem,'files':count,'expanded_bytes':total}
+   finally: os.close(tmp_fd)
+ except:
+  clean_entry(fd,tmp)
+  raise
+ finally: os.close(fd)
+
+def fileop(root,b,owner=1000):
+ op=b['op']; p=b.get('path',''); parts(p)
+ if op=='extract': return extract_zip(root,p,owner)
+ if op=='list':
+  fd=os.open(root,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+  try:
+   for x in parts(p):
+    nxt=os.open(x,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fd);os.close(fd);fd=nxt
+   result=[]
+   for name in sorted(os.listdir(fd))[:2000]:
+    try: s=os.stat(name,dir_fd=fd,follow_symlinks=False)
+    except FileNotFoundError: continue
+    result.append(dict(name=name,size=s.st_size,modified=s.st_mtime*1000,directory=stat.S_ISDIR(s.st_mode),symlink=stat.S_ISLNK(s.st_mode)))
+   return {'files':result}
+  finally: os.close(fd)
+ fd,name=parent(root,p)
+ try:
+  if op=='read':
+   f=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=fd)
+   with os.fdopen(f,'rb') as h:
+    s=os.fstat(h.fileno())
+    if not stat.S_ISREG(s.st_mode) or s.st_size>MAX: raise ValueError('Not a regular file or too large')
+    data=h.read(MAX+1)
+    if len(data)>MAX: raise ValueError('Too large')
+   return {'content':data.decode('utf8',errors='replace'),'base64':base64.b64encode(data).decode()}
+  if op=='write':
+   data=base64.b64decode(b['base64'],validate=True) if 'base64' in b else b.get('content','').encode()
+   if len(data)>MAX: raise ValueError('Upload exceeds 20 MiB')
+   temp='.upload-'+uuid.uuid4().hex
+   try:
+    f=os.open(temp,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600 if owner!=1000 else 0o644,dir_fd=fd)
+    with os.fdopen(f,'wb') as h:
+     h.write(data);h.flush();os.fsync(h.fileno())
+     if os.geteuid()==0: os.fchown(h.fileno(),owner,owner)
+    os.rename(temp,name,src_dir_fd=fd,dst_dir_fd=fd)
+   finally:
+    try: os.unlink(temp,dir_fd=fd)
+    except FileNotFoundError: pass
+  elif op=='mkdir':
+   os.mkdir(name,0o700 if owner!=1000 else 0o755,dir_fd=fd)
+   child=os.open(name,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fd)
+   try:
+    if os.geteuid()==0: os.fchown(child,owner,owner)
+   finally: os.close(child)
+  elif op=='delete':
+   s=os.stat(name,dir_fd=fd,follow_symlinks=False)
+   if stat.S_ISDIR(s.st_mode): os.rmdir(name,dir_fd=fd) # only empty directories, intentionally
+   else: os.unlink(name,dir_fd=fd)
+  elif op=='rename':
+   other,new=parent(root,b['to'])
+   try: os.rename(name,new,src_dir_fd=fd,dst_dir_fd=other)
+   finally: os.close(other)
+  else: raise ValueError('Unknown operation')
+  return {'ok':True}
+ finally: os.close(fd)
+
+def location(ident):
+ if str(uuid.UUID(ident))!=ident: raise ValueError('Invalid project ID')
+ return BASE/'projects'/ident, BASE/'images'/(ident+'.img')
+
+def mount(ident):
+ root,img=location(ident)
+ if not os.path.ismount(root): subprocess.run(['mount','-o','loop,nodev,nosuid,noexec',str(img),str(root)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+
+def dispatch(b):
+ if b.get('op')=='health': return {'ok':True}
+ if b.get('op')=='host-usage':
+  d=shutil.disk_usage(BASE);m={}
+  for line in pathlib.Path('/proc/meminfo').read_text().splitlines():
+   k,v=line.split(':',1);m[k]=int(v.strip().split()[0])*1024
+  return {'disk_used':d.used,'disk_total':d.total,'memory_used':m['MemTotal']-m['MemAvailable'],'memory_total':m['MemTotal'],'load':os.getloadavg()[0]}
+ root,img=location(b['id'])
+ owner=int(b.get('uid',1000))
+ if owner!=1000 and not 20000<=owner<=89999: raise ValueError('Invalid project UID')
+ if b['op']=='allocate':
+  size=int(b.get('size',500))
+  if not 64<=size<=4096: raise ValueError('Invalid storage size')
+  root.mkdir(parents=True,exist_ok=True); img.parent.mkdir(parents=True,exist_ok=True)
+  if not img.exists():
+   reserved=sum(p.stat().st_size for folder in ['images','archived'] for p in (BASE/folder).glob('*.img'))
+   if reserved+size*1024*1024>120*1024**3 or shutil.disk_usage(BASE).free<size*1024*1024+5*1024**3: raise ValueError('Platform storage budget reached; ask administrator to review archives')
+   fd=os.open(img,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+   with os.fdopen(fd,'wb') as f: f.truncate(size*1024*1024)
+   subprocess.run(['mkfs.ext4','-q','-m','0',str(img)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+  mount(b['id']); os.chown(root,owner,owner); os.chmod(root,0o700 if owner!=1000 else 0o755)
+  return {'ok':True}
+ if b['op']=='archive':
+  if os.path.ismount(root): subprocess.run(['umount',str(root)],check=True)
+  dest=BASE/'archived';dest.mkdir(exist_ok=True)
+  if img.exists(): img.rename(dest/img.name)
+  return {'ok':True}
+ if not os.path.ismount(root): raise ValueError('Project filesystem not mounted')
+ if b['op']=='usage':
+  s=os.statvfs(root);return {'used':(s.f_blocks-s.f_bfree)*s.f_frsize,'total':s.f_blocks*s.f_frsize,'available':s.f_bavail*s.f_frsize}
+ return fileop(root,b,owner)
+
+class StorageHandler(http.server.BaseHTTPRequestHandler):
+ def log_message(self,*args): pass
+ def _empty(self,status):
+  self.send_response(status);self.send_header('Content-Length','0');self.send_header('Cache-Control','no-store');self.end_headers()
+ def _static(self,send_body):
+  path=urllib.parse.urlsplit(self.path).path;pieces=path.split('/',3)
+  if len(pieces)<3 or pieces[1]!='public': return self._empty(404)
+  try:
+   root,_=location(pieces[2])
+   if not os.path.ismount(root): return self._empty(404)
+   fd,mime,size=open_static_file(root,pieces[3] if len(pieces)>3 else '')
+  except (ValueError,OSError,UnicodeError): return self._empty(404)
+  try:
+   self.send_response(200);self.send_header('Content-Type',mime);self.send_header('Content-Length',str(size));self.send_header('X-Content-Type-Options','nosniff');self.send_header('Cache-Control','no-cache');self.end_headers()
+   if send_body:
+    while True:
+     chunk=os.read(fd,64*1024)
+     if not chunk: break
+     self.wfile.write(chunk)
+  finally: os.close(fd)
+ def do_GET(self): self._static(True)
+ def do_HEAD(self): self._static(False)
+ def do_POST(self):
+  if self.path!='/':
+   self._empty(405 if self.path.startswith('/public/') else 404);return
+  try:
+   n=int(self.headers.get('Content-Length','0'))
+   if n<1 or n>MAX*2: raise ValueError('Invalid request size')
+   result=dispatch(json.loads(self.rfile.read(n)));code=200
+  except Exception as e: result={'error':str(e)[:200]};code=400
+  data=json.dumps(result).encode();self.send_response(code);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
+ def do_PUT(self): self._empty(405)
+ def do_DELETE(self): self._empty(405)
+ def do_PATCH(self): self._empty(405)
+ def do_OPTIONS(self): self._empty(405)
+if __name__=='__main__':
+ BASE.mkdir(exist_ok=True)
+ service_root=BASE/'mariadb';service_image=BASE/'mariadb.img'
+ service_root.mkdir(exist_ok=True)
+ if not service_image.exists():
+  fd=os.open(service_image,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+  with os.fdopen(fd,'wb') as f: f.truncate(4096*1024*1024)
+  subprocess.run(['mkfs.ext4','-q','-m','0',str(service_image)],check=True)
+ if not os.path.ismount(service_root): subprocess.run(['mount','-o','loop,nodev,nosuid,noexec',str(service_image),str(service_root)],check=True)
+ for img in (BASE/'images').glob('*.img'): mount(img.stem)
+ if '--restore' in sys.argv: sys.exit(0)
+ run=pathlib.Path('/run/zawertun-storage');run.mkdir(exist_ok=True)
+ sock=run/'storage.sock'
+ if sock.exists(): sock.unlink()
+ class Server(socketserver.UnixStreamServer): pass
+ with Server(str(sock),StorageHandler) as server:
+  os.chmod(sock,0o660);server.serve_forever()

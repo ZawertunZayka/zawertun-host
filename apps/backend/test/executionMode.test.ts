@@ -1,0 +1,26 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {normalizeExecutionMode} from '../src/executionMode.js';
+
+test('omitted execution mode uses lightweight hosting for Static and shared PHP for PHP',()=>{
+ assert.equal(normalizeExecutionMode('static'), 'static');
+ assert.equal(normalizeExecutionMode('php'), 'shared_php');
+});
+
+test('explicit Docker mode accepts Static and PHP',()=>{
+ assert.equal(normalizeExecutionMode('static','docker'), 'docker');
+ assert.equal(normalizeExecutionMode('php','docker'), 'docker');
+});
+
+test('lightweight mode is available only for Static runtime',()=>{
+ assert.equal(normalizeExecutionMode('static','static'), 'static');
+ assert.throws(()=>normalizeExecutionMode('php','static'));
+});
+
+test('unknown execution modes are rejected',()=>{
+ assert.throws(()=>normalizeExecutionMode('static','host'));
+});
+
+test('invalid execution mode is a client error',()=>{
+ assert.throws(()=>normalizeExecutionMode('static','host'),(error:any)=>error.statusCode===400);
+});

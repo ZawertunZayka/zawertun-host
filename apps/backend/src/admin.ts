@@ -1,0 +1,13 @@
+import {createInterface} from 'node:readline/promises';
+import {stdin,stdout} from 'node:process';
+import {randomUUID} from 'node:crypto';
+import argon2 from 'argon2';
+import {migrate,db,sql} from './db.js';
+import {users} from './schema.js';
+import {z} from 'zod';
+const rl=createInterface({input:stdin,output:stdout});
+const username=z.string().regex(/^[a-zA-Z0-9_]{3,24}$/).parse(await rl.question('Username: '));
+const email=z.email().parse(await rl.question('Email: '));rl.close();
+stdout.write('Password (hidden): ');if(!stdin.isTTY)throw Error('Interactive TTY required');stdin.setRawMode(true);stdin.resume();
+const password=await new Promise<string>((resolve,reject)=>{let s='';const onData=(b:Buffer)=>{for(const c of b.toString()){if(c==='\u0003'){stdin.off('data',onData);reject(Error('Cancelled'));return;}if(c==='\r'||c==='\n'){stdin.off('data',onData);resolve(s);return;}if(c==='\u007f')s=s.slice(0,-1);else s+=c;}};stdin.on('data',onData);});stdin.setRawMode(false);stdin.pause();stdout.write('\n');z.string().min(12).max(128).parse(password);
+await migrate();await db.insert(users).values({id:randomUUID(),username,email:email.toLowerCase(),password_hash:await argon2.hash(password,{type:argon2.argon2id}),role:'admin'});console.log('Admin created.');await sql.end();process.exit(0);

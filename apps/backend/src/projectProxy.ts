@@ -1,0 +1,14 @@
+type ProjectRoute={id:string;slug:string;runtime:string;execution_mode?:string;status:string};
+const validSlug=(value:string)=>/^[a-z][a-z0-9-]{1,30}[a-z0-9]$/.test(value);
+const validDomain=(value:string)=>value.length<=253&&value.split('.').every(label=>label.length>0&&label.length<=63&&/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(label));
+const validId=(value:string)=>/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(value);
+
+export function projectProxySite(project:ProjectRoute,baseDomain:string):string|null{
+ if(project.status==='deleting'||!validId(project.id)||!validSlug(project.slug)||!validDomain(baseDomain))return null;
+ const host=`http://${project.slug}.${baseDomain}`;
+ const mode=project.execution_mode??'docker';
+ if(mode==='docker')return `${host} {\n reverse_proxy zh-p-${project.id}:8080\n}\n`;
+ if(mode==='shared_php'&&project.runtime==='php'&&project.status==='running')return `${host} {\n root * /srv/projects/${project.id}\n php_fastcgi unix//run/php-projects/${project.id}.sock\n file_server\n}\n`;
+ if(mode==='static'&&project.runtime==='static'&&project.status==='running')return `${host} {\n rewrite * /_public/${project.id}{uri}\n reverse_proxy backend:3000\n}\n`;
+ return null;
+}

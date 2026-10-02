@@ -1,0 +1,19 @@
+Port 2222
+HostKey /keys/ssh_host_ed25519_key
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PubkeyAuthentication yes
+AuthorizedKeysFile /keys/authorized_keys
+AllowUsers project
+ChrootDirectory /srv
+ForceCommand internal-sftp -d /files -u 0022
+Subsystem sftp internal-sftp
+DisableForwarding yes
+PermitTTY no
+X11Forwarding no
+UsePAM no
+PidFile /tmp/sshd.pid
+MaxAuthTries 3
+MaxSessions 3
+LogLevel ERROR

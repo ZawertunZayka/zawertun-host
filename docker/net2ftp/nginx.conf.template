@@ -1,0 +1,30 @@
+pid /tmp/nginx.pid;
+worker_processes 1;
+error_log /dev/stderr;
+events { worker_connections 32; }
+http {
+  include /etc/nginx/mime.types;
+  access_log /dev/stdout;
+  client_max_body_size 20m;
+  client_body_temp_path /tmp/nginx/client;
+  fastcgi_temp_path /tmp/nginx/fastcgi;
+  server {
+    listen 8080;
+    server_name _;
+    root /var/www/html;
+    index index.php;
+    location ~ /\. { deny all; }
+    location / {
+      try_files $uri $uri/ /index.php?$query_string;
+    }
+    location ~ \.php$ {
+      try_files $uri =404;
+      include fastcgi_params;
+      fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+      fastcgi_param SCRIPT_NAME __PROJECT_PATH__/index.php;
+      fastcgi_param PHP_SELF __PROJECT_PATH__/index.php;
+      fastcgi_param HTTPS on;
+      fastcgi_pass 127.0.0.1:9000;
+    }
+  }
+}

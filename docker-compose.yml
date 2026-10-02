@@ -1,0 +1,156 @@
+name: zawertun
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "5m", max-file: "2"}
+x-service: &service
+  restart: unless-stopped
+  logging: *logging
+  security_opt: ["no-new-privileges:true"]
+services:
+  postgres:
+    <<: *service
+    image: postgres:17-alpine
+    container_name: zh-postgres
+    environment:
+      POSTGRES_DB: zawertun
+      POSTGRES_USER: zawertun
+      POSTGRES_PASSWORD: ${PG_PASSWORD:?generate .env}
+    volumes: ["postgres:/var/lib/postgresql/data"]
+    networks: [control]
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 80
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=40"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U zawertun -d zawertun"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+  adminer:
+    <<: *service
+    image: adminer:4-standalone
+    container_name: zh-adminer
+    environment:
+      ADMINER_DEFAULT_SERVER: postgres
+    networks: [control]
+    mem_limit: 128m
+    cpus: 0.25
+    pids_limit: 40
+    depends_on:
+      postgres: {condition: service_healthy}
+  mariadb:
+    <<: *service
+    image: mariadb:11.4
+    container_name: zh-mariadb
+    environment:
+      MARIADB_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?generate .env}
+      MARIADB_ROOT_HOST: "%"
+    volumes: ["./data/mariadb:/var/lib/mysql"]
+    networks: [control]
+    mem_limit: 384m
+    cpus: 0.5
+    pids_limit: 100
+    command: ["--innodb-buffer-pool-size=96M", "--max-connections=50", "--performance-schema=OFF", "--skip-name-resolve", "--local-infile=0", "--max-allowed-packet=20M"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+  phpmyadmin:
+    <<: *service
+    image: phpmyadmin:5-apache
+    container_name: zh-phpmyadmin
+    environment:
+      PMA_HOST: mariadb
+      PMA_ARBITRARY: "0"
+      UPLOAD_LIMIT: 20M
+      MEMORY_LIMIT: 128M
+    volumes: ["./infra/phpmyadmin.php:/etc/phpmyadmin/config.user.inc.php:ro"]
+    networks: [control]
+    mem_limit: 192m
+    cpus: 0.3
+    pids_limit: 60
+    depends_on:
+      mariadb: {condition: service_healthy}
+  backend:
+    <<: *service
+    build: ./apps/backend
+    container_name: zh-backend
+    env_file: .env
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /run/zawertun-storage:/run/zawertun-storage
+      - ./data/net2ftp-secrets:/run/zawertun-net2ftp-secrets
+      - ./infra/caddy:/caddy
+    networks: [control, bot-net]
+    read_only: true
+    tmpfs: ["/tmp:size=32m,noexec,nosuid,nodev"]
+    cap_drop: [ALL]
+    mem_limit: 256m
+    cpus: 0.75
+    pids_limit: 64
+    depends_on:
+      postgres: {condition: service_healthy}
+      mariadb: {condition: service_healthy}
+  telegram-bot:
+    <<: *service
+    profiles: [telegram]
+    build: ./apps/telegram-bot
+    container_name: zh-telegram-bot
+    environment:
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_OWNER_ID: ${TELEGRAM_OWNER_ID:-}
+      TELEGRAM_INTERNAL_API_SECRET: ${TELEGRAM_INTERNAL_API_SECRET:-}
+      BOT_API_URL: http://backend:3000/internal/bot/v1
+    networks: [bot-net]
+    read_only: true
+    tmpfs: ["/tmp:size=8m,noexec,nosuid,nodev"]
+    cap_drop: [ALL]
+    mem_limit: 96m
+    cpus: 0.25
+    pids_limit: 48
+    stop_grace_period: 40s
+    depends_on: [backend]
+  caddy:
+    <<: *service
+    build:
+      context: .
+      dockerfile: infra/caddy/Dockerfile
+    container_name: zh-caddy
+    ports:
+      - "127.0.0.1:80:80"
+      - "127.0.0.1:8443:8443"
+    volumes:
+      - ./infra/caddy:/etc/caddy:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [control, egress]
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+    depends_on: [backend, adminer]
+  cloudflared:
+    <<: *service
+    image: cloudflare/cloudflared:latest
+    profiles: [tunnel]
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    networks: [control, egress]
+    mem_limit: 128m
+    pids_limit: 32
+    cap_drop: [ALL]
+    read_only: true
+networks:
+  control:
+    name: zawertun-net
+    internal: true
+  egress:
+    name: zawertun-egress
+  bot-net:
+    name: zawertun-bot
+volumes:
+  postgres:
+  mariadb:
+  caddy_data:
+  caddy_config:

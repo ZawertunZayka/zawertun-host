@@ -1,0 +1,104 @@
+import unittest, tempfile, pathlib, sys, os, zipfile, socket, socketserver, threading, uuid
+from unittest.mock import patch
+sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/'scripts'))
+try: import storage
+except ImportError: storage=None
+try: from storage import fileop
+except ImportError: fileop=None
+class StorageTests(unittest.TestCase):
+ def setUp(self):
+  self.t=tempfile.TemporaryDirectory(); self.root=pathlib.Path(self.t.name)
+  # Test operations as the unprivileged container account; some sandbox filesystems
+  # reject chown(1000) even when the test process has an effective root uid.
+  self.euid_patch=patch('storage.os.geteuid',return_value=1000); self.euid_patch.start()
+ def tearDown(self): self.euid_patch.stop(); self.t.cleanup()
+ def test_paths_and_symlinks(self):
+  self.assertIsNotNone(fileop,'safe file operations must exist')
+  for p in ['../','../../etc/passwd','/etc/passwd','a/../b','a\\b']:
+   with self.assertRaises(ValueError): fileop(self.root,{'op':'read','path':p})
+  (self.root/'link').symlink_to('/etc')
+  with self.assertRaises(OSError): fileop(self.root,{'op':'read','path':'link/passwd'})
+ def test_file_lifecycle(self):
+  self.assertIsNotNone(fileop,'safe file operations must exist')
+  fileop(self.root,{'op':'mkdir','path':'site'})
+  fileop(self.root,{'op':'write','path':'site/a.txt','content':'hello'})
+  self.assertEqual(fileop(self.root,{'op':'read','path':'site/a.txt'})['content'],'hello')
+  fileop(self.root,{'op':'rename','path':'site/a.txt','to':'site/b.txt'})
+  listed=fileop(self.root,{'op':'list','path':'site'})['files'][0]
+  self.assertEqual(listed['name'],'b.txt')
+  self.assertIsInstance(listed['modified'],(int,float))
+  fileop(self.root,{'op':'mkdir','path':'archive'})
+  fileop(self.root,{'op':'rename','path':'site/b.txt','to':'archive/b.txt'})
+  self.assertEqual(fileop(self.root,{'op':'list','path':'site'})['files'],[])
+  self.assertEqual(fileop(self.root,{'op':'read','path':'archive/b.txt'})['content'],'hello')
+  fileop(self.root,{'op':'delete','path':'archive/b.txt'})
+ def test_hardlink_and_symlink_write(self):
+  self.assertIsNotNone(fileop,'safe file operations must exist')
+  (self.root/'x').write_text('original'); os.link(self.root/'x', self.root/'y')
+  fileop(self.root,{'op':'write','path':'y','content':'new'})
+  self.assertEqual((self.root/'x').read_text(),'original')
+  (self.root/'l').symlink_to('/etc/passwd')
+  with self.assertRaises(OSError): fileop(self.root,{'op':'read','path':'l'})
+ def test_extracts_zip_safely_and_rejects_escape(self):
+  archive=self.root/'site.zip'
+  with zipfile.ZipFile(archive,'w') as z:
+   z.writestr('index.php','<?php echo "ok"; ?>')
+   z.writestr('assets/css/site.css','body{}')
+  result=fileop(self.root,{'op':'extract','path':'site.zip'})
+  self.assertEqual(result['directory'],'site')
+  self.assertEqual((self.root/'site/index.php').read_text(),'<?php echo "ok"; ?>')
+  bad=self.root/'bad.zip'
+  with zipfile.ZipFile(bad,'w') as z: z.writestr('../escape.txt','no')
+  with self.assertRaises(ValueError): fileop(self.root,{'op':'extract','path':'bad.zip'})
+  self.assertFalse((self.root/'escape.txt').exists())
+ def storage_request(self,method,path):
+  ident='123e4567-e89b-42d3-a456-426614174000';project_root=self.root/'projects'/ident;project_root.mkdir(parents=True,exist_ok=True)
+  sockpath=str(self.root/f'storage-{uuid.uuid4().hex}.sock');server=socketserver.UnixStreamServer(sockpath,storage.StorageHandler)
+  old_base=storage.BASE;storage.BASE=self.root
+  thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+  try:
+   with patch('storage.os.path.ismount',return_value=True):
+    client=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM);client.settimeout(2);client.connect(sockpath)
+    client.sendall(f'{method} {path} HTTP/1.0\r\nHost: test\r\nConnection: close\r\n\r\n'.encode())
+    result=b''
+    while True:
+     chunk=client.recv(65536)
+     if not chunk:break
+     result+=chunk
+    client.close()
+   headers,body=result.split(b'\r\n\r\n',1)
+   return headers.decode('latin1'),body
+  finally:
+   server.shutdown();server.server_close();thread.join(timeout=2);storage.BASE=old_base
+ def test_public_static_get_serves_root_index_and_nested_asset(self):
+  ident='123e4567-e89b-42d3-a456-426614174000';project_root=self.root/'projects'/ident;project_root.mkdir(parents=True)
+  (project_root/'index.html').write_text('<h1>Static</h1>');(project_root/'assets').mkdir();(project_root/'assets/app.js').write_text('console.log(1)')
+  headers,body=self.storage_request('GET',f'/public/{ident}/')
+  self.assertIn('200 OK',headers);self.assertIn('Content-Type: text/html',headers);self.assertIn('nosniff',headers.lower());self.assertEqual(body,b'<h1>Static</h1>')
+  headers,body=self.storage_request('GET',f'/public/{ident}/assets/app.js')
+  self.assertIn('200 OK',headers);self.assertIn('application/javascript',headers);self.assertEqual(body,b'console.log(1)')
+ def test_public_static_head_has_content_length_and_no_body(self):
+  ident='123e4567-e89b-42d3-a456-426614174000';project_root=self.root/'projects'/ident;project_root.mkdir(parents=True);(project_root/'index.html').write_bytes(b'hello')
+  headers,body=self.storage_request('HEAD',f'/public/{ident}/')
+  self.assertIn('200 OK',headers);self.assertIn('Content-Length: 5',headers);self.assertEqual(body,b'')
+ def test_public_static_rejects_traversal_symlinks_and_missing_files(self):
+  ident='123e4567-e89b-42d3-a456-426614174000';project_root=self.root/'projects'/ident;project_root.mkdir(parents=True)
+  (project_root/'link').symlink_to('/etc/passwd');(project_root/'assets').mkdir();(project_root/'assets'/'escape').symlink_to('/etc')
+  for path in [f'/public/{ident}/%2e%2e/etc/passwd',f'/public/{ident}/link',f'/public/{ident}/assets/escape/passwd',f'/public/{ident}/missing.txt']:
+   headers,_=self.storage_request('GET',path);self.assertIn('404',headers)
+ def test_public_static_rejects_fifo_and_uses_binary_mime_for_unknown_extensions(self):
+  ident='123e4567-e89b-42d3-a456-426614174000';project_root=self.root/'projects'/ident;project_root.mkdir(parents=True)
+  os.mkfifo(project_root/'pipe');(project_root/'asset.bin').write_bytes(b'bytes')
+  headers,_=self.storage_request('GET',f'/public/{ident}/pipe');self.assertIn('404',headers)
+  headers,body=self.storage_request('GET',f'/public/{ident}/asset.bin');self.assertIn('200 OK',headers);self.assertIn('application/octet-stream',headers);self.assertEqual(body,b'bytes')
+ def test_public_static_never_executes_php_and_uses_nosniff(self):
+  ident='123e4567-e89b-42d3-a456-426614174000';project_root=self.root/'projects'/ident;project_root.mkdir(parents=True);source=b'<?php echo "not executed"; ?>';(project_root/'index.php').write_bytes(source)
+  headers,body=self.storage_request('GET',f'/public/{ident}/index.php')
+  self.assertIn('200 OK',headers);self.assertIn('application/octet-stream',headers);self.assertIn('nosniff',headers.lower());self.assertEqual(body,source)
+ def test_public_static_rejects_non_get_head_and_invalid_uuid(self):
+  ident='123e4567-e89b-42d3-a456-426614174000'
+  headers,_=self.storage_request('POST',f'/public/{ident}/')
+  self.assertIn('405',headers)
+  headers,_=self.storage_request('GET','/public/not-a-uuid/index.html')
+  self.assertIn('404',headers)
+if __name__=='__main__': unittest.main()

@@ -1,0 +1,26 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {projectProxySite} from '../src/projectProxy.js';
+
+const id='123e4567-e89b-42d3-a456-426614174000';
+test('enabled Docker project keeps its isolated container route',()=>{
+ const block=projectProxySite({id,slug:'student-site',runtime:'php',execution_mode:'docker',status:'running'},'zawertun.com');
+ assert.match(block??'',/^http:\/\/student-site\.zawertun\.com \{/);assert.match(block??'',/reverse_proxy zh-p-123e4567-e89b-42d3-a456-426614174000:8080/);assert.doesNotMatch(block??'',/backend:3000/);
+});
+test('stopping a Docker project preserves its current Caddy route behavior',()=>{
+ const block=projectProxySite({id,slug:'student-site',runtime:'static',execution_mode:'docker',status:'stopped'},'zawertun.com');
+ assert.match(block??'',/reverse_proxy zh-p-123e4567-e89b-42d3-a456-426614174000:8080/);
+});
+test('enabled lightweight project rewrites to exact backend static path',()=>{
+ const block=projectProxySite({id,slug:'student-site',runtime:'static',execution_mode:'static',status:'running'},'zawertun.com');
+ assert.match(block??'',/rewrite \* \/_public\/123e4567-e89b-42d3-a456-426614174000\{uri\}/);assert.match(block??'',/reverse_proxy backend:3000/);assert.doesNotMatch(block??'',/zh-p-/);
+});
+test('stopped, deleting, invalid or incompatible projects generate no route',()=>{
+ for(const project of [
+  {id,slug:'student-site',runtime:'static',execution_mode:'static',status:'stopped'},
+  {id,slug:'student-site',runtime:'static',execution_mode:'static',status:'deleting'},
+  {id,slug:'bad;site',runtime:'static',execution_mode:'static',status:'running'},
+  {id,slug:'student-site',runtime:'php',execution_mode:'static',status:'running'},
+  {id:'bad-id',slug:'student-site',runtime:'static',execution_mode:'docker',status:'running'}
+ ])assert.equal(projectProxySite(project,'zawertun.com'),null);
+});
