@@ -1,5 +1,5 @@
 import {createBotHandler} from './commands.mjs';
-import {deliverSecurityEvents} from './notifications.mjs';
+import {deliverSecurityEvents,deliverSupportMessages} from './notifications.mjs';
 
 const token=process.env.TELEGRAM_BOT_TOKEN??'';
 const ownerId=process.env.TELEGRAM_OWNER_ID??'';
@@ -32,7 +32,7 @@ while(!stopping){
  try{
   const updates=await telegramCall('getUpdates',{offset,timeout:25,allowed_updates:['message','callback_query']});
   for(const update of updates){await handleUpdate(update);offset=update.update_id+1;}
-  await deliverSecurityEvents({api,telegram,ownerChat});retryMs=1000;
+  await deliverSecurityEvents({api,telegram,ownerChat});await deliverSupportMessages({api,telegram,ownerChat});retryMs=1000;
  }catch{
   console.error('Telegram bot polling or delivery failed; retrying with backoff.');
   await sleep(retryMs);retryMs=Math.min(30000,retryMs*2);

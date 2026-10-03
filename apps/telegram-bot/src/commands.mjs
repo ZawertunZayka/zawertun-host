@@ -1,6 +1,6 @@
 import {createHash,randomUUID} from 'node:crypto';
 
-const commands=new Set(['start','help','status','users','user','ban','unban','role']);
+const commands=new Set(['start','help','status','users','user','ban','unban','role','inbox','reply','resolve']);
 export function authorizeUpdate(update,ownerId){
  const privateId=String(ownerId??'');if(!/^\d+$/.test(privateId))return false;
  const message=update?.message;const callback=update?.callback_query;
@@ -11,8 +11,15 @@ export function parseCommand(text){
  if(typeof text!=='string'||text.length>4000)return null;
  const match=text.trim().match(/^\/([a-z]+)(?:@[a-z0-9_]+)?(?:\s+([\s\S]*))?$/i);
  if(!match)return null;const name=match[1].toLowerCase();if(!commands.has(name))return null;
- const args=match[2]?.trim()?match[2].trim().split(/\s+/):[];
- if(name==='ban'&&args.length<2)return null;if(['user','unban'].includes(name)&&args.length!==1)return null;if(name==='role'&&args.length!==2)return null;if(!['ban','users','user','unban','role'].includes(name)&&args.length)return null;
+ const rawArgs=match[2]?.trim()??'';const args=rawArgs?rawArgs.split(/\s+/):[];
+ if(name==='ban'&&args.length<2)return null;if(['user','unban'].includes(name)&&args.length!==1)return null;if(name==='role'&&args.length!==2)return null;
+ if(['inbox','start','help','status'].includes(name)&&args.length)return null;
+ if(name==='reply'){
+  const reply=rawArgs.match(/^([0-9a-f-]{36})\s+([\s\S]+)$/i);if(!reply||!/^\w{8}-\w{4}-[1-8]\w{3}-[89ab]\w{3}-\w{12}$/i.test(reply[1])||!reply[2].trim()||reply[2].trim().length>2000)return null;
+  return {name,args:[reply[1],reply[2].trim()]};
+ }
+ if(['resolve'].includes(name)&&(args.length!==1||!/^\w{8}-\w{4}-[1-8]\w{3}-[89ab]\w{3}-\w{12}$/i.test(args[0])))return null;
+ if(!['ban','users','user','unban','role','inbox','reply','resolve','start','help','status'].includes(name))return null;
  return {name,args};
 }
 export function parseBanDuration(value,now=new Date()){
@@ -51,7 +58,7 @@ export function createBotHandler({ownerId,api,telegram,now=()=>new Date()}){
   const message=update.message;const parsed=parseCommand(message.text);if(!parsed){await send(message.chat.id,'Nie rozpoznaję polecenia. Użyj /help.');return;}
   const {name,args}=parsed;
   try{
-   if(name==='start'||name==='help'){await send(message.chat.id,'Zawertun Host — panel administracyjny\n/status — stan platformy\n/users [fraza] — lista użytkowników\n/user <login> — szczegóły użytkownika\n/ban <login> <czas|permanent> [powód] — blokada\n/unban <login> — odblokowanie\n/role <login> admin|user — zmiana roli');return;}
+   if(name==='start'||name==='help'){await send(message.chat.id,'Zawertun Host — panel administracyjny\n/status — stan platformy\n/users [fraza] — lista użytkowników\n/user <login> — szczegóły użytkownika\n/ban <login> <czas|permanent> [powód] — blokada\n/unban <login> — odblokowanie\n/role <login> admin|user — zmiana roli\n/inbox — otwarte zgłoszenia pomocy\n/reply <ID> <wiadomość> — odpowiedź użytkownikowi\n/resolve <ID> — zamknięcie zgłoszenia');return;}
    if(name==='status'){const s=await api.request('GET','/status');await send(message.chat.id,`Platforma: ${s.users} użytkowników, ${s.projects} projektów; działa ${s.running}, zatrzymane ${s.stopped}.`);return;}
    if(name==='users'){
     const result=await api.request('POST','/users/search',{query:args.join('')||undefined});
@@ -73,6 +80,20 @@ export function createBotHandler({ownerId,api,telegram,now=()=>new Date()}){
    if(name==='role'){
     const [username,role]=args;if(!['admin','user'].includes(role))throw new Error('Rola musi mieć wartość admin albo user.');const user=await findUser(username);
     await confirm(message.chat.id,update.update_id,{method:'POST',path:`/users/${user.id}/role`,body:{role,idempotencyKey:stableKey(update.update_id,`role:${user.id}:${role}`)},success:`Rola ${user.username} została zmieniona na ${role}.`},`Zmienić rolę ${user.username} na ${role}?`,'Potwierdź zmianę roli');return;
+   }
+   if(name==='inbox'){
+    const result=await api.request('GET','/support/inbox?limit=30');
+    if(!result.threads?.length){await send(message.chat.id,'Brak otwartych zgłoszeń.');return;}
+    for(const t of result.threads)await send(message.chat.id,`Zgłoszenie ${t.username}\nID: ${t.conversationId}\n${String(t.lastMessage).slice(0,1200)}\nOdpowiedź: /reply ${t.conversationId} <wiadomość>`);
+    return;
+   }
+   if(name==='reply'){
+    const [conversationId,text]=args;const result=await api.request('POST',`/support/${conversationId}/reply`,{message:text});
+    await send(message.chat.id,`Odpowiedź wysłana użytkownikowi ${result.username}.`);return;
+   }
+   if(name==='resolve'){
+    const result=await api.request('POST',`/support/${args[0]}/resolve`,{});
+    await send(message.chat.id,`Zgłoszenie ${result.username} zostało zamknięte.`);return;
    }
   }catch(error){await send(message.chat.id,error instanceof Error?escapeText(error.message):'Nie udało się wykonać operacji.');}
  }

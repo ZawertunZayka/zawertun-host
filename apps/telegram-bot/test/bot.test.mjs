@@ -16,6 +16,9 @@ test('command parsing rejects unknown and malformed commands',()=>{
  assert.equal(parseCommand('/sudo rm -rf /'),null);
  assert.equal(parseCommand('status'),null);
  assert.equal(parseCommand('/ban'),null);
+ assert.equal(parseCommand('/reply bad answer'),null);
+ assert.deepEqual(parseCommand('/reply 123e4567-e89b-42d3-a456-426614174000 Proszę o pomoc'),{name:'reply',args:['123e4567-e89b-42d3-a456-426614174000','Proszę o pomoc']});
+ assert.deepEqual(parseCommand('/inbox'),{name:'inbox',args:[]});
 });
 
 test('ban duration parser bounds temporary bans and supports permanent bans',()=>{
@@ -29,6 +32,13 @@ test('unauthorized updates never call the Host API or send replies',async()=>{
  let apiCalls=0,telegramCalls=0;const handler=createBotHandler({ownerId:owner,api:{request:async()=>{apiCalls++;}},telegram:{sendMessage:async()=>{telegramCalls++;},answerCallbackQuery:async()=>{telegramCalls++;}}});
  await handler(privateMessage('/users',456));
  assert.equal(apiCalls,0);assert.equal(telegramCalls,0);
+});
+
+test('Telegram owner can reply to a site support conversation',async()=>{
+ const calls=[],messages=[];const handler=createBotHandler({ownerId:owner,api:{request:async(method,path,body)=>{calls.push({method,path,body});return {ok:true,username:'learner'};}},telegram:{sendMessage:async(chatId,text)=>messages.push({chatId,text}),answerCallbackQuery:async()=>{} }});
+ await handler(privateMessage('/reply 123e4567-e89b-42d3-a456-426614174000 Witam, już sprawdzam.',123456789));
+ assert.deepEqual(calls[0],{method:'POST',path:'/support/123e4567-e89b-42d3-a456-426614174000/reply',body:{message:'Witam, już sprawdzam.'}});
+ assert.match(messages[0].text,/learner/);
 });
 
 test('ban confirmation is bound to the owner private chat and consumed once',async()=>{

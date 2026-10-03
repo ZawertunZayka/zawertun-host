@@ -28,6 +28,7 @@ export async function ensureAdminPostgres(){
 export async function migrate(){await sql.unsafe(`
 CREATE TABLE IF NOT EXISTS users(id uuid PRIMARY KEY, username text UNIQUE NOT NULL,email text UNIQUE NOT NULL,password_hash text NOT NULL,email_verified boolean NOT NULL DEFAULT true,role text NOT NULL DEFAULT 'user',disabled boolean NOT NULL DEFAULT false,max_projects integer NOT NULL DEFAULT 3,created_at timestamptz DEFAULT now());
 ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified boolean NOT NULL DEFAULT true;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_data text NULL;
 CREATE TABLE IF NOT EXISTS email_verification_tokens(id uuid PRIMARY KEY,user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,token_hash text UNIQUE NOT NULL,expires_at timestamptz NOT NULL,used_at timestamptz,created_at timestamptz NOT NULL DEFAULT now());
 CREATE INDEX IF NOT EXISTS email_verification_tokens_user_id_idx ON email_verification_tokens(user_id);
 CREATE INDEX IF NOT EXISTS email_verification_tokens_expiry_idx ON email_verification_tokens(expires_at);
@@ -45,6 +46,12 @@ CREATE INDEX IF NOT EXISTS project_members_user_id_idx ON project_members(user_i
 CREATE TABLE IF NOT EXISTS databases(id uuid PRIMARY KEY,project_id uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,db_name text UNIQUE NOT NULL,db_user text UNIQUE NOT NULL,encrypted_password text NOT NULL,created_at timestamptz DEFAULT now());
 CREATE TABLE IF NOT EXISTS domains(id uuid PRIMARY KEY,project_id uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,hostname text UNIQUE NOT NULL,verified boolean DEFAULT false);
 CREATE TABLE IF NOT EXISTS audit_logs(id uuid PRIMARY KEY,user_id uuid REFERENCES users(id),action text NOT NULL,created_at timestamptz DEFAULT now());
+CREATE TABLE IF NOT EXISTS support_conversations(id uuid PRIMARY KEY,user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,status text NOT NULL DEFAULT 'open' CHECK(status IN ('open','closed')),created_at timestamptz NOT NULL DEFAULT now(),updated_at timestamptz NOT NULL DEFAULT now());
+CREATE UNIQUE INDEX IF NOT EXISTS support_conversations_one_open_per_user ON support_conversations(user_id) WHERE status='open';
+CREATE INDEX IF NOT EXISTS support_conversations_status_updated_idx ON support_conversations(status,updated_at);
+CREATE TABLE IF NOT EXISTS support_messages(id uuid PRIMARY KEY,conversation_id uuid NOT NULL REFERENCES support_conversations(id) ON DELETE CASCADE,sender text NOT NULL CHECK(sender IN ('user','admin')),body text NOT NULL CHECK(length(body)<=2000),telegram_notified_at timestamptz NULL,created_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS support_messages_conversation_created_idx ON support_messages(conversation_id,created_at);
+CREATE INDEX IF NOT EXISTS support_messages_pending_telegram_idx ON support_messages(created_at) WHERE sender='user' AND telegram_notified_at IS NULL;
 CREATE TABLE IF NOT EXISTS sessions(id text PRIMARY KEY,user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,expires_at timestamptz NOT NULL);
 CREATE TABLE IF NOT EXISTS security_events(id text PRIMARY KEY,source text NOT NULL CHECK(source IN ('host','skarbnik')),created_at timestamptz NOT NULL,delivered_at timestamptz NULL);
 CREATE INDEX IF NOT EXISTS security_events_pending ON security_events(created_at) WHERE delivered_at IS NULL;

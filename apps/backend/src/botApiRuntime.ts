@@ -1,6 +1,6 @@
 import {db,sql} from './db.js';
-import {users,projects,security_events,bot_action_keys,audit_logs} from './schema.js';
-import {and,eq,ilike,inArray,isNull} from 'drizzle-orm';
+import {users,projects,security_events,bot_action_keys,audit_logs,support_conversations,support_messages} from './schema.js';
+import {and,desc,eq,ilike,inArray,isNull} from 'drizzle-orm';
 import {randomUUID} from 'node:crypto';
 import {docker,inspect} from './runtime.js';
 import {projectStatus} from './projectLifecycle.js';
@@ -53,6 +53,45 @@ async function ackEvents(ids:string[]){
  return {acknowledged:rows.length};
 }
 
+async function pendingSupport(limit:number){
+ const rows=await db.select({conversationId:support_conversations.id,messageId:support_messages.id,username:users.username,body:support_messages.body,createdAt:support_messages.created_at})
+  .from(support_messages).innerJoin(support_conversations,eq(support_messages.conversation_id,support_conversations.id)).innerJoin(users,eq(support_conversations.user_id,users.id))
+  .where(and(eq(support_conversations.status,'open'),isNull(support_messages.telegram_notified_at))).orderBy(support_messages.created_at).limit(limit);
+ return rows;
+}
+async function ackSupport(ids:string[]){
+ const rows=await db.update(support_messages).set({telegram_notified_at:new Date()}).where(and(inArray(support_messages.id,ids),isNull(support_messages.telegram_notified_at))).returning({id:support_messages.id});
+ return {acknowledged:rows.length};
+}
+async function supportInbox(limit:number){
+ const threads=await db.select({conversationId:support_conversations.id,username:users.username,status:support_conversations.status,updatedAt:support_conversations.updated_at})
+  .from(support_conversations).innerJoin(users,eq(support_conversations.user_id,users.id)).where(eq(support_conversations.status,'open')).orderBy(support_conversations.updated_at).limit(limit);
+ return Promise.all(threads.map(async thread=>{
+  const [last]=await db.select({body:support_messages.body}).from(support_messages).where(eq(support_messages.conversation_id,thread.conversationId)).orderBy(desc(support_messages.created_at)).limit(1);
+  return {...thread,status:'open' as const,lastMessage:last?.body??''};
+ }));
+}
+async function replySupport(conversationId:string,body:string){
+ const [thread]=await db.select({username:users.username,status:support_conversations.status}).from(support_conversations).innerJoin(users,eq(support_conversations.user_id,users.id)).where(eq(support_conversations.id,conversationId)).limit(1);
+ if(!thread)throw Object.assign(new Error('Conversation not found'),{statusCode:404});
+ if(thread.status!=='open')throw Object.assign(new Error('Conversation is closed'),{statusCode:409});
+ const now=new Date();await db.transaction(async tx=>{
+  await tx.insert(support_messages).values({id:randomUUID(),conversation_id:conversationId,sender:'admin',body});
+  await tx.update(support_conversations).set({updated_at:now}).where(eq(support_conversations.id,conversationId));
+  await tx.insert(audit_logs).values({id:randomUUID(),user_id:null,action:`telegram.support.reply:${conversationId}`});
+ });
+ return {ok:true,username:thread.username};
+}
+async function resolveSupport(conversationId:string){
+ const [thread]=await db.select({username:users.username,status:support_conversations.status}).from(support_conversations).innerJoin(users,eq(support_conversations.user_id,users.id)).where(eq(support_conversations.id,conversationId)).limit(1);
+ if(!thread)throw Object.assign(new Error('Conversation not found'),{statusCode:404});
+ if(thread.status==='open'){
+  await db.update(support_conversations).set({status:'closed',updated_at:new Date()}).where(eq(support_conversations.id,conversationId));
+  await db.insert(audit_logs).values({id:randomUUID(),user_id:null,action:`telegram.support.resolve:${conversationId}`});
+ }
+ return {ok:true,username:thread.username};
+}
+
 const dependencies:BotApiDependencies={
  secret:config.TELEGRAM_INTERNAL_API_SECRET,
  listUsers,
@@ -72,7 +111,12 @@ const dependencies:BotApiDependencies={
   return {users:userCount,projects:projectCount,running,stopped:Math.max(0,projectCount-running)};
  },
  pendingEvents,
- ackEvents
+ ackEvents,
+ pendingSupport,
+ ackSupport,
+ supportInbox,
+ replySupport,
+ resolveSupport
 };
 
 export const registerBotApi=(app:any)=>app.register(botApi,dependencies);

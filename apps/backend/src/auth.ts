@@ -13,6 +13,7 @@ import {recordFailedLogin} from './securityEventStore.js';
 import {resolveProjectAccess} from './projectAccessPolicy.js';
 import type {ProjectPermission} from './projectPermissions.js';
 import {sendVerificationEmail,verificationEmailConfigured} from './email.js';
+import {validateAvatarDataUrl} from './avatar.js';
 export const hashToken=(s:string)=>createHash('sha256').update(s).digest('hex');
 export const fail=(statusCode:number,message:string)=>Object.assign(new Error(message),{statusCode});
 async function sendEmailVerification(user:{id:string,email:string,username:string}){
@@ -80,6 +81,18 @@ export async function auth(app:FastifyInstance){
  });
  app.post('/api/auth/logout',async(req:any,reply)=>{await db.delete(sessions).where(eq(sessions.id,hashToken(req.cookies['__Host-zh']??'')));reply.clearCookie('__Host-zh',{path:'/',secure:true,httpOnly:true,sameSite:'strict'});return {ok:true};});
  app.get('/api/me',async(req:any)=>{const {password_hash,...u}=req.user;return {...u,storage_quota_mb:config.USER_STORAGE_MB};});
+ app.put('/api/me/avatar',{config:{rateLimit:{max:12,timeWindow:'1 hour',hook:'preHandler'}}},async(req:any)=>{
+  const {avatar}=z.object({avatar:z.string().max(700000)}).parse(req.body);
+  const checked=validateAvatarDataUrl(avatar);
+  await db.update(users).set({avatar_data:checked}).where(eq(users.id,req.user.id));
+  await audit(req.user.id,'account.avatar.update');
+  return {ok:true,avatar_data:checked};
+ });
+ app.delete('/api/me/avatar',{config:{rateLimit:{max:12,timeWindow:'1 hour',hook:'preHandler'}}},async(req:any)=>{
+  await db.update(users).set({avatar_data:null}).where(eq(users.id,req.user.id));
+  await audit(req.user.id,'account.avatar.remove');
+  return {ok:true};
+ });
 }
 async function projectAccess(req:any,permission?:ProjectPermission,managementOnly=false){
  const [active]=await db.select({disabled:users.disabled}).from(users).where(eq(users.id,req.user.id));if(!active||active.disabled)throw fail(401,'Account disabled');

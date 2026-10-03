@@ -5,6 +5,8 @@ import {z} from 'zod';
 type SafeProject={slug:string;runtime:string;status:string};
 type SafeUser={id:string;username:string;role:string;disabled:boolean;banned:boolean;bannedUntil:Date|null;projects:SafeProject[]};
 type SecurityBatch={source:'host'|'skarbnik';windowStart:string;attemptCount:number;ids:string[]};
+type SupportMessage={conversationId:string;messageId:string;username:string;body:string;createdAt:Date};
+type SupportThread={conversationId:string;username:string;status:'open'|'closed';updatedAt:Date;lastMessage:string};
 export type BotApiDependencies={
  secret:string;
  listUsers:(query?:string)=>Promise<SafeUser[]>;
@@ -14,6 +16,11 @@ export type BotApiDependencies={
  status:()=>Promise<{users:number;projects:number;running:number;stopped:number}>;
  pendingEvents:(limit:number)=>Promise<SecurityBatch[]>;
  ackEvents:(ids:string[])=>Promise<{acknowledged:number}>;
+ pendingSupport:(limit:number)=>Promise<SupportMessage[]>;
+ ackSupport:(ids:string[])=>Promise<{acknowledged:number}>;
+ supportInbox:(limit:number)=>Promise<SupportThread[]>;
+ replySupport:(conversationId:string,body:string)=>Promise<{ok:boolean;username:string}>;
+ resolveSupport:(conversationId:string)=>Promise<{ok:boolean;username:string}>;
 };
 const root='/internal/bot/v1';
 const uuid=z.uuid();
@@ -61,5 +68,26 @@ export const botApi:FastifyPluginAsync<BotApiDependencies>=async(app,deps)=>{
  app.post(`${root}/security-events/ack`,async(req:any,reply)=>{
   const body=z.object({ids:z.array(z.string().min(1).max(80)).min(1).max(200)}).safeParse(req.body);if(!body.success)return invalid(reply);
   return deps.ackEvents(body.data.ids);
+ });
+ app.get(`${root}/support/pending`,async(req:any,reply)=>{
+  const parsed=z.coerce.number().int().min(1).max(100).default(50).safeParse(req.query?.limit);if(!parsed.success)return invalid(reply);
+  const messages=await deps.pendingSupport(parsed.data);return {messages:messages.map(m=>({conversationId:m.conversationId,messageId:m.messageId,username:m.username,body:m.body,createdAt:m.createdAt}))};
+ });
+ app.post(`${root}/support/ack`,async(req:any,reply)=>{
+  const body=z.object({ids:z.array(uuid).min(1).max(100)}).safeParse(req.body);if(!body.success)return invalid(reply);
+  return deps.ackSupport(body.data.ids);
+ });
+ app.get(`${root}/support/inbox`,async(req:any,reply)=>{
+  const parsed=z.coerce.number().int().min(1).max(100).default(50).safeParse(req.query?.limit);if(!parsed.success)return invalid(reply);
+  const threads=await deps.supportInbox(parsed.data);return {threads:threads.map(t=>({conversationId:t.conversationId,username:t.username,status:t.status,updatedAt:t.updatedAt,lastMessage:t.lastMessage}))};
+ });
+ app.post(`${root}/support/:id/reply`,async(req:any,reply)=>{
+  const id=uuid.safeParse(req.params.id),body=z.object({message:z.string().trim().min(1).max(2000)}).safeParse(req.body);
+  if(!id.success||!body.success)return invalid(reply);
+  return deps.replySupport(id.data,body.data.message);
+ });
+ app.post(`${root}/support/:id/resolve`,async(req:any,reply)=>{
+  const id=uuid.safeParse(req.params.id);if(!id.success)return invalid(reply);
+  return deps.resolveSupport(id.data);
  });
 };
