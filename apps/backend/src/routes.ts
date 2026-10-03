@@ -18,6 +18,8 @@ import {applyStaticProjectAction,hasProjectContainer,projectStatus,requireProjec
 import {serveStaticProjectFile,StaticFileResponse} from './staticDelivery.js';
 import {registerProjectMembersApi,type ProjectMemberStore} from './projectMembersApi.js';
 import {registerSupportWebApi} from './supportWebApi.js';
+import {registerMessengerApi} from './messengerApi.js';
+import {messengerStore} from './messengerRuntime.js';
 import {visibleProjectAccess} from './projectAccessPolicy.js';
 import {enforceTerminalProjectAccess} from './terminalAccess.js';
 import {ensureNet2Ftp,net2FtpAvailable,stopNet2Ftp} from './net2ftp.js';
@@ -64,6 +66,7 @@ export async function routes(app:FastifyInstance){
  };
  registerProjectMembersApi(app,memberStore);
  registerSupportWebApi(app);
+ registerMessengerApi(app,messengerStore);
  app.route({method:['GET','HEAD'],url:'/_public/:id/*',config:{rateLimit:{max:6000,timeWindow:'1 minute'}},handler:async(req:any,reply:any)=>{
   const parsed=z.uuid().safeParse(params(req).id);if(!parsed.success)return reply.code(404).send();
   const id=parsed.data,[project]=await db.select().from(projects).where(eq(projects.id,id)).limit(1);
