@@ -11,6 +11,7 @@ import {exclusive} from './runtime.js';
 import {isUserBlocked} from './accountAccess.js';
 import {recordFailedLogin} from './securityEventStore.js';
 import {resolveProjectAccess} from './projectAccessPolicy.js';
+import {acceptedCurrentTerms,CURRENT_TERMS_VERSION} from './terms.js';
 import type {ProjectPermission} from './projectPermissions.js';
 import {sendVerificationEmail,verificationEmailConfigured} from './email.js';
 import {validateAvatarDataUrl} from './avatar.js';
@@ -43,13 +44,15 @@ export async function auth(app:FastifyInstance){
  const loginCredentials=z.object({identifier:loginIdentifier.optional(),email:loginIdentifier.optional(),password:z.string().min(12).max(128)}).refine(x=>!!(x.identifier||x.email),{path:['identifier'],message:'Login or email is required'}).transform(x=>({identifier:x.identifier??x.email!,password:x.password}));
  app.post('/api/auth/register',{config:{rateLimit:{max:5,timeWindow:'1 hour'}}},async(req:any,reply)=>{
   if(config.REGISTRATION_OPEN!=='true')throw fail(403,'Registration closed');
-  const body=credentials.extend({username:z.string().regex(/^[a-zA-Z0-9_]{3,24}$/)}).parse(req.body);
+  const body=credentials.extend({username:z.string().regex(/^[a-zA-Z0-9_]{3,24}$/),termsAccepted:z.unknown().optional(),termsVersion:z.unknown().optional()}).parse(req.body);
+  if(!acceptedCurrentTerms(body.termsAccepted,body.termsVersion))throw fail(400,'TERMS_ACCEPTANCE_REQUIRED');
   const verificationRequired=config.EMAIL_VERIFICATION_REQUIRED==='true';
   if(verificationRequired&&!verificationEmailConfigured())throw fail(503,'EMAIL_VERIFICATION_UNAVAILABLE');
   const userId=randomUUID();
   await exclusive(async()=>{const [{count}]=await sql`select count(*)::int as count from users`;if(count>=config.MAX_USERS)throw fail(409,'Registration capacity reached');
    const password_hash=await argon2.hash(body.password,{type:argon2.argon2id,memoryCost:19456,timeCost:2,parallelism:1});
-   await db.insert(users).values({id:userId,username:body.username,email:body.email,password_hash,email_verified:!verificationRequired,max_projects:config.MAX_PROJECTS});});
+   await db.insert(users).values({id:userId,username:body.username,email:body.email,password_hash,email_verified:!verificationRequired,terms_version:CURRENT_TERMS_VERSION,terms_accepted_at:new Date(),max_projects:config.MAX_PROJECTS});});
+  await audit(userId,`terms.accepted:${CURRENT_TERMS_VERSION}`);
   if(verificationRequired){try{await sendEmailVerification({id:userId,email:body.email,username:body.username});}catch(e:any){app.log.warn({code:typeof e?.code==='string'?e.code:'mail_delivery_failed'},'Verification email delivery failed');throw fail(503,'EMAIL_DELIVERY_FAILED');}}
   reply.code(201);return {ok:true,verificationRequired};
  });

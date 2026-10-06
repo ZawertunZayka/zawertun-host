@@ -28,6 +28,8 @@ export async function ensureAdminPostgres(){
 export async function migrate(){await sql.unsafe(`
 CREATE TABLE IF NOT EXISTS users(id uuid PRIMARY KEY, username text UNIQUE NOT NULL,email text UNIQUE NOT NULL,password_hash text NOT NULL,email_verified boolean NOT NULL DEFAULT true,role text NOT NULL DEFAULT 'user',disabled boolean NOT NULL DEFAULT false,max_projects integer NOT NULL DEFAULT 3,created_at timestamptz DEFAULT now());
 ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified boolean NOT NULL DEFAULT true;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS terms_version text NULL;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS terms_accepted_at timestamptz NULL;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_data text NULL;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS messenger_last_seen_at timestamptz NULL;
 CREATE TABLE IF NOT EXISTS email_verification_tokens(id uuid PRIMARY KEY,user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,token_hash text UNIQUE NOT NULL,expires_at timestamptz NOT NULL,used_at timestamptz,created_at timestamptz NOT NULL DEFAULT now());

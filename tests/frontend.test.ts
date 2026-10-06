@@ -9,6 +9,14 @@ import {apexProjectTarget} from '../apps/backend/src/domainRouting.js';
 import {projectDatabaseConfig} from '../apps/backend/src/projectDatabaseConfig.js';
 import {defaultExecutionMode,projectModeCapabilities} from '../apps/frontend/src/projectMode.js';
 import {canManageProjectMembers,canShowProjectAction} from '../apps/frontend/src/projectAccessUi.js';
+import {TERMS_VERSION,TERMS_ALLOWED,TERMS_PROHIBITED} from '../apps/frontend/src/terms.js';
+import {CURRENT_TERMS_VERSION} from '../apps/backend/src/terms.js';
+
+test('published user agreement matches the backend-enforced registration version',()=>{
+ assert.equal(TERMS_VERSION,CURRENT_TERMS_VERSION);
+ assert.ok(TERMS_ALLOWED.length>=3);
+ assert.ok(TERMS_PROHIBITED.length>=4);
+});
 
 test('theme preference follows saved value, falls back to system, and toggles',()=>{
  assert.equal(resolveTheme(null,true),'dark');
