@@ -37,6 +37,7 @@ export async function auth(app:FastifyInstance){
   }
   const token=req.cookies['__Host-zh'];
   if(token){const available=or(eq(users.banned,false),and(eq(users.banned,true),isNotNull(users.banned_until),lte(users.banned_until,new Date())));const rows=await db.select({user:users}).from(sessions).innerJoin(users,eq(sessions.user_id,users.id)).where(and(eq(sessions.id,hashToken(token)),gt(sessions.expires_at,new Date()),eq(users.disabled,false),available)).limit(1);req.user=rows[0]?.user??null;}
+  const route=req.url.split('?')[0];if(req.user&&req.url.startsWith('/api/')&&!['/api/health','/api/me','/api/me/accept-terms','/api/auth/logout'].includes(route)&&req.user.terms_version!==CURRENT_TERMS_VERSION)throw fail(428,'TERMS_ACCEPTANCE_REQUIRED');
   if(req.url.startsWith('/api/')&&!['/api/health','/api/auth/register','/api/auth/login','/api/auth/verify-email','/api/auth/resend-verification'].includes(req.url.split('?')[0])&&!req.user)throw fail(401,'Sign in required');
   reply.header('Cache-Control','no-store');
  });
@@ -84,6 +85,7 @@ export async function auth(app:FastifyInstance){
  });
  app.post('/api/auth/logout',async(req:any,reply)=>{await db.delete(sessions).where(eq(sessions.id,hashToken(req.cookies['__Host-zh']??'')));reply.clearCookie('__Host-zh',{path:'/',secure:true,httpOnly:true,sameSite:'strict'});return {ok:true};});
  app.get('/api/me',async(req:any)=>{const {password_hash,...u}=req.user;return {...u,storage_quota_mb:config.USER_STORAGE_MB};});
+ app.post('/api/me/accept-terms',async(req:any)=>{const {termsVersion}=z.object({termsVersion:z.string().max(32)}).parse(req.body);if(termsVersion!==CURRENT_TERMS_VERSION)throw fail(400,'TERMS_VERSION_OUTDATED');await db.update(users).set({terms_version:CURRENT_TERMS_VERSION,terms_accepted_at:new Date()}).where(eq(users.id,req.user.id));await audit(req.user.id,`terms.accepted:${CURRENT_TERMS_VERSION}`);return {ok:true,termsVersion:CURRENT_TERMS_VERSION};});
  app.put('/api/me/avatar',{config:{rateLimit:{max:12,timeWindow:'1 hour',hook:'preHandler'}}},async(req:any)=>{
   const {avatar}=z.object({avatar:z.string().max(700000)}).parse(req.body);
   const checked=validateAvatarDataUrl(avatar);

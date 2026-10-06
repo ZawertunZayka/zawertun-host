@@ -1,4 +1,5 @@
 export const TERMS_VERSION='2026-10-06';
+export const requiresTermsAcceptance=(acceptedVersion:unknown)=>acceptedVersion!==TERMS_VERSION;
 
 export const TERMS_ALLOWED=[
  'Tworzyć strony edukacyjne, portfolio i projekty, do których masz prawa.',
