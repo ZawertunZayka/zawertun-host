@@ -1,5 +1,9 @@
 FROM node:22-alpine AS frontend
 WORKDIR /app
+ARG VITE_SPONSOR_TITLE=""
+ARG VITE_SPONSOR_DESCRIPTION=""
+ARG VITE_SPONSOR_URL=""
+ARG VITE_SPONSOR_LABEL=""
 COPY apps/frontend/package*.json ./
 RUN npm ci --no-fund --no-audit
 COPY apps/frontend/ ./

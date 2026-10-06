@@ -1,0 +1,11 @@
+[Unit]
+Description=Run Zawertun Host backup every day
+
+[Timer]
+OnCalendar=*-*-* 03:00:00 UTC
+Persistent=true
+AccuracySec=1min
+Unit=zawertun-backup.service
+
+[Install]
+WantedBy=timers.target

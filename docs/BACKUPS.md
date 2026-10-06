@@ -1,12 +1,13 @@
 # Backup and restore
 
-Run as server administrator: `/opt/zawertun-host/scripts/backup.sh`.
-The script briefly stops backend and running project/SFTP containers, dumps PostgreSQL and MariaDB, archives project files without following symlinks, and saves `.env` for credential decryption. It restarts only previously running containers. phpMyAdmin is also stopped during the maintenance window. Concurrent backups are prevented by flock. Archives contain secrets: mode 0700 directory, 0600 files; copy encrypted off-server. No automated cleanup is enabled.
+The `zawertun-backup.timer` systemd timer runs `/opt/zawertun-host/scripts/backup.sh` daily at 03:00 UTC and catches up after downtime. Automatic snapshots are stored in `/opt/zawertun-host/backups/daily/<UTC timestamp>`; only completed automatic snapshots older than 48 hours are removed. Manual and system safety backups elsewhere under `backups/` are not touched.
 
-Optional cron, after reviewing timing and offsite capacity:
-`0 3 * * * /opt/zawertun-host/scripts/backup.sh >> /opt/zawertun-host/backups/backup.log 2>&1`
+Each snapshot contains PostgreSQL, MariaDB, every project file tree, SFTP host keys, `.env` for credential recovery, and the Compose file. The script briefly stops the backend, phpMyAdmin and currently running project/SFTP containers to get a consistent file snapshot, then restarts only containers that were running before the backup. This means a short nightly service interruption. Concurrent backups are prevented by `flock`. Backup files are root-only; they contain secrets and must be copied encrypted off-server for protection against disk/server loss.
 
-Check a backup: from its directory, `sha256sum -c SHA256SUMS`; `gzip -t postgres.sql.gz mariadb.sql.gz projects.tar.gz`.
+Run one manually: `/opt/zawertun-host/scripts/backup.sh`.
+Check schedule: `systemctl list-timers zawertun-backup.timer`.
+Check last result: `systemctl status zawertun-backup.service` and `journalctl -u zawertun-backup.service`.
+Check a snapshot: `cd /opt/zawertun-host/backups/daily/<timestamp> && sha256sum -c SHA256SUMS && gzip -t postgres.sql.gz mariadb.sql.gz projects.tar.gz`.
 
 Restore requires a maintenance window and an operator-selected backup. Do not blindly restore over live data:
 1. Stop backend, phpMyAdmin, all project and SFTP containers. Preserve current data/images and `.env` separately.

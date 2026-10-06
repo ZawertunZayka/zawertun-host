@@ -38,8 +38,8 @@ export async function reloadProxy(){
  const site=(host:string,body:string)=>`${host} {\n${body}\n}\n`;
  const net2ftpSites=rows.filter(p=>p.status==='running'&&activeIds.has(p.id)).map(p=>net2FtpProxySite(p.id)??'').join('');
  const strictCsp=`Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; connect-src 'self' wss:; img-src 'self' data:; form-action 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'"`;
- const panel=` handle /api/* {\n  header {\n   X-Frame-Options DENY\n   ${strictCsp}\n  }\n  reverse_proxy backend:3000\n }\n${net2ftpSites} handle {\n  header {\n   X-Frame-Options DENY\n   ${strictCsp}\n  }\n  root * /srv/frontend\n  try_files {path} /index.html\n  file_server\n }`;
- const headers=` header {\n  X-Content-Type-Options nosniff\n  Referrer-Policy same-origin\n }`;
+ const panel=` handle /api/* {\n  header {\n   X-Frame-Options DENY\n   ${strictCsp}\n  }\n  reverse_proxy backend:3000\n }\n${net2ftpSites} handle {\n  header {\n   X-Frame-Options DENY\n   ${strictCsp}\n  }\n  @hashedAssets path /assets/*\n  header @hashedAssets Cache-Control "public, max-age=31536000, immutable"\n  @appShell not path /assets/*\n  header @appShell Cache-Control "no-cache"\n  root * /srv/frontend\n  try_files {path} /index.html\n  file_server\n }`;
+ const headers=` header {\n  X-Content-Type-Options nosniff\n  Referrer-Policy same-origin\n  Strict-Transport-Security "max-age=31536000"\n }`;
  const text=`{\n admin off\n auto_https disable_redirects\n}\n`+
  site(`http://${config.PANEL_HOST}`,` redir https://${config.PANEL_HOST}{uri} permanent`)+
  site(`https://localhost:8443, https://${config.PANEL_HOST}:8443`,` tls internal\n${headers}\n${panel}`)+

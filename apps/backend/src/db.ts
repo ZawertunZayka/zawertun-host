@@ -29,6 +29,7 @@ export async function migrate(){await sql.unsafe(`
 CREATE TABLE IF NOT EXISTS users(id uuid PRIMARY KEY, username text UNIQUE NOT NULL,email text UNIQUE NOT NULL,password_hash text NOT NULL,email_verified boolean NOT NULL DEFAULT true,role text NOT NULL DEFAULT 'user',disabled boolean NOT NULL DEFAULT false,max_projects integer NOT NULL DEFAULT 3,created_at timestamptz DEFAULT now());
 ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified boolean NOT NULL DEFAULT true;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_data text NULL;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS messenger_last_seen_at timestamptz NULL;
 CREATE TABLE IF NOT EXISTS email_verification_tokens(id uuid PRIMARY KEY,user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,token_hash text UNIQUE NOT NULL,expires_at timestamptz NOT NULL,used_at timestamptz,created_at timestamptz NOT NULL DEFAULT now());
 CREATE INDEX IF NOT EXISTS email_verification_tokens_user_id_idx ON email_verification_tokens(user_id);
 CREATE INDEX IF NOT EXISTS email_verification_tokens_expiry_idx ON email_verification_tokens(expires_at);
@@ -58,6 +59,14 @@ CREATE TABLE IF NOT EXISTS messenger_participants(conversation_id uuid NOT NULL 
 CREATE INDEX IF NOT EXISTS messenger_participants_user_idx ON messenger_participants(user_id,conversation_id);
 CREATE TABLE IF NOT EXISTS messenger_messages(id uuid PRIMARY KEY,conversation_id uuid NOT NULL REFERENCES messenger_conversations(id) ON DELETE CASCADE,sender_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,body text NOT NULL CHECK(length(body)<=4000),created_at timestamptz NOT NULL DEFAULT now());
 CREATE INDEX IF NOT EXISTS messenger_messages_conversation_created_idx ON messenger_messages(conversation_id,created_at);
+CREATE TABLE IF NOT EXISTS messenger_attachments(id uuid PRIMARY KEY,message_id uuid NOT NULL REFERENCES messenger_messages(id) ON DELETE CASCADE,filename text NOT NULL,media_type text NOT NULL,size_bytes integer NOT NULL,data bytea NOT NULL,created_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS messenger_attachments_message_idx ON messenger_attachments(message_id);
+CREATE TABLE IF NOT EXISTS messenger_push_subscriptions(id uuid PRIMARY KEY,user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,endpoint text NOT NULL UNIQUE,p256dh text NOT NULL,auth_key text NOT NULL,created_at timestamptz NOT NULL DEFAULT now(),updated_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS messenger_push_user_idx ON messenger_push_subscriptions(user_id);
+CREATE TABLE IF NOT EXISTS messenger_calls(id uuid PRIMARY KEY,conversation_id uuid NOT NULL REFERENCES messenger_conversations(id) ON DELETE CASCADE,caller_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,callee_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,status text NOT NULL CHECK(status IN ('ringing','active','ended','rejected')),created_at timestamptz NOT NULL DEFAULT now(),ended_at timestamptz NULL);
+CREATE INDEX IF NOT EXISTS messenger_calls_participants_idx ON messenger_calls(caller_id,callee_id,status,created_at DESC);
+CREATE TABLE IF NOT EXISTS messenger_call_events(id bigserial PRIMARY KEY,call_id uuid NOT NULL REFERENCES messenger_calls(id) ON DELETE CASCADE,sender_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,event_type text NOT NULL CHECK(event_type IN ('offer','answer','ice','accept','reject','end')),payload jsonb NULL,created_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS messenger_call_events_call_idx ON messenger_call_events(call_id,id);
 CREATE TABLE IF NOT EXISTS sessions(id text PRIMARY KEY,user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,expires_at timestamptz NOT NULL);
 CREATE TABLE IF NOT EXISTS security_events(id text PRIMARY KEY,source text NOT NULL CHECK(source IN ('host','skarbnik')),created_at timestamptz NOT NULL,delivered_at timestamptz NULL);
 CREATE INDEX IF NOT EXISTS security_events_pending ON security_events(created_at) WHERE delivered_at IS NULL;

@@ -3,6 +3,7 @@ import {users,projects,sessions} from './schema.js';
 import {eq} from 'drizzle-orm';
 import {docker,cname,inspect,exclusive,stopSftp,reloadProxy} from './runtime.js';
 import {createAccountAdmin} from './accountAdmin.js';
+import {stopNet2Ftp} from './net2ftp.js';
 
 const service=createAccountAdmin({
  exclusive,
@@ -15,6 +16,7 @@ const service=createAccountAdmin({
  containers:{
   stopProject:async(id)=>{const state=await inspect(id);if(state?.State.Running)await docker.getContainer(cname(id)).stop({t:3});},
   stopSftp,
+  stopNet2Ftp,
   stopStaticProject:async(id)=>{await db.update(projects).set({status:'stopped'}).where(eq(projects.id,id));await reloadProxy();}
  }
 });

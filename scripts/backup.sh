@@ -5,8 +5,12 @@ umask 077
 exec 9>/run/zawertun-backup.lock
 flock -n 9 || { echo "Backup already running" >&2; exit 1; }
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
-target="backups/$stamp"
-mkdir -p "$target"
+backup_root="backups/daily"
+target="$backup_root/$stamp"
+mkdir -p "$backup_root"
+chmod 700 backups "$backup_root"
+mkdir "$target"
+chmod 700 "$target"
 # Stop mutators for a consistent snapshot. Restart only containers that were running.
 mapfile -t running < <(docker ps --filter label=zawertun.project --format '{{.ID}}')
 restore() { docker compose start backend phpmyadmin >/dev/null; if ((${#running[@]})); then docker start "${running[@]}" >/dev/null; fi; }
@@ -26,4 +30,16 @@ done < <(docker volume ls --format '{{.Name}}' --filter name=zh-sshkeys-)
 cp .env "$target/.env"
 cp docker-compose.yml "$target/"
 sha256sum "$target"/*.gz > "$target/SHA256SUMS"
+gzip -t "$target/postgres.sql.gz" "$target/mariadb.sql.gz" "$target/projects.tar.gz"
+sha256sum -c "$target/SHA256SUMS" >/dev/null
+touch "$target/.complete"
+chmod 600 "$target/.complete"
+# Prune only completed timestamped daily backups; preserve manual/system safety backups.
+for old in "$backup_root"/????????T??????Z; do
+  [[ -d "$old" && -f "$old/.complete" ]] || continue
+  [[ "$(basename "$old")" =~ ^[0-9]{8}T[0-9]{6}Z$ ]] || continue
+  if find "$old" -maxdepth 0 -type d -mmin +2879 -print -quit | grep -q .; then
+    rm -r -- "$old"
+  fi
+done
 printf 'Backup saved: %s\n' "$target"
