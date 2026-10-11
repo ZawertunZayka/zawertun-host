@@ -75,6 +75,7 @@ CREATE TABLE IF NOT EXISTS sessions(id text PRIMARY KEY,user_id uuid NOT NULL RE
 CREATE TABLE IF NOT EXISTS security_events(id text PRIMARY KEY,source text NOT NULL CHECK(source IN ('host','skarbnik')),created_at timestamptz NOT NULL,delivered_at timestamptz NULL);
 CREATE INDEX IF NOT EXISTS security_events_pending ON security_events(created_at) WHERE delivered_at IS NULL;
 CREATE TABLE IF NOT EXISTS bot_action_keys(idempotency_key text PRIMARY KEY,action text NOT NULL,result jsonb NULL,completed boolean NOT NULL DEFAULT false,created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS platform_settings(key text PRIMARY KEY,value text NOT NULL,updated_at timestamptz NOT NULL DEFAULT now());
 CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at);
 `);}
 export async function audit(uid:string,action:string){await db.insert(schema.audit_logs).values({id:randomUUID(),user_id:uid,action});}
