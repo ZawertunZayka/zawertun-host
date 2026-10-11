@@ -25,13 +25,115 @@ function SupporterBadge(){return <span className="supporter-badge" title="Wspier
 function catFrameSequence(clip:{start:number;end:number;direction:number}){const forward=Array.from({length:Math.max(1,clip.end-clip.start+1)},(_,i)=>clip.start+i);const sequence=clip.direction===1?forward.reverse():clip.direction===2?[...forward,...forward.slice(1,-1).reverse()]:clip.direction===3?[...forward.reverse(),...forward.slice(1,-1)]:forward;const visible=sequence.filter(frame=>CAT_VISIBLE_FRAMES.has(frame));return visible.length?visible:[CAT_DEFAULT_FRAME]}
 const CAT_LABELS:Record<string,string>={Idle:'Odpoczynek',W:'Chodzenie',Sit:'Siadanie',Tilt:'Przechylenie',Lift:'Podnoszenie',Yes:'Tak',No:'Nie',Dance:'Taniec',Stand:'Wstawanie',SIt:'Siadanie',Start:'Start',Jump:'Skok',Fall:'Spadanie',Stop:'Zatrzymanie',Prepare:'Przygotowanie',Brake:'Hamowanie',FToT:'Przewrót',TToF:'Powrót',TTOF:'Powrót',W_two:'Chodzenie',Run:'Bieg',Rest:'Odpoczynek',Rset:'Odpoczynek',Dream:'Sen',Sneak:'Skradanie',SU:'Skradanie',Move:'Ruch',Aggress:'Postawa obronna',Eat:'Jedzenie',Sit_Eat:'Jedzenie na siedząco',Dmg:'Otrzymanie obrażeń',Die:'Upadek',Spawn:'Pojawienie się',Attack:'Atak',Dig:'Kopanie',Pooping:'Kuweta',Pushes:'Pchanie',Pull:'Ciągnięcie',Back:'Chodzenie tyłem',Climb:'Wspinanie',Scratching:'Drapanie',Scratchng:'Drapanie',Frame:'Klatka'};
 function catClipLabel(name:string,index:number){const parts=name.split('_');const label=parts.map((part,i)=>CAT_LABELS[part]??(/^[0-9]+$/.test(part)?'':part)).filter(Boolean).join(' ');return `${label||'Animacja'}${/_[0-9]+$/.test(name)?` ${name.split('_').at(-1)}`:''}`}
+const CAT_ROASTS=[
+ '„{name}” wygląda jak szkic, który przez przypadek trafił na produkcję.',
+ 'Ten layout jest tak nierówny, że kocie wąsy mają lepszą siatkę.',
+ '„{name}” chyba zapomniał, że istnieją marginesy.',
+ 'Kolory walczą ze sobą zacieklej niż koty o ostatni kawałek kanapy.',
+ '„{name}” na telefonie? Kot już słyszy, jak elementy spadają z ekranu.',
+ 'Tu przydałoby się trochę CSS-u i dużo spokojnego patrzenia.',
+ 'Ten nagłówek zajmuje pół strony, a nadal nie mówi, o co chodzi.',
+ '„{name}” ma tyle wolnego miejsca, jakby treść uciekła przed layoutem.',
+ 'Przyciski wyglądają, jakby każdy przyszedł z innej strony.',
+ 'Responsywność tego projektu chyba wyszła na spacer i nie wróciła.',
+ '„{name}” potrzebuje siatki bardziej niż kot nowego drapaka.',
+ 'Ten kontrast jest tak słaby, że nawet kret musiałby mrużyć oczy.',
+ 'Ktoś tu ustawił odstępy na chybił trafił. Kot to widzi.',
+ '„{name}” wygląda jak trzy różne pomysły sklejone bez narady.',
+ 'Menu jest tak zagubione, że samo potrzebuje instrukcji.',
+ 'Na małym ekranie ten układ chyba gra w chowanego.',
+ 'Ten tekst zlewa się z tłem. Kocie oczy też mają swoje granice.',
+ '„{name}” ma więcej ramek niż porządku.',
+ 'Te fonty nie rozmawiają ze sobą. Nawet nie siedzą przy jednym stole.',
+ 'Przycisk jest tak niepozorny, że kot prawie go nie zauważył.',
+ 'Ten układ wygląda, jakby padding był wybierany kostką.',
+ '„{name}” aż prosi się o porządne wyrównanie elementów.',
+ 'Zaokrągleń jest tu tyle, że strona zaraz zacznie się turlać.',
+ 'Cień pod kartą jest bardziej widoczny niż sama treść.',
+ 'Ten hero wygląda na wielki, ale pomysł w środku jest malutki.',
+ '„{name}” chyba nie widział jeszcze telefonu w orientacji pionowej.',
+ 'Hierarchia? Tu wszystko krzyczy jednocześnie.',
+ 'Nagłówek, tekst i przycisk stoją tak blisko, że potrzebują przestrzeni.',
+ 'Kot widział schludniejsze foldery niż ten arkusz stylów.',
+ 'Ten formularz ma tyle pól, jakby pytał o rodowód myszy.',
+ '„{name}” nie potrzebuje kolejnej animacji, tylko lepszego układu.',
+ 'Ikony wyglądają, jakby nie wiedziały, do jakiego zestawu należą.',
+ 'To tło konkuruje z treścią. Treść przegrywa.',
+ 'Na tej stronie nawet kursor nie wie, gdzie ma patrzeć.',
+ 'Sekcja jest tak długa, że kot zdążyłby uciąć sobie drzemkę.',
+ '„{name}” ma przyciski w rozmiarze dla mrówek.',
+ 'Ten układ na tablecie pewnie składa się jak papierowa budka.',
+ 'Kolory są odważne. Szkoda, że odważnie się nie zgadzają.',
+ 'Za dużo ozdób, za mało odpowiedzi na pytanie: po co?',
+ 'Ten tekst jest tak ciasny, że nawet przecinki nie mają miejsca.',
+ '„{name}” ma pięć stylów przycisku i żadnego wspólnego planu.',
+ 'Kot poleca wyrównać te karty, zanim zaczną migrować.',
+ 'Logo jest samotne, nagłówek zbędny, a treść gdzieś z tyłu.',
+ 'Ta strona na telefonie wygląda na niezłą gimnastykę dla palców.',
+ 'Ktoś pomylił „minimalistycznie” z „zapomniałem dodać treść”.',
+ '„{name}” ma tyle pustego miejsca, że można tam urządzić kuwetę.',
+ 'Link wygląda jak zwykły tekst. Kot nie będzie zgadywał.',
+ 'Ten popup zasłania więcej niż tłumaczy.',
+ 'Animacja jest szybsza od pomysłu, który miała pokazać.',
+ 'Wszystko jest ważne, więc nic nie jest ważne. Miau.',
+ '„{name}” chyba ustawia szerokość na oko. I to z zamkniętymi oczami.',
+ 'Karty mają różne wysokości, jakby każda dostała inne polecenie.',
+ 'To menu ma więcej zakamarków niż kocia kryjówka.',
+ 'Na tym ekranie trudno znaleźć nawet własny ogon.',
+ 'Przycisk „dalej” wygląda, jakby sam chciał się cofnąć.',
+ 'Ten gradient nie uratuje układu. Kot sprawdził.',
+ '„{name}” potrzebuje mniej dekoracji i więcej czytelności.',
+ 'Treść jest schowana tak dobrze, że można ją zgłosić jako zaginioną.',
+ 'Nagłówek ma rozmiar billboardu, a sens drobny jak pchła.',
+ 'To nie jest układ responsywny, tylko układ z nadzieją.',
+ 'Kot widział bardziej przemyślane menu na opakowaniu karmy.',
+ 'Elementy uciekają od wspólnej linii jak myszy przed kotem.',
+ '„{name}” wygląda, jakby każdy komponent miał innego właściciela.',
+ 'Ta paleta potrzebuje mediatora. Kolory ewidentnie się nie dogadują.',
+ 'Czy ten tekst ma być czytelny, czy tylko dekoracyjny?',
+ 'Przydałby się focus. Klawiatura też chce tu coś znaleźć.',
+ 'Ta strona ma więcej cieni niż konkretów.',
+ 'Karty są tak napompowane, że zaraz odlecą.',
+ '„{name}” robi wrażenie, ale głównie przez bałagan.',
+ 'Gdzie kończy się jedna sekcja, a zaczyna druga? Kot zgaduje.',
+ 'Na telefonie przyciski chyba wymagają lupy i precyzji chirurga.',
+ 'Treść i obrazki są ustawione jak sąsiedzi po kłótni.',
+ 'Ten sidebar wygląda na ważny, ale zabiera pół widoku.',
+ 'Nagłówek jest tak ciężki, że strona ledwo go unosi.',
+ 'Za dużo różnych promieni zaokrągleń. To nie jest koci ogród.',
+ '„{name}” mógłby zdecydować, czy jest jasny, ciemny, czy niezdecydowany.',
+ 'Mały ekran obnaża tu każdy niedokończony pomysł.',
+ 'Ikona bez etykiety to zagadka, a nie wygodny interfejs.',
+ 'Ten odstęp jest gigantyczny. Ktoś chyba mierzył go łapą.',
+ 'To zdjęcie jest wielkie, ale nie pomaga znaleźć żadnej informacji.',
+ '„{name}” wygląda jak wersja robocza, która zapomniała się przedstawić.',
+ 'Ta stopka pojawia się dopiero po wyprawie na koniec świata.',
+ 'Elementy nachodzą na siebie, jakby walczyły o miejsce przy misce.',
+ 'Przydałby się jeden styl. Teraz każdy przycisk gra solo.',
+ 'Ta strona nie potrzebuje więcej fajerwerków, tylko porządku.',
+ 'Koty lubią siatki. Ten projekt najwyraźniej nie.',
+ '„{name}” ma za mało oddechu tam, gdzie go potrzeba, i za dużo gdzie indziej.',
+ 'To menu na mobile wygląda, jakby utknęło w drzwiach.',
+ 'Jeden rozmiar tekstu na wszystko? Nawet kot ma lepszą hierarchię.',
+ 'Ten border jest tak mocny, że treść ledwo widać.',
+ 'Strona ładuje się, ale jej układ nadal wygląda na zaskoczony.',
+ '„{name}” ma więcej przypadkowych odstępów niż kłaczków na kanapie.',
+ 'Ten przycisk jest tak blisko krawędzi, że zaraz spadnie.',
+ 'Wyrównanie elementów przypomina kolejkę po karmę w poniedziałek rano.',
+ 'Za dużo tekstu w jednym miejscu, za mało wskazówek w drugim.',
+ 'Ten układ potrzebuje planu, nie kolejnej łatki.',
+ 'Responsywność wygląda tu na opcjonalną funkcję. To nie jest dobry znak.',
+ '„{name}” ma potencjał, ale obecny wygląd skutecznie go ukrywa.',
+ 'Kontrast, odstępy i hierarchia proszą o wspólną rozmowę.',
+ 'Kot nie rozumie, czemu ważny przycisk jest najmniej widoczny.'
+] as const;
 const CAT_LOOPING_CHOICES=new Set(['W_1','W_2','W_two','Run_1','Run_2','Run_3','Run_4','Idle_1','Idle_2','Idle_3','Idle_4','Idle_5','Idle_two_1','Sit_1','Sit_2','Rest_1','Rest_2','Rset_3','Rest_4','Dream','Aggress','Idle_Eat','Idle_Eat_2','Sit_Eat','Sneak_up_Idle']);
 const CAT_ROAMING_CHOICES=new Set(['W_1','W_2','W_two','Run_1','Run_2','Run_3','Run_4']);
 const catMinX=()=>window.innerWidth>=768?248:8;
-function WanderingCat({enabled,projects=[]}:{enabled:boolean;projects?:any[]}){
+function WanderingCat({enabled,projects=[],accountId}:{enabled:boolean;projects?:any[];accountId:string}){
  const [position,setPosition]=useState(()=>({x:Math.min(Math.max(catMinX(),window.innerWidth*.56),Math.max(catMinX(),window.innerWidth-112)),y:Math.min(Math.max(76,window.innerHeight*.72),Math.max(68,window.innerHeight-108))}));
- const [dragging,setDragging]=useState(false),[menuOpen,setMenuOpen]=useState(false),[clipIndex,setClipIndex]=useState(()=>Math.max(0,CAT_CLIPS.findIndex(c=>c.name==='W_1'))),[frame,setFrame]=useState(CAT_DEFAULT_FRAME),[speech,setSpeech]=useState<{text:string;id:number}|null>(null);
- const randomCatReview=()=>{if(Math.random()<0.25)return 'Ебать, ты валенок, как ты это вообще написал?';const available=projects.filter(p=>p?.name);const project=available.length?available[Math.floor(Math.random()*available.length)]:null;const name=project?`„${project.name}”`: 'Ten projekt';const comments=[`${name}: ten layout jest paskudny. Popraw CSS, bo aż kłuje w oczy.`,`Responsywność ${name} chyba leży i kwiczy. Sprawdź, czy telefon nie rozsypie tego na kawałki.`,`Te kolory się gryzą, a układ wygląda jak robiony na kolanie. Zrób z tym porządek.`,`Co za bałagan w CSS — nawet kot nie chciałby tam zamieszkać.`,`Ładne? No nie. ${name} potrzebuje porządnego remontu.`];return comments[Math.floor(Math.random()*comments.length)]};
+ const [dragging,setDragging]=useState(false),[menuOpen,setMenuOpen]=useState(false),[clipIndex,setClipIndex]=useState(()=>Math.max(0,CAT_CLIPS.findIndex(c=>c.name==='W_1'))),[frame,setFrame]=useState(CAT_DEFAULT_FRAME),[speech,setSpeech]=useState<{text:string;id:number}|null>(null),[prankProject,setPrankProject]=useState<any>(null);
+ const randomCatReview=()=>{if(Math.random()<0.25)return 'Ебать, ты валенок, как ты это вообще написал?';const available=projects.filter(p=>p?.name);const project=available.length?available[Math.floor(Math.random()*available.length)]:null;const name=project?`„${project.name}”`: 'Ten projekt';return CAT_ROASTS[Math.floor(Math.random()*CAT_ROASTS.length)].replaceAll('{name}',name)};
  const showCatReview=()=>setSpeech({text:randomCatReview(),id:Date.now()+Math.random()});
  const direction=useRef(1),draggingRef=useRef(false),didMove=useRef(false),interactionRef=useRef(false),returnClipRef=useRef('W_1'),pointerStart=useRef({x:0,y:0});
  useEffect(()=>{if(!enabled)return;const timer=window.setInterval(()=>{if(draggingRef.current||interactionRef.current||matchMedia('(prefers-reduced-motion: reduce)').matches)return;setPosition(p=>{const minX=catMinX(),maxX=Math.max(minX,innerWidth-112),maxY=Math.max(68,innerHeight-108);let x=p.x+direction.current*1.25;if(x<minX||x>maxX){direction.current*=-1;x=Math.max(minX,Math.min(maxX,x))}const y=Math.max(68,Math.min(maxY,p.y+Math.sin(Date.now()/1700)*.42));return{x,y}})},50);return()=>clearInterval(timer)},[enabled]);
@@ -42,7 +144,7 @@ function WanderingCat({enabled,projects=[]}:{enabled:boolean;projects?:any[]}){
  if(!enabled)return null;
  const playCatClip=(name:string)=>{const index=CAT_CLIPS.findIndex(c=>c.name===name);if(index<0)return;const sequence=catFrameSequence(CAT_CLIPS[index]);interactionRef.current=true;setClipIndex(index);const first=sequence[0]??CAT_DEFAULT_FRAME;setFrame(CAT_VISIBLE_FRAMES.has(first)?first:CAT_DEFAULT_FRAME)};
  const clamp=(x:number,y:number)=>setPosition({x:Math.max(catMinX(),Math.min(Math.max(catMinX(),innerWidth-112),x)),y:Math.max(68,Math.min(Math.max(68,innerHeight-108),y))});
- const openMenu=()=>{if(didMove.current){didMove.current=false;return}playCatClip('Sit_Yes');showCatReview();setMenuOpen(v=>!v)};
+ const openMenu=()=>{if(didMove.current){didMove.current=false;return}playCatClip('Sit_Yes');showCatReview();try{const clickKey=`zh-cat-clicks:${accountId}`,seenKey=`zh-cat-prank-seen:${accountId}`;const clicks=(Number(localStorage.getItem(clickKey))||0)+1;localStorage.setItem(clickKey,String(clicks));if(clicks>=3&&!localStorage.getItem(seenKey)){const owned=projects.filter((p:any)=>p?.name&&p.is_owner!==false);if(owned.length){const selected=owned[Math.floor(Math.random()*owned.length)];localStorage.setItem(seenKey,'1');setPrankProject(selected);setMenuOpen(false);return}}}catch{}setMenuOpen(v=>!v)};
  const menuLeft=Math.max(8,Math.min(position.x,innerWidth-312)),menuTop=position.y+116>innerHeight-390?Math.max(68,position.y-382):position.y+116;
  const moveWithKeyboard=(key:string)=>{const moves:{[key:string]:[number,number]}={ArrowUp:[0,-24],ArrowDown:[0,24],ArrowLeft:[-24,0],ArrowRight:[24,0]};const move=moves[key];if(!move)return false;if(key==='ArrowLeft')direction.current=-1;if(key==='ArrowRight')direction.current=1;clamp(position.x+move[0],position.y+move[1]);playCatClip('Run_1');return true};
  return <>
@@ -55,6 +157,7 @@ function WanderingCat({enabled,projects=[]}:{enabled:boolean;projects?:any[]}){
    <div className="cat-pet-menu-note">Pozy, takie jak siedzenie, zapętlają się. Krótkie gesty odtwarzają się raz, a potem kot wraca do wybranego zachowania.</div>
    <div className="cat-pet-animation-list">{CAT_CLIPS.map((clip,index)=><button type="button" key={clip.name+'-'+index} title={clip.name+' · klatki '+clip.start+'–'+clip.end} onClick={()=>{if(CAT_LOOPING_CHOICES.has(clip.name))returnClipRef.current=clip.name;interactionRef.current=!CAT_ROAMING_CHOICES.has(clip.name);setClipIndex(index);setFrame(CAT_VISIBLE_FRAMES.has(clip.start)?clip.start:CAT_DEFAULT_FRAME);setMenuOpen(false)}}>{catClipLabel(clip.name,index)}</button>)}</div>
   </section>}
+  {prankProject&&<Modal title="Kocia propozycja" onClose={()=>setPrankProject(null)}><div className="cat-prank-copy"><p>Kot uważa, że projekt <strong>„{prankProject.name}”</strong> jest tak nieudany, że nic go już nie uratuje. Proponuje go usunąć.</p><small>To tylko żart. Kliknięcie niczego nie usuwa i nie wysyła żądania do serwera.</small></div><div className="actions"><button className="danger" onClick={()=>{}}>Usuń projekt</button></div></Modal>}
  </>
 }
 function SeasonalDecor({theme}:{theme:string}){if(theme==='default')return null;const icons=theme==='halloween'?['🍂','🍁','🍂','🍁']:theme==='new-year'?['❄','❅','❆','❄']:['🌸','✿','🌸','✿'];return <div className={`seasonal-decor ${theme}`} aria-hidden="true">{Array.from({length:16},(_,i)=><span key={`${theme}-${i}`} style={{left:`${(i*37)%101}%`,animationDelay:`-${(i*1.17)%13}s`,animationDuration:`${9+(i%6)}s`,fontSize:`${14+(i%4)*3}px`}}>{icons[i%icons.length]}</span>)}{theme==='halloween'&&<><div className="witch-flight"><svg viewBox="0 0 180 82" role="presentation"><path d="M22 62 167 35" stroke="#805333" strokeWidth="4" strokeLinecap="round"/><path d="m19 57-12-8 7 13-12 5 18-1 7 8-3-11 12-6Z" fill="#c6873c"/><path d="m68 53 9-17 22 2 13 19-20-3-24 5Z" fill="#37283f"/><circle cx="84" cy="30" r="8" fill="#edc3a0"/><path d="m73 29 11-20 11 21Z" fill="#29202f"/><path d="m91 44 20 7 12-8M76 52l-8 11" fill="none" stroke="#29202f" strokeWidth="5" strokeLinecap="round"/><path d="m106 60 18-3m-20 8 21-3m-18 8 19-3" stroke="#c6873c" strokeWidth="2" strokeLinecap="round"/><circle cx="87" cy="30" r="1.3" fill="#38263a"/></svg><i>✦</i></div><span className="halloween-bat bat-one">🦇</span><span className="halloween-bat bat-two">🦇</span><span className="halloween-raven">🐦‍⬛</span><span className="halloween-ghost">👻</span></>}</div>}
@@ -88,7 +191,7 @@ function App(){
  const listAction=(projectId:string,name:string)=>run(async()=>{await api(`/projects/${projectId}/${name}`,'POST');await refresh()},name==='stop'?'Projekt zatrzymany.':name==='start'?'Projekt uruchomiony.':'Projekt uruchomiony ponownie.');
  const nav=(p:string,label:string,icon:React.ReactNode,active=path===p||(p==='/projects'&&path.startsWith('/projects/')))=><button key={p} aria-current={active?'page':undefined} className={active?'selected':''} onClick={()=>go(p)}>{icon}<span>{label}</span></button>;
  const isProject=path.startsWith('/projects/')&&project?.id===id;
-  return <div className={`layout ${menuOpen?'menu-open':''}`}><SeasonalDecor theme={seasonalTheme}/><WanderingCat enabled={seasonalTheme==='halloween'} projects={items}/> <button className="drawer-backdrop" aria-label="Zamknij menu" onClick={()=>setMenuOpen(false)}/><aside><a className="brand" href="/dashboard" onClick={e=>{e.preventDefault();go('/dashboard')}}><span className="mark">Z</span><span>Zawertun<b>HOST</b></span></a><span className="nav-label">PRZESTRZEŃ ROBOCZA</span><nav>{nav('/dashboard','Przegląd',<LayoutDashboard size={17}/>)}{nav('/projects','Projekty',<Server size={17}/>)}{nav('/messages','Wiadomości',<MessageCircle size={17}/>)}</nav><span className="nav-label nav-tools">NARZĘDZIA</span><nav>{nav('/files','Pliki',<File size={17}/>)}{nav('/databases','Bazy danych',<DatabaseIcon size={17}/>)}{nav('/sftp','SFTP',<HardDrive size={17}/>)}</nav><a className="external-nav" href="https://db.zawertun.com" target="_blank" rel="noreferrer"><ExternalLink size={16}/>phpMyAdmin</a><span className="nav-label nav-tools">KONTO</span><nav>{nav('/settings','Ustawienia',<Settings size={17}/>)}{nav('/help','Pomoc',<HelpCircle size={17}/>)}{nav('/donate','Wesprzyj projekt',<Heart size={17}/>)}</nav>{user.role==='admin'&&<><span className="nav-label nav-tools">ADMINISTRACJA</span><nav>{[['users','Użytkownicy',<Users size={17}/>],['all-projects','Wszystkie projekty',<Server size={17}/>],['resources','Zasoby',<Activity size={17}/>],['system-logs','Logi systemowe',<File size={17}/>],['appearance','Wygląd strony',<Sparkles size={17}/>]].map(([section,label,icon]:any)=><button key={section} className={path==='/admin'&&adminSection===section?'selected':''} onClick={()=>{setAdminSection(section);go('/admin');window.scrollTo({top:0})}}>{icon}<span>{label}</span></button>)}</nav></>}<div className="aside-bottom"><div className="avatar">{user.avatar_data?<img src={user.avatar_data} alt=""/>:user.username[0].toUpperCase()}</div><div className="account-name">{user.username}{user.supporter&&<SupporterBadge/>}<small>{user.role==='admin'?'Administrator':'Konto osobiste'}</small></div><button title="Wyloguj się" aria-label="Wyloguj się" onClick={logout}><LogOut size={16}/></button></div></aside><main><header><div className="header-context"><button className="mobile-menu" aria-label="Otwórz menu" aria-expanded={menuOpen} onClick={()=>setMenuOpen(!menuOpen)}><Menu size={19}/></button><span>Przestrzeń robocza <span className="muted">/ {isProject?project.name:pathLabel(path)}</span></span></div><div className="header-actions"><a className="button site-home-link" href="https://zawertun.com" target="_blank" rel="noreferrer" aria-label="Otwórz stronę główną Zawertun"><Globe size={15}/><span>Strona główna</span></a><span className="badge">● Platforma edukacyjna</span>{themeButton}</div></header>{error&&<div role="alert" className="error">{error}<button aria-label="Zamknij komunikat" onClick={()=>setError('')}>×</button></div>}{busy&&<div className="progress"><LoaderCircle size={14} className="spin"/> Trwa wykonywanie operacji…</div>}
+  return <div className={`layout ${menuOpen?'menu-open':''}`}><SeasonalDecor theme={seasonalTheme}/><WanderingCat enabled={seasonalTheme==='halloween'} projects={items.filter((p:any)=>p.is_owner!==false)} accountId={user.id}/> <button className="drawer-backdrop" aria-label="Zamknij menu" onClick={()=>setMenuOpen(false)}/><aside><a className="brand" href="/dashboard" onClick={e=>{e.preventDefault();go('/dashboard')}}><span className="mark">Z</span><span>Zawertun<b>HOST</b></span></a><span className="nav-label">PRZESTRZEŃ ROBOCZA</span><nav>{nav('/dashboard','Przegląd',<LayoutDashboard size={17}/>)}{nav('/projects','Projekty',<Server size={17}/>)}{nav('/messages','Wiadomości',<MessageCircle size={17}/>)}</nav><span className="nav-label nav-tools">NARZĘDZIA</span><nav>{nav('/files','Pliki',<File size={17}/>)}{nav('/databases','Bazy danych',<DatabaseIcon size={17}/>)}{nav('/sftp','SFTP',<HardDrive size={17}/>)}</nav><a className="external-nav" href="https://db.zawertun.com" target="_blank" rel="noreferrer"><ExternalLink size={16}/>phpMyAdmin</a><span className="nav-label nav-tools">KONTO</span><nav>{nav('/settings','Ustawienia',<Settings size={17}/>)}{nav('/help','Pomoc',<HelpCircle size={17}/>)}{nav('/donate','Wesprzyj projekt',<Heart size={17}/>)}</nav>{user.role==='admin'&&<><span className="nav-label nav-tools">ADMINISTRACJA</span><nav>{[['users','Użytkownicy',<Users size={17}/>],['all-projects','Wszystkie projekty',<Server size={17}/>],['resources','Zasoby',<Activity size={17}/>],['system-logs','Logi systemowe',<File size={17}/>],['appearance','Wygląd strony',<Sparkles size={17}/>]].map(([section,label,icon]:any)=><button key={section} className={path==='/admin'&&adminSection===section?'selected':''} onClick={()=>{setAdminSection(section);go('/admin');window.scrollTo({top:0})}}>{icon}<span>{label}</span></button>)}</nav></>}<div className="aside-bottom"><div className="avatar">{user.avatar_data?<img src={user.avatar_data} alt=""/>:user.username[0].toUpperCase()}</div><div className="account-name">{user.username}{user.supporter&&<SupporterBadge/>}<small>{user.role==='admin'?'Administrator':'Konto osobiste'}</small></div><button title="Wyloguj się" aria-label="Wyloguj się" onClick={logout}><LogOut size={16}/></button></div></aside><main><header><div className="header-context"><button className="mobile-menu" aria-label="Otwórz menu" aria-expanded={menuOpen} onClick={()=>setMenuOpen(!menuOpen)}><Menu size={19}/></button><span>Przestrzeń robocza <span className="muted">/ {isProject?project.name:pathLabel(path)}</span></span></div><div className="header-actions"><a className="button site-home-link" href="https://zawertun.com" target="_blank" rel="noreferrer" aria-label="Otwórz stronę główną Zawertun"><Globe size={15}/><span>Strona główna</span></a><span className="badge">● Platforma edukacyjna</span>{themeButton}</div></header>{error&&<div role="alert" className="error">{error}<button aria-label="Zamknij komunikat" onClick={()=>setError('')}>×</button></div>}{busy&&<div className="progress"><LoaderCircle size={14} className="spin"/> Trwa wykonywanie operacji…</div>}
  {path==='/messages'?<MessengerPage user={user}/>:isProject?<ProjectPage project={project} isAdmin={user.role==='admin'} tab={tab} busy={busy} go={go} run={run} action={action} refresh={refresh} confirmDelete={()=>setConfirm({title:'Usunąć projekt?',confirmLabel:'Usuń projekt',message:`Wpisz nazwę projektu „${project.name}”, aby potwierdzić usunięcie wraz z plikami i bazami danych.`,typed:project.name,action:()=>run(async()=>{await api('/projects/'+id,'DELETE');setConfirm(null);setToast('Projekt został usunięty.');go('/projects')})})}/>:path==='/admin'?<Admin user={user} run={run} section={adminSection} onSection={setAdminSection} go={go} busy={busy} seasonalTheme={seasonalTheme} setSeasonalTheme={setSeasonalTheme}/>:path==='/projects'?<Projects items={items} user={user} busy={busy} loading={projectsLoading} go={go} run={run} listAction={listAction} refresh={refresh}/>:path==='/files'||path==='/databases'||path==='/sftp'?<ToolPicker section={path.slice(1)} items={items} loading={projectsLoading} go={go}/>:path==='/settings'?<SettingsPage user={user} logout={logout} themeButton={themeButton} go={go} setUser={setUser} supporterAccent={supporterAccent} setSupporterAccent={setSupporterAccent}/>:path==='/help'?<HelpPage/>:path==='/donate'?<DonatePage themeButton={themeButton}/>:<Dashboard user={user} items={items} busy={busy} loading={projectsLoading} go={go} listAction={listAction} run={run}/>}
  <footer>Zawertun Host <span>Twórz. Ucz się. Uruchamiaj.</span></footer>{toast&&<div role="status" className="toast"><Check size={16}/>{toast}<button aria-label="Zamknij" onClick={()=>setToast('')}><X size={15}/></button></div>}{confirm&&<ConfirmDialog data={confirm} close={()=>setConfirm(null)}/>}</main></div>;
 }
