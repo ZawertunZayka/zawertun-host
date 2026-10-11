@@ -144,3 +144,5 @@ Last verified: 2026-10-11 UTC.
 - Halloween cat update: doubled the displayed sprite to 96 px, constrained wandering/dragging to the viewport, and adjusted the movement bounds. The cat no longer blinks; its walking animation stays continuous.
 
 - Removed the blinking effect at user request because it made the sprite appear to disappear briefly. The walking animation continues uninterrupted.
+
+- The cat action menu exposes all 94 animation clips from the user-supplied sprite source. A frame-visibility map catches 219 transparent atlas frames and substitutes a visible walking frame, preventing the sprite from vanishing while actions play.
