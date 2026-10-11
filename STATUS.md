@@ -150,3 +150,4 @@ Last verified: 2026-10-11 UTC.
 - The cat now reacts to pointer hover, clicks, dragging, and keyboard movement with matching animation clips, then returns to its walking loop.
 - On desktop it stays clear of the fixed sidebar; while an interaction animation plays, the cat pauses its roaming so the pose remains easy to see. Short clips hold their last visible frame briefly, and the lift/pull poses loop while dragging.
 - Chosen idle, sitting, resting, eating, and movement states now loop until another behavior is selected. One-shot gestures such as scratching return to that selected state; while walking, the cat occasionally makes a small spontaneous gesture.
+- The Halloween cat can show light-hearted Polish roasts about projects on click and during occasional idle gestures. The speech bubble explicitly says these are jokes, not an automated quality or responsiveness audit.
