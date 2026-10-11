@@ -136,3 +136,5 @@ Last verified: 2026-10-11 UTC.
 - The seasonal theme deployment on October 11 completed after the initial health request hit the brief container startup window: Caddy/backend are running, public `/api/health` and `/api/theme` both return HTTP 200, and `/api/theme` currently reports the stored Halloween theme.
 
 - Seasonal polish: added rare raven, ghost and black-cat fly-bys to Halloween and explicitly preserved the standard mint brand mark and primary button colors.
+
+- Halloween companion: a draggable black cat wanders gently around the viewport, can be moved with touch, pointer or arrow keys, pauses when grabbed, and respects reduced-motion settings. It only appears while the Halloween theme is active.
