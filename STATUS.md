@@ -151,3 +151,5 @@ Last verified: 2026-10-11 UTC.
 - On desktop it stays clear of the fixed sidebar; while an interaction animation plays, the cat pauses its roaming so the pose remains easy to see. Short clips hold their last visible frame briefly, and the lift/pull poses loop while dragging.
 - Chosen idle, sitting, resting, eating, and movement states now loop until another behavior is selected. One-shot gestures such as scratching return to that selected state; while walking, the cat occasionally makes a small spontaneous gesture.
 - The Halloween cat can show light-hearted Polish roasts about projects on click and during occasional idle gestures. The speech bubble explicitly says these are jokes, not an automated quality or responsiveness audit.
+- Project roasts now use sharper, more direct Polish jokes about messy CSS, ugly layouts, colors and suspected mobile responsiveness.
+- One in four cat remarks can instead be the requested Russian line: “Ебать, ты валенок, как ты это вообще написал?”
