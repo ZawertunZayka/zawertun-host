@@ -155,3 +155,4 @@ Last verified: 2026-10-11 UTC.
 - One in four cat remarks can instead be the requested Russian line: “Ебать, ты валенок, как ты это вообще написал?”
 - Cat remarks remain visible for eight seconds; repeating the same text restarts the display timer.
 - Added exactly 100 more pointed Polish cat remarks without profanity. On the third cat click, it may show one random owned project in a deliberately non-functional delete prompt; the button sends no request and cannot delete anything. The one-time counter is stored per account in this browser. The previously requested Russian line remains a separate 25% chance.
+- The donation confirmation instructions now offer both Telegram and the same contact email shown on the Help page.

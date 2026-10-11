@@ -1,10 +1,10 @@
 import React,{useEffect,useId,useRef} from 'react';
 
-export function Modal({title,onClose,children}:{title:string,onClose:()=>void,children:React.ReactNode}){
+export function Modal({title,onClose,children,showClose=true}:{title:string,onClose:()=>void,children:React.ReactNode,showClose?:boolean}){
  const ref=useRef<HTMLDialogElement>(null),titleId=useId();
  useEffect(()=>{const dialog=ref.current;dialog?.showModal();return()=>dialog?.close()},[]);
  return <dialog ref={ref} className="modal-card" aria-labelledby={titleId} onCancel={e=>{e.preventDefault();onClose()}} onClick={e=>{if(e.target===e.currentTarget)onClose()}}>
-  <div className="dialog-heading"><h2 id={titleId}>{title}</h2><button type="button" className="icon-button" aria-label="Zamknij okno" onClick={onClose}>×</button></div>{children}
+  <div className="dialog-heading"><h2 id={titleId}>{title}</h2>{showClose&&<button type="button" className="icon-button" aria-label="Zamknij okno" onClick={onClose}>×</button>}</div>{children}
  </dialog>;
 }
 
