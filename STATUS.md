@@ -140,3 +140,5 @@ Last verified: 2026-10-11 UTC.
 - Halloween companion: a draggable black cat uses the walking animation from the user-provided `Cat_85_Animations.zip`, wanders gently around the viewport, can be moved with touch, pointer or arrow keys, pauses when grabbed, and respects reduced-motion settings. It only appears while the Halloween theme is active.
 
 - The sprite cat is now larger (48 px) and occasionally blinks using its idle frames.
+
+- Halloween cat update: doubled the displayed sprite to 96 px, constrained wandering/dragging to the viewport, and changed blinking to a brief blink roughly every 8–13 seconds.
