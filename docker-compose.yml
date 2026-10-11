@@ -121,6 +121,7 @@ services:
         VITE_SPONSOR_DESCRIPTION: ${VITE_SPONSOR_DESCRIPTION:-}
         VITE_SPONSOR_URL: ${VITE_SPONSOR_URL:-}
         VITE_SPONSOR_LABEL: ${VITE_SPONSOR_LABEL:-}
+        VITE_DONATION_BLIK_PHONE: ${VITE_DONATION_BLIK_PHONE:-}
     container_name: zh-caddy
     ports:
       - "127.0.0.1:80:80"

@@ -38,6 +38,8 @@ CREATE INDEX IF NOT EXISTS email_verification_tokens_expiry_idx ON email_verific
 ALTER TABLE users ADD COLUMN IF NOT EXISTS banned boolean NOT NULL DEFAULT false;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS banned_until timestamptz NULL;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS ban_reason text NULL;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS supporter boolean NOT NULL DEFAULT false;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS supporter_since timestamptz NULL;
 CREATE TABLE IF NOT EXISTS projects(id uuid PRIMARY KEY,user_id uuid NOT NULL REFERENCES users(id),name text NOT NULL,slug text UNIQUE NOT NULL,runtime text NOT NULL,container_id text,status text NOT NULL DEFAULT 'creating',memory_mb integer NOT NULL DEFAULT 128,storage_mb integer NOT NULL DEFAULT 4096,packages text NOT NULL DEFAULT '[]',sftp_port integer,created_at timestamptz DEFAULT now());
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS execution_mode text NOT NULL DEFAULT 'docker';
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS runtime_uid integer;

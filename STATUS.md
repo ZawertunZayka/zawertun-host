@@ -1,13 +1,13 @@
 # Zawertun Host — deployment status
 
-Last verified: 2026-09-24 UTC.
+Last verified: 2026-10-11 UTC.
 
 ## UI CHANGES
 
 - Polish control panel has a denser dashboard, useful sidebar, project overview/actions, project tabs, tables and responsive file manager/editor, database screens, terminal, SFTP help and admin overview.
 - Light, dark and system themes are available and saved in localStorage.
 - Toasts, confirmations, loading/empty states, focus states, mobile drawer and responsive table overflow are implemented.
-- Admin can inspect all project sites and project database metadata. Activity history is a placeholder because no per-user audit feed API exists.
+- Admin can inspect all project sites and project database metadata. The dashboard shows the latest platform updates; an ownership-scoped recent-activity API remains available for future use.
 
 ## NEW COMPONENTS
 
@@ -32,16 +32,16 @@ Last verified: 2026-09-24 UTC.
 
 ## BUILD
 
-- Frontend production build: PASS (Vite; main JS 278.27 kB, terminal split chunk 292.41 kB).
-- Backend type check and tests: PASS (9 tests in the current suite, including safe PostgreSQL role DDL).
+- Frontend typecheck and production build: PASS (Vite; dashboard, activity feed and BLIK support page included).
+- Backend TypeScript check and full suite: PASS (107 tests, including slug filtering and activity feed coverage).
 - Storage worker tests: PASS (4 tests).
 - Existing 21-check integration suite had passed earlier; it was not repeated for these UI/admin/autostart changes.
 - `systemd-analyze verify` was blocked in the unprivileged sandbox; the installed unit started successfully as `active (exited)` and ran `docker compose up -d` without error.
 
 ## PUBLIC DASHBOARD
 
-- `https://host.zawertun.com`: HTTP 200.
-- `https://hello.zawertun.com`: HTTP 200, body `Zawertun Host works!`.
+- `https://host.zawertun.com`: HTTP 200; `/donate` also returns HTTP 200 and presents BLIK only.
+- `https://hello.zawertun.com`: HTTP 404 during current verification; the `hello` demo route is not currently present.
 - `https://db.zawertun.com`: HTTP 200, shared phpMyAdmin login.
 - `https://pgadmin.zawertun.com`: HTTP 200, internal Adminer routed via Caddy/Tunnel.
 
@@ -49,7 +49,7 @@ Last verified: 2026-09-24 UTC.
 
 - `https://zawertun.com` and the existing `https://zawe.zawertun.com` both route to the `zawe` project. The project now uses the PHP 8.3 runtime so its PHP application executes instead of being served as static source.
 - The project SQL dump was imported into its platform-managed MariaDB database, and the PHP configuration now uses that database's generated credentials and the internal `database` service name.
-- Public database-backed API check: HTTP 200 with 22 transactions. `private/config.php` and the SQL dump return HTTP 403. The existing `hello.zawertun.com` demo still returns `Zawertun Host works!`.
+- Public database-backed API check: HTTP 200 with 22 transactions. `private/config.php` and the SQL dump return HTTP 403. The `hello` project is currently absent from production; its hostname returns 404.
 - Cloudflare apex DNS and the exact `zawertun.com` Tunnel ingress rule point to the existing `zawertun-host` Tunnel; the wildcard project route remains enabled. No IP-based A record or port-forwarding was added.
 
 ## WORKING
@@ -57,7 +57,7 @@ Last verified: 2026-09-24 UTC.
 - Compose services: Caddy, backend, PostgreSQL, MariaDB, phpMyAdmin and Adminer are running; PostgreSQL and MariaDB are healthy. Backend `/api/health` reports backend, PostgreSQL, MariaDB, Docker and storage as `ok`.
 - Three existing accounts each have a project. Current per-project saved quotas are 500 MB and remain unchanged; a future storage migration is needed to resize existing images.
 - Platform administrator can see every project/site and database metadata. Admin DB credentials are available only through the authenticated admin panel.
-- The `hello` project and its SFTP sidecar are running and have `unless-stopped` restart policy.
+- Existing user projects and their SFTP sidecars retain their current restart policies.
 - Backup script: `sudo /opt/zawertun-host/scripts/backup.sh`.
 
 ## BROKEN
@@ -67,7 +67,7 @@ Last verified: 2026-09-24 UTC.
 ## NOT IMPLEMENTED
 
 - FTP remains out of scope; SFTP is key-only and loopback-bound, so public learner access needs a separately secured Access/WARP path.
-- User-facing recent activity needs an audit feed endpoint. PHP extension selection remains a future enhancement.
+- Patreon donation link is not shown until its public URL is configured. PHP extension selection remains a future enhancement.
 - Existing 500 MB project filesystems have not been grown to consume larger account allocations.
 
 ## READY FOR CLOUDFLARE
@@ -85,10 +85,10 @@ Last verified: 2026-09-24 UTC.
 
 ## SECURITY TEST RESULTS
 
-- Current backend suite includes ownership helpers, account storage allocation, invalid slugs, path traversal, login identifier, package allowlist, origin and editor escaping: PASS.
+- Current backend suite includes ownership helpers, account storage allocation, vulgarity/public-figure slug rejection, path traversal, login identifier, package allowlist, origin, activity feed and editor escaping: PASS.
 - Storage worker tests for file operations and path safety: PASS.
 - MariaDB admin account receives grants per tenant database only (global `*.*` privilege check: false); PostgreSQL admin role is not a superuser and cannot create roles/databases. Both credentials were verified without printing values.
-- No Git repository is present in `/root/zawertun-host` or `/opt/zawertun-host`. `.gitignore` excludes `.env`, `.env.*`, data and backups while allowing `.env.example`; no live secrets were copied into source.
+- This source tree is connected to the `ZawertunZayka/zawertun-host` GitHub repository. `.gitignore` excludes `.env`, `.env.*`, data and backups while allowing `.env.example`; live secrets were not added to source.
 - No SSH, firewall, Wi-Fi, Cloudflare DNS or Tunnel credentials/configuration were changed as part of this UI/autostart deployment.
 
 ## TELEGRAM ADMIN BOT — 2026-09-24
@@ -102,7 +102,7 @@ Last verified: 2026-09-24 UTC.
 - Isolation: bot container has no published ports or mounts, read-only root, all capabilities dropped, 96 MiB memory cap and 48 PID cap. It has no Docker socket or database credentials.
 - Not implemented: finance commands or direct PostgreSQL editing from Telegram. Financial controls remain outside this Host-management first version.
 - Security follow-up: the BotFather token was supplied in this chat. Rotate it with BotFather after confirming `/start`, then replace only `TELEGRAM_BOT_TOKEN` in the protected `.env` and restart `telegram-bot`.
-- Public smoke checks after backend deployment: `https://host.zawertun.com` returned HTTP 200 and `https://hello.zawertun.com` returned `Zawertun Host works!`.
+- Historical public smoke checks after the September backend deployment: `https://host.zawertun.com` returned HTTP 200 and `https://hello.zawertun.com` returned `Zawertun Host works!`. The later October check above is current: `hello.zawertun.com` returns 404 because that demo project is no longer registered.
 
 ## OPERATIONS
 
@@ -124,3 +124,11 @@ Last verified: 2026-09-24 UTC.
 - Local checks: backend TypeScript check passed, backend suite 85/85, frontend typecheck and production build passed.
 - Existing `fdsfdfd` project record has status `running`, but its container is exited and its URL currently returns 502; this condition was observed during the deployment check and its container was not started. The `hello` project is not registered in production, so `hello.zawertun.com` returns 404.
 - No disposable PostgreSQL staging instance was available; the additive migration was applied to production after backup and confirmed by querying `to_regclass('public.project_members')`.
+
+## RECENT UPDATE — 2026-10-11
+
+- Added a dashboard and sidebar donation button plus a public `/donate` page with BLIK phone transfer and copy action. The page explains that donors can send proof to the administrator on Telegram; Patreon remains absent by request.
+- Project slugs now reject common profanity, hate terms and a curated list of political/public figure names, including simple hyphen/number evasions. Server-side validation remains authoritative.
+- Updated the accepted terms version to `2026-10-11`; existing accounts will be asked to review and accept the revised terms again.
+- Replaced dashboard activity with a curated `Ostatnie aktualizacje` list describing shipped features. Added an admin-only supporter badge control; each grant/revocation is audit logged, and the badge appears next to usernames in the panel and messenger. The PostgreSQL migration was applied and both new columns were confirmed present.
+- Production backups are stored under `/opt/zawertun-host/backups/` with `donation-slug-before-*`, `blik-page-before-*`, `supporter-badge-before-*` and `updates-dashboard-before-*` names. Only backend and Caddy were rebuilt/restarted. Public `/donate` and `test.zawertun.com` returned HTTP 200; `/api/health` reported all services healthy.

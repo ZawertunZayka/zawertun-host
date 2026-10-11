@@ -1,4 +1,4 @@
-export const TERMS_VERSION='2026-10-06';
+export const TERMS_VERSION='2026-10-11';
 export const requiresTermsAcceptance=(acceptedVersion:unknown)=>acceptedVersion!==TERMS_VERSION;
 
 export const TERMS_ALLOWED=[
@@ -13,5 +13,6 @@ export const TERMS_PROHIBITED=[
  'Publikować lub uruchamiać malware, ransomware, botnety, ukryte koparki ani narzędzia do atakowania cudzych systemów.',
  'Uzyskiwać nieuprawniony dostęp, skanować lub przeciążać cudze systemy, omijać izolację, limity albo zabezpieczenia platformy.',
  'Przechowywać nielegalnych treści, materiałów naruszających prawa autorskie, prywatnych danych bez podstawy lub cudzych haseł i sekretów.',
+ 'Używać w nazwie projektu wulgaryzmów, mowy nienawiści, obelg ani nazwisk polityków i osób publicznych.',
  'Zakłócać działania platformy albo utrudniać korzystanie z niej innym użytkownikom.',
 ];

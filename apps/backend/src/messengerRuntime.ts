@@ -11,11 +11,11 @@ export const messengerStore={
  async heartbeat(actorId:string){await sql`update users set messenger_last_seen_at=now() where id=${actorId} and disabled=false and (banned=false or (banned_until is not null and banned_until<=now()))`;},
  async searchUsers(actorId:string,query:string){
   const needle=`%${query.replace(/[\\%_]/g,'\\$&')}%`;
-  return sql`select id,username,avatar_data from users where id<>${actorId} and disabled=false and (banned=false or (banned_until is not null and banned_until<=now())) and username ilike ${needle} escape '\\' order by username limit 20`;
+  return sql`select id,username,avatar_data,supporter from users where id<>${actorId} and disabled=false and (banned=false or (banned_until is not null and banned_until<=now())) and username ilike ${needle} escape '\\' order by username limit 20`;
  },
  async listConversations(actorId:string){
   return sql`select c.id,c.kind,c.title,mine.role as my_role,
-    (select coalesce(json_agg(json_build_object('id',u.id,'username',u.username,'avatar_data',u.avatar_data,'online',u.messenger_last_seen_at>now()-interval '75 seconds') order by u.username),'[]'::json) from messenger_participants p join users u on u.id=p.user_id where p.conversation_id=c.id and p.user_id<>${actorId}) as participants,
+    (select coalesce(json_agg(json_build_object('id',u.id,'username',u.username,'avatar_data',u.avatar_data,'supporter',u.supporter,'online',u.messenger_last_seen_at>now()-interval '75 seconds') order by u.username),'[]'::json) from messenger_participants p join users u on u.id=p.user_id where p.conversation_id=c.id and p.user_id<>${actorId}) as participants,
     (select body from messenger_messages m where m.conversation_id=c.id order by m.created_at desc limit 1) as last_message,
     (select u.username from messenger_messages m join users u on u.id=m.sender_id where m.conversation_id=c.id order by m.created_at desc limit 1) as last_sender,
     (select created_at from messenger_messages m where m.conversation_id=c.id order by m.created_at desc limit 1) as message_at,
@@ -54,8 +54,8 @@ export const messengerStore={
   const [membership]=await sql`select 1 from messenger_participants p join users u on u.id=p.user_id where p.conversation_id=${conversationId} and p.user_id=${actorId} and u.disabled=false and (u.banned=false or (u.banned_until is not null and u.banned_until<=now()))`;
   if(!membership)throw missing();
   await sql`update messenger_participants set last_read_at=now() where conversation_id=${conversationId} and user_id=${actorId}`;
-  if(after)return sql`select m.id,m.sender_id,u.username as sender_name,m.body,m.created_at,(select coalesce(json_agg(json_build_object('id',a.id,'filename',a.filename,'size_bytes',a.size_bytes,'media_type',a.media_type)),'[]'::json) from messenger_attachments a where a.message_id=m.id) as attachments from messenger_messages m join users u on u.id=m.sender_id where m.conversation_id=${conversationId} and m.created_at>=${sql.typed(after,1184)} order by m.created_at limit 150`;
-  return sql`select * from (select m.id,m.sender_id,u.username as sender_name,m.body,m.created_at,(select coalesce(json_agg(json_build_object('id',a.id,'filename',a.filename,'size_bytes',a.size_bytes,'media_type',a.media_type)),'[]'::json) from messenger_attachments a where a.message_id=m.id) as attachments from messenger_messages m join users u on u.id=m.sender_id where m.conversation_id=${conversationId} order by m.created_at desc limit 100) recent order by created_at`;
+  if(after)return sql`select m.id,m.sender_id,u.username as sender_name,u.supporter as sender_supporter,m.body,m.created_at,(select coalesce(json_agg(json_build_object('id',a.id,'filename',a.filename,'size_bytes',a.size_bytes,'media_type',a.media_type)),'[]'::json) from messenger_attachments a where a.message_id=m.id) as attachments from messenger_messages m join users u on u.id=m.sender_id where m.conversation_id=${conversationId} and m.created_at>=${sql.typed(after,1184)} order by m.created_at limit 150`;
+  return sql`select * from (select m.id,m.sender_id,u.username as sender_name,u.supporter as sender_supporter,m.body,m.created_at,(select coalesce(json_agg(json_build_object('id',a.id,'filename',a.filename,'size_bytes',a.size_bytes,'media_type',a.media_type)),'[]'::json) from messenger_attachments a where a.message_id=m.id) as attachments from messenger_messages m join users u on u.id=m.sender_id where m.conversation_id=${conversationId} order by m.created_at desc limit 100) recent order by created_at`;
  },
  async sendMessage(actorId:string,conversationId:string,body:string,files:{filename:string;mediaType:string;data:Buffer}[]=[]){
   const [result]=await sql.begin(async tx=>{

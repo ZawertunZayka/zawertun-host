@@ -1,8 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {slug,packages,safePath,allowedOrigin,loginIdentifier,projectTerminalOptions} from '../apps/backend/src/security.js';
+import {slug,packages,safePath,allowedOrigin,loginIdentifier,projectTerminalOptions,blockedProjectSlug} from '../apps/backend/src/security.js';
 test('rejects traversal, absolute paths and Windows separators',()=>{for(const x of ['../','../../etc/passwd','/etc/passwd','a/../b','a\\b','x\0y'])assert.throws(()=>safePath(x));assert.equal(safePath('site/index.php'),'site/index.php');});
 test('validates subdomains and reserves platform names',()=>{for(const x of ['db','admin','pgadmin','../abc','hello;id','ABC','a'.repeat(40),'-hello','hello-'])assert.equal(slug.safeParse(x).success,false);assert.equal(slug.parse('hello'),'hello');});
+test('rejects vulgar, hateful and public-figure project slugs while allowing ordinary names',()=>{for(const x of ['kurwa','k-u-r-w-a','putin','my-trump','p-u-t-i-n','nazi'])assert.equal(slug.safeParse(x).success,false,x);for(const x of ['my-project','portfolio-2026','study-notes'])assert.equal(slug.safeParse(x).success,true,x);assert.equal(blockedProjectSlug('portfolio'),false);});
 test('package allowlist does not accept shell or Dockerfile injection',()=>{for(const x of ['curl;id','bash','curl\nRUN id','--privileged'])assert.equal(packages.safeParse([x]).success,false);assert.deepEqual(packages.parse(['zip','curl','zip']),['curl','zip']);});
 test('origin check requires exact complete origin',()=>{assert.equal(allowedOrigin('https://host.zawertun.com',['https://host.zawertun.com']),true);for(const x of [undefined,'null','https://evil.zawertun.com','https://host.zawertun.com.evil.test'])assert.equal(allowedOrigin(x,['https://host.zawertun.com']),false)});
 test('login identifier accepts username or email and normalizes email only',()=>{assert.equal(loginIdentifier.parse('Learner_1'),'Learner_1');assert.equal(loginIdentifier.parse(' USER@EXAMPLE.COM '),'user@example.com');assert.equal(loginIdentifier.safeParse('bad username').success,false);});
