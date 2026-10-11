@@ -137,4 +137,4 @@ Last verified: 2026-10-11 UTC.
 
 - Seasonal polish: added rare raven, ghost and black-cat fly-bys to Halloween and explicitly preserved the standard mint brand mark and primary button colors.
 
-- Halloween companion: a draggable black cat wanders gently around the viewport, can be moved with touch, pointer or arrow keys, pauses when grabbed, and respects reduced-motion settings. It only appears while the Halloween theme is active.
+- Halloween companion: a draggable black cat uses the walking animation from the user-provided `Cat_85_Animations.zip`, wanders gently around the viewport, can be moved with touch, pointer or arrow keys, pauses when grabbed, and respects reduced-motion settings. It only appears while the Halloween theme is active.
