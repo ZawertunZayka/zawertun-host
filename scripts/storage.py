@@ -242,7 +242,9 @@ def dispatch(b):
   dest=BASE/'archived';dest.mkdir(exist_ok=True)
   if img.exists(): img.rename(dest/img.name)
   return {'ok':True}
- if not os.path.ismount(root): raise ValueError('Project filesystem not mounted')
+ if not os.path.ismount(root):
+  if img.exists(): mount(ident)
+  else: raise ValueError('Project filesystem not mounted')
  if b['op']=='usage':
   s=os.statvfs(root);return {'used':(s.f_blocks-s.f_bfree)*s.f_frsize,'total':s.f_blocks*s.f_frsize,'available':s.f_bavail*s.f_frsize}
  return fileop(root,b,owner)
