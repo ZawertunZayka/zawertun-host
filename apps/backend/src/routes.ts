@@ -124,7 +124,7 @@ export async function routes(app:FastifyInstance){
   const [{count,allocated}]=await sql`select count(*)::int as count,coalesce(sum(storage_mb),0)::int as allocated from projects where user_id=${req.user.id}`;
   if(count>=req.user.max_projects)throw fail(409,'Project quota reached');
   const projectStorage=allocateProjectStorage({quotaMb:config.USER_STORAGE_MB,projectCapMb:config.PROJECT_STORAGE_MB,maxProjects:req.user.max_projects,projectCount:count,allocatedMb:allocated});
-  if(projectStorage<64)throw fail(409,'Account storage quota reached');
+  if(projectStorage<1)throw fail(409,'Account storage quota reached');
   const p={id:randomUUID(),user_id:req.user.id,...b,execution_mode,status:'creating',memory_mb:config.PROJECT_MEMORY_MB,storage_mb:projectStorage};
   await withProjectContainer(p,()=>runningSlot());
   await db.insert(projects).values(p);
