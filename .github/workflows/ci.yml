@@ -1,0 +1,82 @@
+name: CI
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/*/package-lock.json
+      - name: Backend check and tests
+        working-directory: apps/backend
+        run: |
+          npm ci
+          npm run check
+          npm test
+      - name: Frontend check and bundle
+        working-directory: apps/frontend
+        run: |
+          npm ci
+          npm run typecheck
+          npm run build
+      - name: Storage, configuration and shell checks
+        run: |
+          python3 -m unittest discover -s tests -p 'test_*.py'
+          for script in scripts/*.sh; do bash -n "$script"; done
+          python3 scripts/init-env.py
+          docker compose config --quiet
+  dependency-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        app: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm audit --omit=dev --audit-level=high
+        working-directory: apps/${{ matrix.app }}
+  postgres-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: zawertun
+          POSTGRES_DB: zawertun
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U zawertun -d zawertun"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python3 scripts/init-env.py
+      - run: npm ci
+        working-directory: apps/backend
+      - name: Account security with isolated PostgreSQL
+        working-directory: apps/backend
+        env:
+          PG_HOST: 127.0.0.1
+          PG_PORT: ${{ job.services.postgres.ports[5432] }}
+          ZAWERTUN_DISPOSABLE_TEST_DB: 'true'
+        run: node --env-file=../../.env --import tsx --test test/accountSecurity.postgres.ts
