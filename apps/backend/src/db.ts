@@ -5,7 +5,7 @@ import {config} from './config.js';
 import {postgresAdminRoleSql} from './postgresAdmin.js';
 import * as schema from './schema.js';
 import {randomUUID,randomBytes,createCipheriv,createDecipheriv} from 'node:crypto';
-export const sql=postgres({host:'postgres',database:'zawertun',username:'zawertun',password:config.PG_PASSWORD,max:8,onnotice:()=>{}});
+export const sql=postgres({host:config.PG_HOST,port:config.PG_PORT,database:'zawertun',username:'zawertun',password:config.PG_PASSWORD,max:8,onnotice:()=>{}});
 export const db=drizzle(sql,{schema});
 export const maria=mysql.createPool({host:'mariadb',user:'root',password:config.MYSQL_ROOT_PASSWORD,connectionLimit:4,multipleStatements:false});
 export async function ensureAdminMariaDb(){
@@ -72,6 +72,22 @@ CREATE INDEX IF NOT EXISTS messenger_calls_participants_idx ON messenger_calls(c
 CREATE TABLE IF NOT EXISTS messenger_call_events(id bigserial PRIMARY KEY,call_id uuid NOT NULL REFERENCES messenger_calls(id) ON DELETE CASCADE,sender_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,event_type text NOT NULL CHECK(event_type IN ('offer','answer','ice','accept','reject','end')),payload jsonb NULL,created_at timestamptz NOT NULL DEFAULT now());
 CREATE INDEX IF NOT EXISTS messenger_call_events_call_idx ON messenger_call_events(call_id,id);
 CREATE TABLE IF NOT EXISTS sessions(id text PRIMARY KEY,user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,expires_at timestamptz NOT NULL);
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS public_id uuid NOT NULL DEFAULT gen_random_uuid();
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS created_at timestamptz;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS mfa_verified boolean NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS admin_totp(
+ user_id uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+ encrypted_key text NOT NULL,
+ last_used_step bigint
+);
+CREATE UNIQUE INDEX IF NOT EXISTS sessions_public_id_idx ON sessions(public_id);
+CREATE INDEX IF NOT EXISTS sessions_user_id_idx ON sessions(user_id);
+CREATE TABLE IF NOT EXISTS password_reset_tokens(
+ user_id uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+ token_hash text NOT NULL UNIQUE,
+ issued_at timestamptz NOT NULL DEFAULT now(),
+ expires_at timestamptz NOT NULL
+);
 CREATE TABLE IF NOT EXISTS security_events(id text PRIMARY KEY,source text NOT NULL CHECK(source IN ('host','skarbnik')),created_at timestamptz NOT NULL,delivered_at timestamptz NULL);
 CREATE INDEX IF NOT EXISTS security_events_pending ON security_events(created_at) WHERE delivered_at IS NULL;
 CREATE TABLE IF NOT EXISTS bot_action_keys(idempotency_key text PRIMARY KEY,action text NOT NULL,result jsonb NULL,completed boolean NOT NULL DEFAULT false,created_at timestamptz NOT NULL DEFAULT now());

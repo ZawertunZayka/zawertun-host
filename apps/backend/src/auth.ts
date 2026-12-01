@@ -1,8 +1,8 @@
 import {FastifyInstance} from 'fastify';
-import {db,sql,audit} from './db.js';
+import {db,sql,audit,decrypt} from './db.js';
 import {users,sessions,projects,project_members,email_verification_tokens} from './schema.js';
-import {eq,and,gt,or,isNotNull,lte} from 'drizzle-orm';
-import {randomUUID,randomBytes,createHash} from 'node:crypto';
+import {eq,and,gt,or,isNotNull,lte,sql as expression} from 'drizzle-orm';
+import {randomUUID,randomBytes} from 'node:crypto';
 import argon2 from 'argon2';
 import {z} from 'zod';
 import {config} from './config.js';
@@ -14,9 +14,12 @@ import {resolveProjectAccess} from './projectAccessPolicy.js';
 import {acceptedCurrentTerms,CURRENT_TERMS_VERSION} from './terms.js';
 import type {ProjectPermission} from './projectPermissions.js';
 import {sendVerificationEmail,verificationEmailConfigured} from './email.js';
+import {matchingStep} from './totp.js';
+import {registerAccountSecurityRoutes} from './accountSecurity.js';
 import {validateAvatarDataUrl} from './avatar.js';
-export const hashToken=(s:string)=>createHash('sha256').update(s).digest('hex');
-export const fail=(statusCode:number,message:string)=>Object.assign(new Error(message),{statusCode});
+import {hashToken,fail,sessionCookie,sessionCookieOptions} from './authTokens.js';
+export {hashToken,fail} from './authTokens.js';
+
 async function sendEmailVerification(user:{id:string,email:string,username:string}){
  const token=randomBytes(32).toString('base64url');
  await db.transaction(async tx=>{
@@ -36,13 +39,15 @@ export async function auth(app:FastifyInstance){
    throw fail(403,'Invalid origin');
   }
   const token=req.cookies['__Host-zh'];
-  if(token){const available=or(eq(users.banned,false),and(eq(users.banned,true),isNotNull(users.banned_until),lte(users.banned_until,new Date())));const rows=await db.select({user:users}).from(sessions).innerJoin(users,eq(sessions.user_id,users.id)).where(and(eq(sessions.id,hashToken(token)),gt(sessions.expires_at,new Date()),eq(users.disabled,false),available)).limit(1);req.user=rows[0]?.user??null;}
-  const route=req.url.split('?')[0];if(req.user&&req.url.startsWith('/api/')&&!['/api/health','/api/theme','/api/me','/api/me/accept-terms','/api/auth/logout'].includes(route)&&req.user.terms_version!==CURRENT_TERMS_VERSION)throw fail(428,'TERMS_ACCEPTANCE_REQUIRED');
-  if(req.url.startsWith('/api/')&&!['/api/health','/api/theme','/api/auth/register','/api/auth/login','/api/auth/verify-email','/api/auth/resend-verification'].includes(req.url.split('?')[0])&&!req.user)throw fail(401,'Sign in required');
+  if(token){const available=or(eq(users.banned,false),and(eq(users.banned,true),isNotNull(users.banned_until),lte(users.banned_until,new Date())));const rows=await db.select({user:users}).from(sessions).innerJoin(users,eq(sessions.user_id,users.id)).where(and(eq(sessions.id,hashToken(token)),gt(sessions.expires_at,new Date()),eq(users.disabled,false),available,
+   config.ADMIN_TOTP_REQUIRED==='true'?expression`(${users.role} <> 'admin' or ${sessions}.mfa_verified)`:undefined)).limit(1);req.user=rows[0]?.user??null;}
+  const route=req.url.split('?')[0];if(req.user&&req.url.startsWith('/api/')&&!['/api/health','/api/theme','/api/me','/api/me/accept-terms','/api/auth/logout','/api/auth/password/request','/api/auth/password/reset'].includes(route)&&req.user.terms_version!==CURRENT_TERMS_VERSION)throw fail(428,'TERMS_ACCEPTANCE_REQUIRED');
+  if(req.url.startsWith('/api/')&&!['/api/health','/api/theme','/api/auth/register','/api/auth/login','/api/auth/verify-email','/api/auth/resend-verification','/api/auth/password/request','/api/auth/password/reset'].includes(req.url.split('?')[0])&&!req.user)throw fail(401,'Sign in required');
   reply.header('Cache-Control','no-store');
  });
+ registerAccountSecurityRoutes(app);
  const credentials=z.object({email:z.email().max(254).transform(x=>x.toLowerCase()),password:z.string().min(12).max(128)});
- const loginCredentials=z.object({identifier:loginIdentifier.optional(),email:loginIdentifier.optional(),password:z.string().min(12).max(128)}).refine(x=>!!(x.identifier||x.email),{path:['identifier'],message:'Login or email is required'}).transform(x=>({identifier:x.identifier??x.email!,password:x.password}));
+ const loginCredentials=z.object({identifier:loginIdentifier.optional(),email:loginIdentifier.optional(),password:z.string().min(12).max(128),otp:z.string().regex(/^\d{6}$/).optional()}).refine(x=>!!(x.identifier||x.email),{path:['identifier'],message:'Login or email is required'}).transform(x=>({identifier:x.identifier??x.email!,password:x.password,otp:x.otp}));
  app.post('/api/auth/register',{config:{rateLimit:{max:5,timeWindow:'1 hour'}}},async(req:any,reply)=>{
   if(config.REGISTRATION_OPEN!=='true')throw fail(403,'Registration closed');
   const body=credentials.extend({username:z.string().regex(/^[a-zA-Z0-9_]{3,24}$/),termsAccepted:z.unknown().optional(),termsVersion:z.unknown().optional()}).parse(req.body);
@@ -80,8 +85,33 @@ export async function auth(app:FastifyInstance){
   const ok=await argon2.verify(u?.password_hash??fallback,body.password).catch(()=>false);
   if(!u||!ok||isUserBlocked({disabled:u.disabled,banned:u.banned,bannedUntil:u.banned_until})){await recordFailedLogin('host').catch(()=>app.log.warn('Failed login event could not be persisted'));throw fail(401,'Invalid credentials');}
   if(!u.email_verified)throw fail(403,'EMAIL_NOT_VERIFIED');
-  const token=randomBytes(32).toString('hex');await db.insert(sessions).values({id:hashToken(token),user_id:u.id,expires_at:new Date(Date.now()+86400000)});
-  reply.setCookie('__Host-zh',token,{path:'/',httpOnly:true,secure:true,sameSite:'strict',maxAge:86400});await audit(u.id,'login');return {ok:true};
+  const token=randomBytes(32).toString('hex');
+  // A concurrent reset must either revoke this session or prevent its creation.
+  const created=await sql.begin(async tx=>{
+   const [account]=await tx`select id,role from users where id=${u.id}
+    and password_hash=${u.password_hash} and email_verified and not disabled
+    and (not banned or banned_until<=now()) for update`;
+   if(!account)return false;
+   let verified=false;
+   if(account.role==='admin'){
+    const [credential]=await tx`select encrypted_key from admin_totp where user_id=${u.id}`;
+    if(!credential&&config.ADMIN_TOTP_REQUIRED==='true')throw fail(403,'ADMIN_TOTP_SETUP_REQUIRED');
+    if(credential){
+     if(!body.otp)throw fail(403,'ADMIN_TOTP_REQUIRED');
+     const step=matchingStep(Buffer.from(decrypt(credential.encrypted_key),'hex'),body.otp);
+     if(step===null)throw fail(401,'ADMIN_TOTP_INVALID');
+     const [updated]=await tx`update admin_totp set last_used_step=${step} where user_id=${u.id}
+      and (last_used_step is null or last_used_step<${step}) returning user_id`;
+     if(!updated)throw fail(401,'ADMIN_TOTP_INVALID');
+     verified=true;
+    }
+   }
+   await tx`insert into sessions(id,user_id,created_at,expires_at,mfa_verified)
+    values(${hashToken(token)},${u.id},now(),now()+interval '24 hours',${verified})`;
+   return true;
+  });
+  if(!created)throw fail(401,'Invalid credentials');
+  reply.setCookie(sessionCookie,token,{...sessionCookieOptions,maxAge:86400});await audit(u.id,'login');return {ok:true};
  });
  app.post('/api/auth/logout',async(req:any,reply)=>{await db.delete(sessions).where(eq(sessions.id,hashToken(req.cookies['__Host-zh']??'')));reply.clearCookie('__Host-zh',{path:'/',secure:true,httpOnly:true,sameSite:'strict'});return {ok:true};});
  app.get('/api/me',async(req:any)=>{const {password_hash,...u}=req.user;return {...u,storage_quota_mb:config.USER_STORAGE_MB};});

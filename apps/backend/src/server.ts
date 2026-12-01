@@ -21,5 +21,8 @@ setTimeout(async()=>{
 },5000).unref();
 setInterval(()=>recover().catch(()=>app.log.warn('Project provisioning recovery unavailable')),300000).unref();
 setInterval(()=>storage({op:'expire-archives'}).catch(()=>app.log.warn('Archive retention cleanup failed')),3600000).unref();
-setInterval(()=>sql`delete from sessions where expires_at<now()`.catch(()=>{}),3600000).unref();
+setInterval(()=>{
+ void sql`delete from sessions where expires_at<now()`.catch(()=>{});
+ void sql`delete from password_reset_tokens where expires_at<now()`.catch(()=>{});
+},3600000).unref();
 setInterval(()=>importSkarbnikSecurityEvents().catch(()=>app.log.warn('Skarbnik security event import failed')),10000).unref();
