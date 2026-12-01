@@ -9,6 +9,13 @@ trap 'python3 -c "import shutil,sys;shutil.rmtree(sys.argv[1],ignore_errors=True
 for file in "$installer" "$guard" "$0"; do bash -n "$file"; done
 "$installer" --help >/dev/null
 grep -Fq 'COMPOSE_PROFILES=tunnel,telegram docker compose config --format json' "$installer"
+python3 - "$installer" <<'PY'
+from pathlib import Path
+import sys
+text=Path(sys.argv[1]).read_text()
+prepare=text.split('prepare() {',1)[1].split('\n}\n\nstart_stack()',1)[0]
+assert prepare.index('install -d -m 700 backups/system') < prepare.index('mktemp -d "$ROOT/backups/system/ubuntu-XXXXXXXX"')
+PY
 grep -Fq '"tunnel", "--metrics", "0.0.0.0:20241"' "$root/docker-compose.yml"
 grep -Fq '"127.0.0.1:20241:20241"' "$root/docker-compose.yml"
 if grep -Eq '"(0\.0\.0\.0|\[::\]):20241:20241"' "$root/docker-compose.yml"; then

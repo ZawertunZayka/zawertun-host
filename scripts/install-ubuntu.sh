@@ -320,6 +320,7 @@ prepare() {
   arch=$(dpkg --print-architecture)
   read_os_release /etc/os-release
   codename=$OS_CODENAME
+  install -d -m 700 backups/system
   snapshot_dir=$(mktemp -d "$ROOT/backups/system/ubuntu-XXXXXXXX")
   chmod 700 "$snapshot_dir"
   : > "$snapshot_dir/state.tsv"; chmod 600 "$snapshot_dir/state.tsv"
