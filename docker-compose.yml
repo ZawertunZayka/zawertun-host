@@ -175,10 +175,12 @@ services:
     <<: *service
     image: cloudflare/cloudflared:latest@sha256:55c7e3e8d89d5e8d20b75a82f3602cbf98e06db406e73e282073cfdc5a9a3af6
     profiles: [tunnel]
-    command: ["tunnel", "--no-autoupdate", "run"]
+    command: ["tunnel", "--metrics", "0.0.0.0:20241", "--no-autoupdate", "run"]
     environment:
       TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
     networks: [control, egress]
+    ports:
+      - "127.0.0.1:20241:20241"
     mem_limit: 128m
     pids_limit: 32
     cap_drop: [ALL]

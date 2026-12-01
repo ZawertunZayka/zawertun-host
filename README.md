@@ -9,6 +9,7 @@ Gałąź `production-ready` zawiera prace przygotowawcze do 1.0. Wyniki odbioru 
 ## Konfiguracja i operacje
 
 - [Instalacja AlmaLinux 9 i Rocky Linux 9](docs/RHEL9.md)
+- [Ubuntu Server 24.04/26.04 — instalator w odbiorze, nie produkcyjny](docs/UBUNTU.md)
 - [Szkolny Microsoft Entra ID, powiązanie starych kont i login awaryjny](docs/MICROSOFT_ENTRA.md)
 - [Migracja i rollback](docs/MIGRATION.md)
 - [Aktualizacja istniejącej instalacji](docs/UPDATES.md)
@@ -18,7 +19,7 @@ Gałąź `production-ready` zawiera prace przygotowawcze do 1.0. Wyniki odbioru 
 - [Administracja](docs/ADMINISTRATION.md)
 - [Audyt](AUDIT.md), [bezpieczeństwo](SECURITY.md) i [historia zmian](CHANGELOG.md)
 
-Instalator systemowy wymaga czystego, dedykowanego hosta i uprawnień administratora. Przygotowuje DNF, Docker Engine, Compose V2, SELinux Enforcing i systemd. Włączenie logowania szkolnego oraz przełączenie istniejącego ruchu następuje po testach operatora.
+Instalator systemowy wymaga czystego, dedykowanego hosta i uprawnień administratora. AlmaLinux/Rocky używa DNF i SELinux Enforcing. Ścieżka Ubuntu ma oddzielny instalator oparty o AppArmor, którego nie wolno używać produkcyjnie przed zakończeniem testów VM opisanych w `STATUS.md`. Włączenie logowania szkolnego oraz przełączenie istniejącego ruchu następuje po testach operatora.
 
 ## Sprawdzenie kodu
 

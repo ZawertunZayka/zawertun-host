@@ -49,6 +49,7 @@ Wykonuj kopie z kontrolą sukcesu i okresowym odtworzeniem. Sam istniejący plik
 - [Migracja i pełne odtworzenie](MIGRATION.md)
 - [Aktualizacja i rollback](UPDATES.md)
 - [AlmaLinux 9 i Rocky Linux 9](RHEL9.md)
+- [Ubuntu Server — ścieżka w odbiorze, przed VM nieprodukcyjna](UBUNTU.md)
 - [Cloudflare Tunnel](CLOUDFLARE_TUNNEL.md)
 
 Nowa wersja nie jest automatycznie wdrażana przez CI. Przełączenie ruchu następuje po testach, kopii i zgodzie operatora. Zachowaj stare dyski i wyłączone źródło do zakończenia okresu obserwacji. Po dopuszczeniu zapisów na nowym hoście powrót do starej kopii wymaga zabezpieczenia i uzgodnienia nowych danych.

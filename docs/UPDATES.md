@@ -1,12 +1,12 @@
 # Aktualizacje ZSTI Host i bezpieczny powrót
 
-Procedura zakłada osobną maszynę docelową AlmaLinux 9 lub Rocky Linux 9. Istniejąca instalacja oraz jej dyski pozostają dostępne do powrotu. Aktualizacja bazy odbywa się na kopii odtworzonej na pustym celu. Platforma nie ma sprawdzonego automatycznego cofania migracji SQL. Samo uruchomienie starszego obrazu backendu na zmienionej bazie nie jest procedurą rollback.
+Procedura zakłada osobną maszynę docelową AlmaLinux 9, Rocky Linux 9 albo Ubuntu Server zgodnie z poziomem wsparcia wskazanym w [STATUS.md](../STATUS.md). Instalator Ubuntu nadal wymaga pełnej próby w osobnej VM i nie jest dopuszczony do produkcji. Istniejąca instalacja oraz jej dyski pozostają dostępne do powrotu. Aktualizacja bazy odbywa się na kopii odtworzonej na pustym celu. Platforma nie ma sprawdzonego automatycznego cofania migracji SQL. Samo uruchomienie starszego obrazu backendu na zmienionej bazie nie jest procedurą rollback.
 
 Polecenia poniżej wykonuje upoważniony administrator w uzgodnionym oknie. Nie uruchamiają się przez CI. Przełączenie Cloudflare, zatrzymanie ruchu oraz zmiany usług produkcyjnego serwera wymagają osobnej zgody operatora. Zachowaj SELinux Enforcing. Nie uruchamiaj `docker compose down --volumes` na źródle.
 
 ## Wybór wersji i przygotowanie kopii
 
-1. Wybierz pełny, sprawdzony identyfikator commitu z gałęzi `production-ready`. Zapisz wyniki CI, próbnej instalacji, odtworzenia oraz restartu maszyny. Wszystkie wymagane kontrole mają dotyczyć tej samej wersji. Przeczytaj `CHANGELOG.md`, `STATUS.md`, [wymagania RHEL 9](RHEL9.md) i [ograniczenia migracji](MIGRATION.md). Nierozwiązane blokery wydania wymagają decyzji przed produkcyjnym przełączeniem.
+1. Wybierz pełny, sprawdzony identyfikator commitu z gałęzi `production-ready`. Zapisz wyniki CI, próbnej instalacji, odtworzenia oraz restartu maszyny. Wszystkie wymagane kontrole mają dotyczyć tej samej wersji. Przeczytaj `CHANGELOG.md`, `STATUS.md`, instrukcję dla [RHEL 9](RHEL9.md), [Ubuntu](UBUNTU.md) i [ograniczenia migracji](MIGRATION.md). Nierozwiązane blokery wydania wymagają decyzji przed produkcyjnym przełączeniem.
 2. Na źródle zachowaj prywatną kopię kodu. Poniższe polecenia wymagają czystego drzewa Git, również bez nowych nieignorowanych plików. Przy lokalnych zmianach przerwij i zabezpiecz je osobno, bez automatycznego resetowania lub usuwania.
 
    ```bash

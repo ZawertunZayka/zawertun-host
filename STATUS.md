@@ -22,13 +22,22 @@ Stan prac na 1 grudnia 2026, gałąź `production-ready`.
 - Terminal projektu jest uruchamiany jako UID/GID 1000, bez dodatkowych capabilities kontenera projektu. Instalacja pakietów pozostaje wyłącznie w ograniczonym builderze.
 - Archiwa nowych usuniętych projektów mają właściciela i osobny budżet konta; przekroczenie usuwa najstarszy archiwalny obraz tylko tego samego właściciela. Stare archiwa bez metadanych nie są automatycznie przypisywane ani usuwane.
 
+## Przygotowanie Ubuntu Server i późniejszego przejścia na AlmaLinux
+
+- Zmieniony priorytet: najpierw wspierany Ubuntu Server, następnie zachowanie osobnego wariantu AlmaLinux/Rocky 9. Docelowy serwer ma Ubuntu 26.04.1 LTS.
+- Wykonano wyłącznie inwentaryzację bez zmian. Na serwerze działa broker pamięci, Docker jest zatrzymany, UFW aktywny; istnieją zamontowane obrazy ext4 i dane projektów. Nie uruchomiono Dockera, instalatora, migracji ani tunelu.
+- Nie można użyć serwera jako testowej czystej instalacji. Przed aktualizacją trzeba przygotować i zweryfikować kopię zapasową, zachować istniejące UUID, uprawnienia, domeny i klucze oraz sprawdzić rollback na oddzielnej VM.
+- Dodano oddzielny instalator Ubuntu 24.04/26.04, profil AppArmor, reguły iptables `DOCKER-USER`, jednostki systemd, health check, Compose metrics wyłącznie na loopback i przewodnik [Ubuntu](docs/UBUNTU.md). Instalator odmawia pracy na hoście z istniejącymi danymi Dockera lub projektów.
+- Lokalne testy `bash -n`, `bash tests/install-ubuntu.sh`, `git diff --check` i walidacja Compose z profilami `tunnel,telegram` oraz losowymi tymczasowymi wymaganymi zmiennymi przeszły. Potwierdzono AppArmor, `no-new-privileges` i porty wyłącznie loopback. Testy nie uruchamiały usług ani firewalla hosta.
+- Nie wykonano czystej instalacji Ubuntu w VM ani prób restartu, pełnej sieci runtime, backup/restore i rollback. Obecnego serwera nie aktualizować przed zakończeniem tych testów i powtórzeniem pełnego roundtrip migracji na Ubuntu.
+
 ## Próba AlmaLinux 9
 
 - Na jednorazowej VM AlmaLinux 9.9 potwierdzono SELinux Enforcing, cgroups v2, podpisany Docker Compose 2.40.3, politykę SELinux, firewalld/nftables i uruchomienie siedmiu usług Compose ze zdrowym PostgreSQL, MariaDB, runtime i backendem.
 - Test obrazu Net2FTP/SFTP potwierdził chroot, odrzucenie złego klucza, zapis pliku, read-only rootfs i brak zdarzeń OOM. Nie oznacza to dopuszczenia webowego Net2FTP.
 - Pełny roundtrip v6 zakończył się powodzeniem. Zachował trzy projekty dwóch właścicieli, UUID, pliki, domeny, granty PostgreSQL/MariaDB, stan Entra, sekret plikowy i dwa niezależne zestawy kluczy SFTP; obcy klucz został odrzucony. Potwierdził też wznowienie po przerwanym `fsfreeze`, odmowę kopii bez rezerwy dysku, pełną kopię dzienną i odtworzenie na pustym celu.
 - Wcześniejsze przebiegi ujawniły i doprowadziły do naprawy: błędnej nazwy volume kluczy, braku portu na bridge `Internal=true`, rekursji fixture `fsfreeze`, pseudobazy ext4 `#mysql50#lost+found` w dumpie MariaDB oraz zbyt wąskiej walidacji nowych markerów archiwum. Po poprawkach końcowy przebieg przeszedł na SELinux Enforcing.
-- Ostatni pełny test integracyjny w tej VM przeszedł 25 проверок двух пользовательских аккаунтов. Загрузка/выгрузка 20 MiB достигла 338 MiB пика при лимите backend 384 MiB; контейнер не перезапускался. Отдельная параллельная проверка шести входов с Argon2 и загрузки файла также прошла без OOM и перезапуска.
+- Ostatni pełny test integracyjny w tej VM przeszedł 25 scenariuszy integracyjnych z dwoma kontami użytkowników. Transfer 20 MiB osiągnął szczyt 338 MiB przy limicie backendu 384 MiB; kontener nie uruchomił się ponownie. Osobna próba sześciu równoczesnych logowań Argon2 i pobierania pliku również przeszła bez OOM i restartu.
 - Исправление MariaDB backup/restore теперь экспортирует только tenant-схемы и повторно создаёт ограниченные учётные записи из зашифрованных записей PostgreSQL. Его TypeScript и unit-проверки проходят, но полный roundtrip после этого изменения ещё нужно повторить.
 
 ## W toku

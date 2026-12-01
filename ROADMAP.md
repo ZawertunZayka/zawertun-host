@@ -16,7 +16,14 @@
 - [x] Budżet archiwów na właściciela, odporny na wielokrotne tworzenie i usuwanie projektów.
 - [ ] Bezpieczne uwierzytelnianie i CSRF net2ftp w odizolowanym iframe. Do odbioru funkcja jest wyłączona.
 
-## P1 — operacje na AlmaLinux 9 i Rocky Linux 9
+## P1 — najpierw Ubuntu Server, potem AlmaLinux 9 i Rocky Linux 9
+
+- [x] Dodać osobny instalator Ubuntu Server 24.04/26.04 LTS z AppArmor, integracją iptables/DOCKER-USER i Docker Compose V2 2.40.3.
+- [x] Przygotować instrukcję instalacji, kontroli, migracji i rollback dla Ubuntu.
+- [x] Uruchomić testy planu, bramek wersji, składni skryptów i kolejności reguł zapory bez zmiany hosta.
+- [ ] Przetestować czystą instalację, restart, izolację sieci i odtwarzanie kopii w oddzielnej VM Ubuntu.
+- [ ] Sprawdzić end-to-end Cloudflare Tunnel, monitorowanie, kopię i rollback na Ubuntu VM.
+- [ ] Przed zmianami na obecnym hoście Ubuntu utworzyć i sprawdzić kopię projektów, uprawnień, domen, baz i kluczy.
 
 - [x] Odbiór etapów prepare/start/check instalatora DNF, Docker Compose V2 i SELinux Enforcing na AlmaLinux 9.
 - [ ] Pełny odbiór instalatora i reboot recovery na Rocky Linux 9.
@@ -40,7 +47,7 @@
 - [x] Usunięcie czatu, połączeń i push na żądanie operatora, z zachowaniem historii w istniejących bazach.
 - [x] Zachowana pomoc z serwerowym limitem miejsca i liczby wiadomości.
 - [ ] Przegląd regulaminu, podstaw przetwarzania danych uczniów i retencji przez operatora i prawnika.
-- [x] Test transferu 20 MiB i sześciu równoczesnych входов с Argon2 w VM AlmaLinux (szczyt backendu 338 MiB przy limicie 384 MiB).
+- [x] Test transferu 20 MiB i sześciu równoczesnych logowań Argon2 w VM AlmaLinux (szczyt backendu 338 MiB przy limicie 384 MiB).
 - [ ] Testy częściowego braku usług na rzeczywistej infrastrukturze.
 - [x] Pełne scenariusze terminala, natywnego SFTP, MariaDB/phpMyAdmin, PHP i współpracy w izolowanym stacku.
 - [ ] Scenariusze bota Telegram w pełnym stacku. Webowy Net2FTP pozostaje osobno zablokowany do odbioru jego nowej granicy uwierzytelniania.

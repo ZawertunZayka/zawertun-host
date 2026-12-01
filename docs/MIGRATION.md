@@ -1,6 +1,6 @@
-# Migracja ZSTI Host na AlmaLinux 9 lub Rocky Linux 9
+# Migracja ZSTI Host między serwerami
 
-Przećwicz tę procedurę na osobnej maszynie z SELinux w trybie Enforcing. Na właściwą migrację zarezerwuj okno obejmujące wykonanie kopii, transfer i odtworzenie. Zachowaj istniejący serwer oraz jego dyski do zakończenia okresu obserwacji.
+Przećwicz tę procedurę na osobnej maszynie zgodnej z docelowym systemem operacyjnym. Dla AlmaLinux 9 lub Rocky Linux 9 obowiązuje SELinux w trybie Enforcing; dla Ubuntu Server użyj [instrukcji Ubuntu](UBUNTU.md). Na właściwą migrację zarezerwuj okno obejmujące wykonanie kopii, transfer i odtworzenie. Zachowaj istniejący serwer oraz jego dyski do zakończenia okresu obserwacji.
 
 ## Zakres kopii
 
@@ -24,7 +24,7 @@ PostgreSQL odtwarza dane aplikacji pod usługowym użytkownikiem `zawertun`. Bac
 
 ## Próba na osobnej maszynie
 
-1. Przygotuj czysty system i sprawdź wymagania w [instrukcji RHEL 9](RHEL9.md). Zostaw wyłączony konektor Cloudflare na maszynie docelowej. Zapewnij wolne miejsce na pełną sumę logicznych rozmiarów obrazów, archiwa, bazy, warstwy Dockera i zapas 5 GiB dla platformy.
+1. Przygotuj czysty system i sprawdź wymagania w [instrukcji RHEL 9](RHEL9.md) albo [instrukcji Ubuntu](UBUNTU.md). Zostaw wyłączony konektor Cloudflare na maszynie docelowej. Zapewnij wolne miejsce na pełną sumę logicznych rozmiarów obrazów, archiwa, bazy, warstwy Dockera i zapas 5 GiB dla platformy.
 2. Umieść kopie sprawdzonych skryptów `backup.sh` oraz `migration-verify.py` w jednym prywatnym katalogu technicznym na źródle. Możesz wykonać kopię bez aktualizowania kodu uruchomionej aplikacji. Ustal okno przerwy, ponieważ skrypt zatrzyma usługi zapisujące dane. Upewnij się, że nie ma projektów w trakcie tworzenia lub usuwania i nie działają ręczne procesy zapisujące do obrazów albo baz.
 3. Na źródle uruchom kopię próbną. Zastąp ścieżkę poniżej rzeczywistym położeniem przygotowanych skryptów. Kopia porównuje osobny spis UUID, rozmiarów i stanów projektów z obrazami oraz kontenerami. Projekty w stanie przejściowym, osierocone obrazy i niedokończony tryb `shared_php` wymagają naprawy przed eksportem.
 
@@ -40,7 +40,10 @@ PostgreSQL odtwarza dane aplikacji pod usługowym użytkownikiem `zawertun`. Bac
    cd /opt/zawertun-host
    bash scripts/restore-migration.sh --verify "$snapshot"
    sudo install -m 600 -o root -g root "$snapshot/.env" .env
+   # Wybierz polecenie zgodne z systemem docelowym:
    sudo bash scripts/install-rhel9.sh --prepare-only
+   # albo, wyłącznie na Ubuntu Server po zakończeniu odbioru jego instalatora:
+   sudo bash scripts/install-ubuntu.sh --prepare-only
    sudo bash scripts/restore-migration.sh --restore-empty-target "$snapshot"
    ```
 

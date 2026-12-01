@@ -1,0 +1,25 @@
+[Unit]
+Description=Zawertun bounded storage broker (Ubuntu)
+Before=docker.service
+After=local-fs.target
+RequiresMountsFor=/opt/zawertun-host/data
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStartPre=/usr/local/libexec/zawertun-network-guard install-pre-docker
+ExecStart=/usr/bin/python3 /opt/zawertun-host/scripts/storage.py
+RuntimeDirectory=zawertun-storage
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+Restart=on-failure
+RestartSec=3s
+TimeoutStartSec=180
+MemoryHigh=384M
+MemoryMax=512M
+TasksMax=32
+UMask=0077
+NoNewPrivileges=yes
+# Do not enable private mount namespaces here: project and MariaDB loop mounts
+# must be visible to the host Docker daemon.
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER
