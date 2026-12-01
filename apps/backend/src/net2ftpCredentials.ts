@@ -39,6 +39,7 @@ export async function createNet2FtpNetworks(
         Name: networkName,
         Internal: true,
         CheckDuplicate: true,
+        Options: { 'com.docker.network.bridge.name': `zhn${purpose === 'private' ? 'p' : 'i'}${projectId.replaceAll('-', '').slice(0, 10)}` },
         Labels: { 'zawertun.project': projectId, 'zawertun.net2ftp': purpose },
       });
     } catch {

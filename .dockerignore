@@ -4,3 +4,6 @@
 .env
 backups
 data
+
+versions/
+docs/history/

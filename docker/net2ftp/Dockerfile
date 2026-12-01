@@ -1,4 +1,4 @@
-FROM php:8.3-fpm-alpine
+FROM php:8.3-fpm-alpine@sha256:1180fcd9c96923142c08b3bb6b7fac865dbf3c802fc9f42982e5323aedee97a8
 WORKDIR /var/www/html
 RUN apk add --no-cache nginx unzip
 COPY net2ftp-v1.4.zip /tmp/net2ftp-v1.4.zip

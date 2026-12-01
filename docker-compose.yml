@@ -9,7 +9,7 @@ x-service: &service
 services:
   postgres:
     <<: *service
-    image: postgres:17-alpine
+    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
     container_name: zh-postgres
     environment:
       POSTGRES_DB: zawertun
@@ -28,7 +28,7 @@ services:
       retries: 10
   adminer:
     <<: *service
-    image: adminer:4-standalone
+    image: adminer:4-standalone@sha256:c1c24d89d06fcb8fc0fb5a049240dc292ff4a121ae05d7e74d64b58c421d2921
     container_name: zh-adminer
     environment:
       ADMINER_DEFAULT_SERVER: postgres
@@ -40,7 +40,7 @@ services:
       postgres: {condition: service_healthy}
   mariadb:
     <<: *service
-    image: mariadb:11.4
+    image: mariadb:11.4@sha256:3142de550b6cd60c30636e2b260eb2f923fe10a5675e88dc86a8ea09eacda8c5
     container_name: zh-mariadb
     environment:
       MARIADB_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?generate .env}
@@ -58,7 +58,7 @@ services:
       retries: 15
   phpmyadmin:
     <<: *service
-    image: phpmyadmin:5-apache
+    image: phpmyadmin:5-apache@sha256:fdc649bd0f1aeef696807e6fe26fb727ccb82aea8505cf2740719b0132ab4fcd
     container_name: zh-phpmyadmin
     environment:
       PMA_HOST: mariadb
@@ -72,15 +72,43 @@ services:
     pids_limit: 60
     depends_on:
       mariadb: {condition: service_healthy}
+  runtime:
+    <<: *service
+    build: ./apps/runtime
+    container_name: zh-runtime
+    network_mode: none
+    environment:
+      HOST_MEMORY_RESERVE_MB: ${HOST_MEMORY_RESERVE_MB:-2048}
+      PROJECT_MEMORY_MB: ${PROJECT_MEMORY_MB:-128}
+      PROJECT_CPU: ${PROJECT_CPU:-0.25}
+      PROJECT_PIDS: ${PROJECT_PIDS:-64}
+      MAX_RUNNING: ${MAX_RUNNING:-60}
+      NET2FTP_MAX_RUNNING: ${NET2FTP_MAX_RUNNING:-4}
+      MAX_USERS: ${MAX_USERS:-30}
+      MAX_PROJECTS: ${MAX_PROJECTS:-12}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - runtime_socket:/run/zawertun-runtime
+    read_only: true
+    cap_drop: [ALL]
+    mem_limit: 96m
+    cpus: 0.3
+    pids_limit: 32
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('node:http').get({socketPath:'/run/zawertun-runtime/runtime.sock',path:'/_ping'},r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
   backend:
     <<: *service
     build: ./apps/backend
     container_name: zh-backend
     env_file: .env
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
+      - runtime_socket:/run/zawertun-runtime
       - /run/zawertun-storage:/run/zawertun-storage
       - ./data/net2ftp-secrets:/run/zawertun-net2ftp-secrets
+      - ./data/platform-secrets:/run/zawertun-secrets:ro
       - ./infra/caddy:/caddy
     networks: [control, bot-net]
     read_only: true
@@ -96,6 +124,7 @@ services:
       retries: 5
       start_period: 30s
     depends_on:
+      runtime: {condition: service_healthy}
       postgres: {condition: service_healthy}
       mariadb: {condition: service_healthy}
   telegram-bot:
@@ -144,7 +173,7 @@ services:
     depends_on: [backend, adminer]
   cloudflared:
     <<: *service
-    image: cloudflare/cloudflared:latest
+    image: cloudflare/cloudflared:latest@sha256:55c7e3e8d89d5e8d20b75a82f3602cbf98e06db406e73e282073cfdc5a9a3af6
     profiles: [tunnel]
     command: ["tunnel", "--no-autoupdate", "run"]
     environment:
@@ -163,6 +192,7 @@ networks:
   bot-net:
     name: zawertun-bot
 volumes:
+  runtime_socket:
   postgres:
   mariadb:
   caddy_data:

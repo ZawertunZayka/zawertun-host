@@ -1,0 +1,442 @@
+import http from 'node:http';
+import {mkdir,chmod,unlink} from 'node:fs/promises';
+import {pathToFileURL} from 'node:url';
+import {
+ containerIdentity,containerSpec,networkIdentity,networkSpec,volumeIdentity,volumeSpec,
+ execSpec,networkAttachment,validatePackageBuild,exact,requirePolicy,denied,
+} from './policy.mjs';
+
+const token=/^(?:[0-9a-f]{64}|zh-[a-z0-9-]{1,100})$/;
+const empty=Buffer.alloc(0);
+
+function integer(value,fallback,min,max){
+ const result=Number(value??fallback);
+ if(!Number.isInteger(result)||result<min||result>max)throw new Error('Invalid runtime limit');
+ return result;
+}
+
+export function runtimeLimits(env=process.env){
+ const cpu=Number(env.PROJECT_CPU??0.25);
+ if(!Number.isFinite(cpu)||cpu<0.05||cpu>4)throw new Error('Invalid runtime CPU limit');
+ const sftpNetwork=env.ZAWERTUN_NATIVE_SFTP_NETWORK??'zawertun-egress';
+ if(!['zawertun-egress','zawertun-sftp'].includes(sftpNetwork))throw new Error('Invalid runtime SFTP network');
+ return {
+  memoryMb:integer(env.PROJECT_MEMORY_MB,128,32,4096),cpu,
+  pids:integer(env.PROJECT_PIDS,64,8,512),
+  running:integer(env.MAX_RUNNING,60,1,100),
+  net2ftp:integer(env.NET2FTP_MAX_RUNNING,4,1,90),
+  hostMemoryReserveMb:integer(env.HOST_MEMORY_RESERVE_MB,2048,512,1048576),
+  projects:Math.max(1,integer(env.MAX_USERS,30,1,10000)*integer(env.MAX_PROJECTS,12,0,100)),
+  sftpNetwork,
+ };
+}
+
+function upstreamError(code){
+ return Object.assign(new Error(code===404?'Runtime resource not found':'Docker runtime unavailable'),{statusCode:code});
+}
+
+async function readBody(request,max=32768){
+ let size=0;
+ const chunks=[];
+ for await(const chunk of request){
+  size+=chunk.length;
+  if(size>max)throw Object.assign(new Error('Runtime request is too large'),{statusCode:413});
+  chunks.push(chunk);
+ }
+ return Buffer.concat(chunks);
+}
+
+function jsonBody(bytes){
+ if(!bytes.length)return {};
+ const result=JSON.parse(bytes.toString());
+ requirePolicy(result!==null&&typeof result==='object'&&!Array.isArray(result));
+ return result;
+}
+
+async function upgradedBody(request,socket,head){
+ const length=Number(request.headers['content-length']);
+ requirePolicy(!request.headers['transfer-encoding']&&Number.isInteger(length)&&length>0&&length<=1024);
+ requirePolicy(head.length<=length);
+ if(head.length===length)return head;
+ return new Promise((resolve,reject)=>{
+  const chunks=[head];
+  let received=head.length;
+  const cleanup=()=>{
+   clearTimeout(timer);socket.off('data',data);request.off('data',data);
+   socket.off('error',error);socket.off('close',closed);
+  };
+  const error=cause=>{cleanup();reject(cause);};
+  const closed=()=>error(new Error('Upgrade stream closed'));
+  const data=chunk=>{
+   received+=chunk.length;
+   if(received>length){error(denied());return;}
+   chunks.push(chunk);
+   if(received===length){cleanup();resolve(Buffer.concat(chunks));}
+  };
+  const timer=setTimeout(()=>error(new Error('Upgrade request timed out')),5000);
+  request.on('data',data);socket.on('data',data);
+  socket.once('error',error);socket.once('close',closed);
+  request.resume();socket.resume();
+ });
+}
+
+export class RuntimeBroker {
+ constructor({socketPath='/var/run/docker.sock',limits=runtimeLimits()}={}){
+  this.socketPath=socketPath;
+  this.limits=limits;
+  this.executions=new Map();
+  this.queue=Promise.resolve();
+  this.pending=0;
+ }
+
+ serialized(operation){
+  if(this.pending>=32)return Promise.reject(Object.assign(new Error('Runtime queue is full'),{statusCode:503}));
+  this.pending++;
+  const next=this.queue.then(operation).finally(()=>{this.pending--;});
+  this.queue=next.catch(()=>{});
+  return next;
+ }
+
+ async daemon(method,path,body,contentType='application/json'){
+  const bytes=body===undefined?undefined:Buffer.isBuffer(body)?body:Buffer.from(JSON.stringify(body));
+  return new Promise((resolve,reject)=>{
+   const request=http.request({socketPath:this.socketPath,method,path,timeout:30000,
+    headers:bytes?{'content-type':contentType,'content-length':bytes.length}:{}},response=>resolve(response));
+   request.on('timeout',()=>request.destroy(new Error('Docker request timed out')));
+   request.on('error',reject);
+   request.end(bytes);
+  });
+ }
+
+ async daemonJson(method,path,body){
+  const response=await this.daemon(method,path,body);
+  const bytes=await readBody(response,8*1024*1024);
+  if(response.statusCode>=400){
+   const error=upstreamError(response.statusCode);
+   // Existing callers use this Docker condition for idempotent attachment.
+   if(bytes.toString().includes('already exists'))error.message='Network endpoint already exists';
+   throw error;
+  }
+  return {statusCode:response.statusCode,body:bytes.length?JSON.parse(bytes.toString()):null};
+ }
+
+ async container(reference,{special=false}={}){
+  requirePolicy(token.test(reference));
+  const {body}=await this.daemonJson('GET',`/containers/${reference}/json`);
+  const name=String(body.Name).replace(/^\//,'');
+  if(!special||!['zh-caddy','zh-mariadb'].includes(name))containerIdentity(body);
+  return body;
+ }
+
+ async network(reference){
+  requirePolicy(token.test(reference));
+  const {body}=await this.daemonJson('GET',`/networks/${reference}`);
+  networkIdentity(body);
+  return body;
+ }
+
+ async volume(reference){
+  requirePolicy(token.test(reference));
+  const {body}=await this.daemonJson('GET',`/volumes/${reference}`);
+  volumeIdentity(body);
+  return body;
+ }
+
+ async allContainers(running=false){
+  const filters={label:['zawertun.project']};
+  if(running)filters.status=['running'];
+  const query=new URLSearchParams({all:running?'false':'true',filters:JSON.stringify(filters)});
+  const {body}=await this.daemonJson('GET','/containers/json?'+query);
+  return body.filter(info=>{
+   try{containerIdentity({Name:info.Names?.[0],Config:{Labels:info.Labels}});return true;}
+   catch{return false;}
+  });
+ }
+
+ async capacity(info){
+  const identity=containerIdentity(info);
+  const running=await this.allContainers(true);
+  const {body:host}=await this.daemonJson('GET','/info');
+  const active=await Promise.all(running.map(container=>this.container(container.Id)));
+  const reservations=active.map(container=>container.HostConfig?.Memory);
+  const requested=info.HostConfig?.Memory;
+  const bounded=memory=>Number.isSafeInteger(memory)&&memory>0;
+  if(!Number.isSafeInteger(host.MemTotal)||!bounded(requested)||!reservations.every(bounded)){
+   throw Object.assign(new Error('Runtime memory reservation unavailable'),{statusCode:409});
+  }
+  const memoryBudget=host.MemTotal-this.limits.hostMemoryReserveMb*1024*1024;
+  const allocated=reservations.reduce((total,memory)=>total+memory,0);
+  if(allocated+requested>memoryBudget){
+   throw Object.assign(new Error('Host memory budget reached'),{statusCode:409});
+  }
+  if(!['p','n2f'].includes(identity.kind))return;
+  const count=running.filter(row=>containerIdentity({Name:row.Names[0],Config:{Labels:row.Labels}}).kind===identity.kind).length;
+  const limit=identity.kind==='p'?this.limits.running:this.limits.net2ftp;
+  if(count>=limit)throw Object.assign(new Error('Runtime capacity reached'),{statusCode:409});
+ }
+
+ json(reply,code,body){
+  const bytes=body===null?empty:Buffer.from(JSON.stringify(body));
+  reply.writeHead(code,{'content-type':'application/json','content-length':bytes.length,'cache-control':'no-store'});
+  reply.end(bytes);
+ }
+
+ async pipe(reply,response){
+  reply.writeHead(response.statusCode,{'content-type':response.headers['content-type']??'application/octet-stream'});
+  response.on('error',()=>reply.destroy());
+  reply.on('close',()=>response.destroy());
+  response.pipe(reply);
+ }
+
+ async handle(request,reply){
+  try{
+   const url=new URL(request.url,'http://runtime');
+   const path=url.pathname.replace(/^\/v1\.\d+\//,'/');
+   // Dockerode repeats array fields when serializing container creation. Only
+   // the validated name is forwarded from that query; all other paths reject duplicates.
+   if(path!=='/containers/create')requirePolicy(new Set(url.searchParams.keys()).size===Array.from(url.searchParams.keys()).length);
+   requirePolicy(!/%|\\|\.\./.test(path));
+   const bytes=await readBody(request,path==='/build'?16384:32768);
+   if(request.method==='GET'&&path==='/_ping'){
+    const response=await this.daemonJson('GET','/info');
+    requirePolicy(response.body);
+    reply.writeHead(200,{'content-type':'text/plain'});reply.end('OK');return;
+   }
+   if(request.method==='GET'&&path==='/info'){
+    const {body}=await this.daemonJson('GET','/info');
+    this.json(reply,200,{NCPU:body.NCPU,MemTotal:body.MemTotal,ContainersRunning:(await this.allContainers(true)).length});return;
+   }
+   if(request.method==='GET'&&path==='/containers/json'){
+    const filters=JSON.parse(url.searchParams.get('filters')??'{}');
+    requirePolicy(Object.keys(filters).every(key=>['label','status'].includes(key)));
+    const rows=await this.allContainers(filters.status?.includes('running'));
+    const labels=filters.label??[];
+    requirePolicy(Array.isArray(labels)&&labels.every(label=>['zawertun.project','zawertun.net2ftp=app'].includes(label)));
+    this.json(reply,200,rows.filter(info=>labels.every(label=>{
+     const [key,value]=label.split('=');return value?info.Labels[key]===value:info.Labels[key]!==undefined;
+    })).map(info=>({Id:info.Id,Names:info.Names,Labels:info.Labels,State:info.State,Status:info.Status})));return;
+   }
+   if(request.method==='GET'&&path==='/networks'){
+    const {body}=await this.daemonJson('GET','/networks?'+new URLSearchParams({filters:JSON.stringify({label:['zawertun.project']})}));
+    const owned=body.filter(info=>{try{networkIdentity(info);return true;}catch{return false;}});
+    const filters=JSON.parse(url.searchParams.get('filters')??'{}');
+    exact(filters,{label:['zawertun.net2ftp=ingress']});
+    this.json(reply,200,owned.filter(info=>info.Labels['zawertun.net2ftp']==='ingress').map(info=>({Id:info.Id,Name:info.Name,Labels:info.Labels})));return;
+   }
+   if(request.method==='POST'&&path==='/containers/create'){
+    const body=jsonBody(bytes);
+    const name=url.searchParams.get('name');
+    containerSpec(body,name,this.limits);
+    await this.serialized(async()=>{
+     requirePolicy((await this.allContainers()).length<this.limits.projects*5);
+     const response=await this.daemonJson('POST','/containers/create?'+new URLSearchParams({name}),body);
+     this.json(reply,response.statusCode,response.body);
+    });return;
+   }
+   if(request.method==='POST'&&path==='/networks/create'){
+    const body=networkSpec(jsonBody(bytes));
+    await this.serialized(async()=>{
+     const {body:networks}=await this.daemonJson('GET','/networks?'+new URLSearchParams({filters:JSON.stringify({label:['zawertun.project']})}));
+     requirePolicy(networks.length<this.limits.projects*3);
+     const response=await this.daemonJson('POST','/networks/create',body);
+     this.json(reply,response.statusCode,response.body);
+    });return;
+   }
+   if(request.method==='POST'&&path==='/volumes/create'){
+    const body=volumeSpec(jsonBody(bytes));
+    await this.serialized(async()=>{
+     const {body:volumes}=await this.daemonJson('GET','/volumes');
+     const owned=(volumes.Volumes??[]).filter(info=>{
+      try{volumeIdentity(info);return true;}catch{return false;}
+     });
+     requirePolicy(owned.some(info=>info.Name===body.Name)||owned.length<this.limits.projects*2);
+     const response=await this.daemonJson('POST','/volumes/create',body);
+     this.json(reply,response.statusCode,{Name:response.body.Name,Labels:response.body.Labels});
+    });return;
+   }
+   if(request.method==='POST'&&path==='/build'){
+    validatePackageBuild(bytes,url.searchParams);
+    await this.serialized(async()=>{
+     const response=await this.daemon('POST','/build?'+url.searchParams,bytes,'application/x-tar');
+     // Keep the build reservation until completion, including client disconnects.
+     await new Promise((resolve,reject)=>{
+      reply.writeHead(response.statusCode,{'content-type':'application/json'});
+      response.on('end',resolve);response.on('error',reject);
+      reply.on('close',()=>response.destroy());
+      response.on('close',resolve);response.pipe(reply);
+     });
+    });return;
+   }
+   let match=/^\/images\/(zawertun\/(?:php|static):(?:local|pkg-[0-9a-f]{16}))\/json$/.exec(path);
+   if(request.method==='GET'&&match){
+    const response=await this.daemonJson('GET',`/images/${match[1]}/json`);
+    this.json(reply,200,{Id:response.body.Id});return;
+   }
+   match=/^\/containers\/([^/]+)\/(json|start|stop|restart|kill|logs|exec)$/.exec(path);
+   if(match){await this.containerRequest(request,reply,match[1],match[2],url,bytes);return;}
+   match=/^\/containers\/([^/]+)$/.exec(path);
+   if(request.method==='DELETE'&&match){
+    const info=await this.container(match[1]);
+    exact(Object.fromEntries(url.searchParams),{force:'true'});
+    const response=await this.daemonJson('DELETE',`/containers/${info.Id}?force=true`);
+    this.json(reply,response.statusCode,response.body);return;
+   }
+   match=/^\/networks\/([^/]+)(?:\/(connect|disconnect))?$/.exec(path);
+   if(match){await this.networkRequest(request,reply,match[1],match[2],bytes);return;}
+   match=/^\/volumes\/([^/]+)$/.exec(path);
+   if(match){
+    const info=await this.volume(match[1]);
+    if(request.method==='GET'){this.json(reply,200,{Name:info.Name,Labels:info.Labels});return;}
+    if(request.method==='DELETE'){
+     const response=await this.daemonJson('DELETE',`/volumes/${info.Name}`);
+     this.json(reply,response.statusCode,response.body);return;
+    }
+   }
+   match=/^\/exec\/([0-9a-f]{64})\/(json|start|resize)$/.exec(path);
+   if(match){await this.execRequest(request,reply,match[1],match[2],url,bytes);return;}
+   throw denied();
+  }catch(error){
+   if(reply.headersSent){reply.destroy();return;}
+   this.json(reply,error.statusCode??500,{message:error.statusCode?error.message:'Runtime service unavailable'});
+  }
+ }
+
+ async containerRequest(request,reply,reference,action,url,bytes){
+  const info=await this.container(reference,{special:['json','exec','kill'].includes(action)});
+  const name=String(info.Name).replace(/^\//,'');
+  if(request.method==='GET'&&action==='json'){
+   this.json(reply,200,{
+    Id:info.Id,Name:info.Name,State:{Running:info.State.Running,Status:info.State.Status,ExitCode:info.State.ExitCode},
+    Config:{Hostname:info.Config.Hostname,Labels:info.Config.Labels},
+    NetworkSettings:{Networks:info.NetworkSettings.Networks,Ports:info.NetworkSettings.Ports},
+   });return;
+  }
+  if(request.method==='POST'&&action==='kill'){
+   requirePolicy(name==='zh-caddy');
+   exact(Object.fromEntries(url.searchParams),{signal:'SIGUSR1'});
+   const result=await this.daemonJson('POST',`/containers/${info.Id}/kill?signal=SIGUSR1`);
+   this.json(reply,result.statusCode,result.body);return;
+  }
+  if(request.method==='POST'&&['start','stop','restart'].includes(action)){
+   const query=Object.fromEntries(url.searchParams);
+   if(action==='start')exact(query,{});
+   else requirePolicy(Object.keys(query).every(key=>key==='t')&&/^[0-9]$/.test(query.t??'5'));
+   await this.serialized(async()=>{
+    const current=await this.container(info.Id);
+    if(action!=='stop'&&!current.State.Running)await this.capacity(current);
+    const result=await this.daemonJson('POST',`/containers/${info.Id}/${action}?`+new URLSearchParams(query));
+    this.json(reply,result.statusCode,result.body);
+   });return;
+  }
+  if(request.method==='GET'&&action==='logs'){
+   requirePolicy(containerIdentity(info).kind==='p');
+   exact(Object.fromEntries(url.searchParams),{stdout:'true',stderr:'true',tail:'200',timestamps:'true'});
+   await this.pipe(reply,await this.daemon('GET',`/containers/${info.Id}/logs?`+url.searchParams));return;
+  }
+  if(request.method==='POST'&&action==='exec'){
+   const body=execSpec(info,jsonBody(bytes));
+   const now=Date.now();
+   for(const [id,value] of this.executions){if(value.expires<now)this.executions.delete(id);}
+   requirePolicy(this.executions.size<256);
+   const result=await this.daemonJson('POST',`/containers/${info.Id}/exec`,body);
+   this.executions.set(result.body.Id,{
+    container:info.Id,caddy:name==='zh-caddy',
+    expires:now+(name==='zh-caddy'?60000:31*60*1000),
+   });
+   this.json(reply,result.statusCode,result.body);return;
+  }
+  throw denied();
+ }
+
+ async networkRequest(request,reply,reference,action,bytes){
+  const info=await this.network(reference);
+  if(request.method==='GET'&&!action){this.json(reply,200,info);return;}
+  if(request.method==='DELETE'&&!action){
+   const result=await this.daemonJson('DELETE',`/networks/${info.Id}`);
+   this.json(reply,result.statusCode,result.body);return;
+  }
+  if(request.method==='POST'&&['connect','disconnect'].includes(action)){
+   const body=jsonBody(bytes);
+   const container=await this.container(body.Container,{special:true});
+   networkAttachment(info,container,body,action==='disconnect');
+   const result=await this.daemonJson('POST',`/networks/${info.Id}/${action}`,{...body,Container:container.Id});
+   this.json(reply,result.statusCode,result.body);return;
+  }
+  throw denied();
+ }
+
+ async execRequest(request,reply,id,action,url,bytes){
+  const execution=this.executions.get(id);
+  requirePolicy(execution&&execution.expires>Date.now());
+  await this.container(execution.container,{special:execution.caddy});
+  if(request.method==='GET'&&action==='json'){
+   const result=await this.daemonJson('GET',`/exec/${id}/json`);
+   if(!result.body.Running&&result.body.ExitCode!==null)this.executions.delete(id);
+   this.json(reply,200,{Id:id,ExitCode:result.body.ExitCode,Running:result.body.Running});return;
+  }
+  if(request.method==='POST'&&action==='start'){
+   requirePolicy(execution.caddy);
+   exact(jsonBody(bytes),{});
+   await this.pipe(reply,await this.daemon('POST',`/exec/${id}/start`,{}));return;
+  }
+  if(request.method==='POST'&&action==='resize'){
+   requirePolicy(!execution.caddy);
+   const query=Object.fromEntries(url.searchParams);
+   requirePolicy(Object.keys(query).sort().join(',')==='h,w'&&/^\d{1,3}$/.test(query.h)&&/^\d{1,3}$/.test(query.w));
+   requirePolicy(Number(query.h)>=5&&Number(query.h)<=100&&Number(query.w)>=20&&Number(query.w)<=300);
+   const result=await this.daemonJson('POST',`/exec/${id}/resize?`+url.searchParams);
+   this.json(reply,result.statusCode,result.body);return;
+  }
+  throw denied();
+ }
+
+ async upgrade(request,socket,head){
+  let upstream;
+  try{
+   const url=new URL(request.url,'http://runtime');
+   const path=url.pathname.replace(/^\/v1\.\d+\//,'/');
+   const match=/^\/exec\/([0-9a-f]{64})\/start$/.exec(path);
+   const execution=match&&this.executions.get(match[1]);
+   requirePolicy(execution&&!execution.caddy&&execution.expires>Date.now()&&request.method==='POST');
+   exact(Object.fromEntries(url.searchParams),{});
+   const bodyPromise=upgradedBody(request,socket,head);
+   const [bytes]=await Promise.all([bodyPromise,this.container(execution.container)]);
+   // Validate the body before accepting the bidirectional terminal stream.
+   exact(jsonBody(bytes),{hijack:true,stdin:true,Tty:true});
+   upstream=http.request({socketPath:this.socketPath,method:'POST',path:`/exec/${match[1]}/start`,
+    headers:{connection:'Upgrade',upgrade:'tcp','content-type':'application/json','content-length':bytes.length}});
+   upstream.on('upgrade',(response,remote,buffer)=>{
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n');
+    if(buffer.length)socket.write(buffer);
+    socket.pipe(remote);remote.pipe(socket);
+    const close=()=>{this.executions.delete(match[1]);socket.destroy();remote.destroy();};
+    socket.on('error',close);remote.on('error',close);socket.on('close',close);remote.on('close',close);
+    const expiry=setTimeout(close,30*60*1000);expiry.unref();socket.on('close',()=>clearTimeout(expiry));
+   });
+   upstream.on('response',response=>{response.resume();socket.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');});
+   upstream.on('error',()=>socket.destroy());
+   socket.on('error',()=>upstream.destroy());
+   upstream.end(bytes);
+  }catch{
+   upstream?.destroy();
+   socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+  }
+ }
+
+ server(){
+  const server=http.createServer((request,reply)=>void this.handle(request,reply));
+  server.requestTimeout=15000;server.headersTimeout=10000;
+  server.on('upgrade',(request,socket,head)=>void this.upgrade(request,socket,head));
+  return server;
+ }
+}
+
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+ const socket='/run/zawertun-runtime/runtime.sock';
+ await mkdir('/run/zawertun-runtime',{recursive:true,mode:0o750});
+ await unlink(socket).catch(error=>{if(error.code!=='ENOENT')throw error;});
+ const server=new RuntimeBroker().server();
+ server.listen(socket,async()=>{await chmod(socket,0o660);});
+ const stop=()=>server.close(()=>process.exit(0));
+ process.on('SIGINT',stop);process.on('SIGTERM',stop);
+}

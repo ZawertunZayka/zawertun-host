@@ -1,10 +1,9 @@
-import Docker from 'dockerode';
+import {docker} from './dockerClient.js';
 import {mkdir,writeFile,chown,chmod,unlink,rmdir} from 'node:fs/promises';
 import {randomBytes} from 'node:crypto';
 import {createNet2FtpNetworks} from './net2ftpCredentials.js';
 import {logConfig} from './runtime.js';
 
-const docker=new Docker({socketPath:'/var/run/docker.sock'});
 const idPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const secretRoot='/run/zawertun-net2ftp-secrets';
 const hostRoot='/opt/zawertun-host/data';
@@ -54,7 +53,7 @@ export async function ensureNet2Ftp(project:any,limits:{maxRunning:number}):Prom
   const keyVolume=await docker.createVolume({Name:n.keys,Labels:{'zawertun.project':id,'zawertun.net2ftp':'keys'}});
   const sftp=await docker.createContainer({
    name:n.sftp,Image:'zawertun/net2ftp-sftp:local',Hostname:'zh-sftp',Env:[],Labels:{'zawertun.project':id,'zawertun.net2ftp':'sftp'},
-   ExposedPorts:{'2222/tcp':{}},HostConfig:{NetworkMode:'none',Binds:[`${hostRoot}/projects/${id}:/srv/files:rw`,`${keyVolume.Name}:/keys`,secretBind],ReadonlyRootfs:false,CapDrop:['ALL'],CapAdd:['CHOWN','DAC_OVERRIDE','SETUID','SETGID','SYS_CHROOT'],SecurityOpt:['no-new-privileges:true'],Memory:32*1024*1024,MemorySwap:32*1024*1024,NanoCpus:100000000,PidsLimit:24,Tmpfs:{'/tmp':'rw,nosuid,nodev,noexec,size=8m','/run/sshd':'rw,nosuid,nodev,noexec,size=1m'},LogConfig:logConfig,RestartPolicy:{Name:'no'}}
+   ExposedPorts:{'2222/tcp':{}},HostConfig:{NetworkMode:'none',Binds:[`${hostRoot}/projects/${id}:/srv/files:rw`,`${keyVolume.Name}:/keys`,secretBind],ReadonlyRootfs:true,CapDrop:['ALL'],CapAdd:['CHOWN','DAC_OVERRIDE','SETUID','SETGID','SYS_CHROOT'],SecurityOpt:['no-new-privileges:true'],Memory:32*1024*1024,MemorySwap:32*1024*1024,NanoCpus:100000000,PidsLimit:24,Tmpfs:{'/tmp':'rw,nosuid,nodev,noexec,size=8m','/run/sshd':'rw,nosuid,nodev,noexec,size=1m','/run/auth':'rw,nosuid,nodev,noexec,size=1m,mode=700'},LogConfig:logConfig,RestartPolicy:{Name:'no'}}
   });
   await docker.getNetwork(networks.privateName).connect({Container:sftp.id,EndpointConfig:{Aliases:['zh-sftp']}});await sftp.start();
   const app=await docker.createContainer({
