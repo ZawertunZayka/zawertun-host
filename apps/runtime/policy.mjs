@@ -121,7 +121,6 @@ export function containerSpec(body,name,limits){
    HostConfig:{
     ...hostConfig(memory,Math.floor(limits.cpu*1e9),limits.pids),
     NetworkMode:`zh-net-${id}`,Binds:[`${projectBind}:/var/www/html:rw`],
-    CapAdd:['DAC_OVERRIDE','FOWNER','CHOWN'],
     Tmpfs:{'/tmp':'rw,noexec,nosuid,nodev,size=32m,uid=1000,gid=1000'},
     RestartPolicy:{Name:'unless-stopped'},
    },
@@ -209,9 +208,9 @@ export function execSpec(container,body){
  const slug=container.Config?.Hostname;
  requirePolicy(/^[a-z][a-z0-9-]{1,30}[a-z0-9]$/.test(slug));
  return exact(body,{
-  Cmd:['/bin/sh','-i'],User:'0:0',WorkingDir:'/var/www/html',
+  Cmd:['/bin/sh','-i'],User:'1000:1000',WorkingDir:'/var/www/html',
   AttachStdin:true,AttachStdout:true,AttachStderr:true,Tty:true,
-  Env:['HOME=/root',`PS1=root@${slug}:/var/www/html# `],
+  Env:['HOME=/var/www/html',`PS1=project@${slug}:/var/www/html$ `],
  });
 }
 

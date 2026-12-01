@@ -39,10 +39,10 @@ export async function ensureNet2Ftp(project:any,limits:{maxRunning:number}):Prom
   const secretPath=`${hostRoot}/net2ftp-secrets/${id}/sftp-password`;
   const secretBind=`${secretPath}:/run/secrets/sftp-password:ro`;
   const networks=await createNet2FtpNetworks(id,docker as any);
-  const keyVolume=await docker.createVolume({Name:n.keys,Labels:{'zawertun.project':id,'zawertun.net2ftp':'keys'}});
+  await docker.createVolume({Name:n.keys,Labels:{'zawertun.project':id,'zawertun.net2ftp':'keys'}});
   const sftp=await docker.createContainer({
    name:n.sftp,Image:'zawertun/net2ftp-sftp:local',Hostname:'zh-sftp',Env:[],Labels:{'zawertun.project':id,'zawertun.net2ftp':'sftp'},
-   ExposedPorts:{'2222/tcp':{}},HostConfig:{NetworkMode:'none',Binds:[`${hostRoot}/projects/${id}:/srv/files:rw`,`${keyVolume.Name}:/keys`,secretBind],ReadonlyRootfs:true,CapDrop:['ALL'],CapAdd:['CHOWN','DAC_OVERRIDE','SETUID','SETGID','SYS_CHROOT'],SecurityOpt:['no-new-privileges:true'],Memory:32*1024*1024,MemorySwap:32*1024*1024,NanoCpus:100000000,PidsLimit:24,Tmpfs:{'/tmp':'rw,nosuid,nodev,noexec,size=8m','/run/sshd':'rw,nosuid,nodev,noexec,size=1m','/run/auth':'rw,nosuid,nodev,noexec,size=1m,mode=700'},LogConfig:logConfig,RestartPolicy:{Name:'no'}}
+   ExposedPorts:{'2222/tcp':{}},HostConfig:{NetworkMode:'none',Binds:[`${hostRoot}/projects/${id}:/srv/files:rw`,`${n.keys}:/keys`,secretBind],ReadonlyRootfs:true,CapDrop:['ALL'],CapAdd:['CHOWN','DAC_OVERRIDE','SETUID','SETGID','SYS_CHROOT'],SecurityOpt:['no-new-privileges:true'],Memory:32*1024*1024,MemorySwap:32*1024*1024,NanoCpus:100000000,PidsLimit:24,Tmpfs:{'/tmp':'rw,nosuid,nodev,noexec,size=8m','/run/sshd':'rw,nosuid,nodev,noexec,size=1m','/run/auth':'rw,nosuid,nodev,noexec,size=1m,mode=700'},LogConfig:logConfig,RestartPolicy:{Name:'no'}}
   });
   await docker.getNetwork(networks.privateName).connect({Container:sftp.id,EndpointConfig:{Aliases:['zh-sftp']}});await sftp.start();
   const app=await docker.createContainer({

@@ -19,6 +19,7 @@ test('large uploads receive backpressure before parsing and release their slot',
   return {ok:true};
  });
  app.post('/small',async()=>({ok:true}));
+ app.get('/api/projects/:id/files',async()=>({ok:true}));
  const first=app.inject({method:'POST',url:'/upload',payload:{data:'test'}});
  try{
   await entered;
@@ -27,6 +28,8 @@ test('large uploads receive backpressure before parsing and release their slot',
   assert.equal(rejected.headers['retry-after'],'2');
   assert.equal(rejected.json().error,'UPLOAD_BUSY');
   assert.equal((await app.inject({method:'POST',url:'/small',payload:{}})).statusCode,200);
+  assert.equal((await app.inject('/api/projects/test/files?read=1')).statusCode,503);
+  assert.equal((await app.inject('/api/projects/test/files')).statusCode,200);
   assert.equal(calls,1);
   finish();
   assert.equal((await first).statusCode,200);

@@ -3,6 +3,7 @@
 import os, pathlib, json, uuid, stat, base64, subprocess, socketserver, socket, http.server, sys, shutil, zipfile, urllib.parse, tempfile, time, errno, threading, contextlib
 BASE=pathlib.Path('/opt/zawertun-host/data')
 MAX=20*1024*1024
+EDITOR_MAX=2*1024*1024
 MIB=1024**2
 PROJECT_MAX_MB=4096
 ACTIVE_LIMIT=120*1024*MIB
@@ -179,13 +180,18 @@ def fileop(root,b,owner=1000):
  fd,name=parent(root,p)
  try:
   if op=='read':
+   format=b.get('format','utf8')
+   if format not in ('utf8','base64'): raise ValueError('Invalid file format')
    f=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=fd)
    with os.fdopen(f,'rb') as h:
     s=os.fstat(h.fileno())
     if not stat.S_ISREG(s.st_mode) or s.st_size>MAX: raise ValueError('Not a regular file or too large')
+    if format=='utf8' and s.st_size>EDITOR_MAX: raise ValueError('Editor file limit is 2 MiB')
     data=h.read(MAX+1)
     if len(data)>MAX: raise ValueError('Too large')
-   return {'content':data.decode('utf8',errors='replace'),'base64':base64.b64encode(data).decode()}
+   if format=='base64': return {'base64':base64.b64encode(data).decode('ascii')}
+   try: return {'content':data.decode('utf8')}
+   except UnicodeDecodeError: raise ValueError('File is not UTF-8 text')
   if op=='write':
    data=base64.b64decode(b['base64'],validate=True) if 'base64' in b else b.get('content','').encode()
    if len(data)>MAX: raise ValueError('Upload exceeds 20 MiB')
@@ -277,6 +283,30 @@ def expire_archives(now=None):
   count+=1
  return count
 
+def archive_metadata(marker):
+ try:
+  value=json.loads(marker.read_text())
+  owner=str(uuid.UUID(value['owner']))
+  size=int(value['bytes'])
+  if size<0: raise ValueError()
+  return owner,size
+ except (OSError,KeyError,TypeError,ValueError,json.JSONDecodeError):
+  # Empty legacy markers deliberately remain outside automatic per-owner cleanup.
+  return None
+
+def reserve_owner_archive(directory,owner,required,limit):
+ entries=[];used=0
+ for marker in directory.glob('*.retired'):
+  metadata=archive_metadata(marker)
+  if not metadata or metadata[0]!=owner: continue
+  image=directory/(marker.stem+'.img')
+  size=image.stat().st_size if image.exists() else metadata[1]
+  used+=size;entries.append((marker.stat().st_mtime,marker,image,size))
+ for _,marker,image,size in sorted(entries):
+  if used+required<=limit: break
+  image.unlink(missing_ok=True);marker.unlink(missing_ok=True);used-=size
+ if used+required>limit: raise ValueError('Account archive storage budget reached')
+
 def dispatch(b):
  if b.get('op')=='health': return {'ok':True}
  with LIFECYCLE_LOCK:
@@ -320,8 +350,23 @@ def dispatch_locked(b):
    archived=dest/img.name
    if archived.exists(): raise ValueError('Project archive already exists')
    marker=dest/(ident+'.retired')
-   marker.touch()
-   img.rename(archived)
+   archive_owner=b.get('archive_owner')
+   archive_limit_mb=int(b.get('archive_limit_mb',0))
+   if not isinstance(archive_owner,str) or str(uuid.UUID(archive_owner))!=archive_owner: raise ValueError('Invalid archive owner')
+   if not 64<=archive_limit_mb<=122880: raise ValueError('Invalid archive storage budget')
+   size=img.stat().st_size
+   expire_archives()
+   reserve_owner_archive(dest,archive_owner,size,archive_limit_mb*MIB)
+   temporary=dest/('.'+ident+'.retired-'+uuid.uuid4().hex)
+   temporary.write_text(json.dumps({'owner':archive_owner,'bytes':size},separators=(',',':')))
+   os.chmod(temporary,0o600)
+   try:
+    img.rename(archived)
+    temporary.rename(marker)
+   except:
+    if archived.exists() and not img.exists(): archived.rename(img)
+    raise
+   finally: temporary.unlink(missing_ok=True)
   try: root.rmdir()
   except FileNotFoundError: pass
   except OSError as error:

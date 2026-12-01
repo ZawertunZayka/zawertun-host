@@ -1,4 +1,9 @@
 const messages:Record<string,string>={
+ 'NET2FTP_UNAVAILABLE': 'Net2FTP jest wyłączony do zakończenia testów bezpieczeństwa. Korzystaj z menedżera plików lub SFTP.',
+ 'PASSWORD_BUSY': 'Logowanie jest chwilowo zajęte. Odczekaj chwilę i spróbuj ponownie.',
+ 'Storage is busy': 'Serwer plików jest chwilowo zajęty. Spróbuj ponownie za chwilę.',
+ 'File is not UTF-8 text': 'Plik jest binarny lub ma inne kodowanie. Pobierz go i otwórz odpowiednim programem.',
+ 'Editor file limit is 2 MiB': 'Edytor obsługuje pliki do 2 MiB. Większy plik możesz pobrać i edytować lokalnie.',
  'SUPPORT_STORAGE_QUOTA': 'Osiągnięto limit wiadomości pomocy. Skontaktuj się z administratorem przez e-mail.',
  'REPORT_CAPACITY_REACHED': 'Formularz zgłoszeń jest chwilowo niedostępny. Napisz do administratora na lekse2122@gmail.com.',
  'RATE_LIMIT': 'Wykonano wiele żądań. Odczekaj chwilę i spróbuj ponownie.',

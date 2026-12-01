@@ -1,6 +1,6 @@
 import {randomBytes} from 'node:crypto';
 import type {FastifyInstance} from 'fastify';
-import argon2 from 'argon2';
+import {hashPassword} from './passwords.js';
 import {z} from 'zod';
 import {audit,sql} from './db.js';
 import {config} from './config.js';
@@ -45,7 +45,7 @@ export function registerAccountSecurityRoutes(app:FastifyInstance){
   const digest=hashToken(token);
   const [candidate]=await sql`select user_id from password_reset_tokens where token_hash=${digest} and expires_at>now()`;
   if(!candidate)throw fail(400,'PASSWORD_RESET_INVALID');
-  const passwordHash=await argon2.hash(password,{type:argon2.argon2id,memoryCost:19456,timeCost:2,parallelism:1});
+  const passwordHash=await hashPassword(password);
   const userId=await sql.begin(async tx=>{
    const [account]=await tx`select id from users where id=${candidate.user_id}
     and email_verified and role='user' and not disabled and (not banned or banned_until<=now())

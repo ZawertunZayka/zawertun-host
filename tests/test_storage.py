@@ -1,4 +1,4 @@
-import unittest, tempfile, pathlib, sys, os, zipfile, socket, socketserver, threading, uuid
+import unittest, tempfile, pathlib, sys, os, zipfile, socket, socketserver, threading, uuid, json
 from unittest.mock import patch
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/'scripts'))
 try: import storage
@@ -39,6 +39,19 @@ class StorageTests(unittest.TestCase):
   self.assertEqual((self.root/'x').read_text(),'original')
   (self.root/'l').symlink_to('/etc/passwd')
   with self.assertRaises(OSError): fileop(self.root,{'op':'read','path':'l'})
+ def test_read_returns_only_requested_representation_and_bounds_editor_memory(self):
+  binary=b'\xa5'*(3*storage.MIB)
+  (self.root/'binary.bin').write_bytes(binary)
+  result=fileop(self.root,{'op':'read','path':'binary.bin','format':'base64'})
+  self.assertEqual(set(result),{'base64'})
+  self.assertEqual(storage.base64.b64decode(result['base64']),binary)
+  with self.assertRaisesRegex(ValueError,'Editor file limit'):
+   fileop(self.root,{'op':'read','path':'binary.bin'})
+  (self.root/'small.bin').write_bytes(b'\xff')
+  with self.assertRaisesRegex(ValueError,'not UTF-8 text'):
+   fileop(self.root,{'op':'read','path':'small.bin'})
+  (self.root/'small.txt').write_text('Polski tekst ąę €')
+  self.assertEqual(fileop(self.root,{'op':'read','path':'small.txt'}),{'content':'Polski tekst ąę €'})
  def test_extracts_zip_safely_and_rejects_escape(self):
   archive=self.root/'site.zip'
   with zipfile.ZipFile(archive,'w') as z:
@@ -125,6 +138,7 @@ class StorageLifecycleTests(unittest.TestCase):
   self.addCleanup(temporary.cleanup)
   self.base=pathlib.Path(temporary.name)
   self.ident=str(uuid.uuid4())
+  self.owner=str(uuid.uuid4())
   override=patch.object(storage,'BASE',self.base)
   override.start()
   self.addCleanup(override.stop)
@@ -145,13 +159,27 @@ class StorageLifecycleTests(unittest.TestCase):
    handle.truncate(64*storage.MIB)
   legacy=self.archive/(str(uuid.uuid4())+'.img')
   legacy.touch()
-  storage.dispatch({'op':'archive','id':self.ident})
+  storage.dispatch({'op':'archive','id':self.ident,'archive_owner':self.owner,'archive_limit_mb':64})
   self.assertEqual(storage.image_bytes(self.image.parent),0)
   self.assertEqual(storage.image_bytes(self.archive),64*storage.MIB)
   marker=self.archive/(self.ident+'.retired')
+  self.assertEqual(storage.archive_metadata(marker),(self.owner,64*storage.MIB))
   self.assertEqual(storage.expire_archives(marker.stat().st_mtime+29*86400),0)
   self.assertEqual(storage.expire_archives(marker.stat().st_mtime+31*86400),1)
   self.assertTrue(legacy.exists())
+
+ def test_archive_budget_evicts_only_oldest_archive_for_same_owner(self):
+  old_id=str(uuid.uuid4());other_id=str(uuid.uuid4());other_owner=str(uuid.uuid4())
+  for ident,owner in ((old_id,self.owner),(other_id,other_owner)):
+   image=self.archive/(ident+'.img');image.write_bytes(b'x'*(2*storage.MIB))
+   marker=self.archive/(ident+'.retired')
+   marker.write_text(json.dumps({'owner':owner,'bytes':2*storage.MIB}))
+  with self.image.open('wb') as handle: handle.truncate(64*storage.MIB)
+  storage.dispatch({'op':'archive','id':self.ident,'archive_owner':self.owner,'archive_limit_mb':64})
+  self.assertFalse((self.archive/(old_id+'.img')).exists())
+  self.assertFalse((self.archive/(old_id+'.retired')).exists())
+  self.assertTrue((self.archive/(other_id+'.img')).exists())
+  self.assertTrue((self.archive/(other_id+'.retired')).exists())
 
  def test_failed_format_leaves_no_image(self):
   with patch.object(storage.subprocess,'run',side_effect=RuntimeError('format failed')):

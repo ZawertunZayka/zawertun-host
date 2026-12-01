@@ -1,6 +1,6 @@
 import type {FastifyInstance} from 'fastify';
 
-const publicServiceErrors=new Set(['UPLOAD_BUSY','REPORT_CAPACITY_REACHED']);
+const publicServiceErrors=new Set(['UPLOAD_BUSY','REPORT_CAPACITY_REACHED','Storage is busy','PASSWORD_BUSY']);
 
 export function registerErrorHandler(app:FastifyInstance){
  app.setErrorHandler((error:any,_req,reply)=>{

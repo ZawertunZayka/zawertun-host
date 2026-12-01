@@ -1,5 +1,15 @@
 # Broker runtime
 
+## Bramka wydania Net2FTP
+
+`NET2FTP_ENABLED=false` jest ustawieniem domyślnym. Panel pokazuje powód wyłączenia i udostępnia wbudowany menedżer plików oraz SFTP. Backend odmawia uruchomienia net2ftp i autoryzacji ramki kodem 503 `NET2FTP_UNAVAILABLE`. Zatrzymywanie starych instancji pozostaje możliwe. Próba ustawienia `NET2FTP_ENABLED=true` bez jawnego `ZAWERTUN_DISPOSABLE_STACK=true` zatrzymuje start backendu. Obie wartości służą wyłącznie badaniu jednorazowego środowiska.
+
+Rzeczywisty test obrazów na AlmaLinux 9.9 z SELinux Enforcing potwierdził hasłowe logowanie SFTP, zapis i odczyt, odrzucenie złego hasła i ścieżki poza chroot oraz odczytowy rootfs. Pełny przepływ formularzy net2ftp pozostaje niedopuszczony do produkcji. Iframe bez `allow-same-origin` ma opaque origin, a przeglądarka nie wysyła cookie `SameSite=Strict` podczas wysyłania z niego formularza. Oddzielny test Chromium HTTPS odtworzył ten brak cookie. Podstawowe źródło net2ftp nie zapewnia samodzielnej ochrony CSRF w używanym trybie automatycznego logowania.
+
+Przed włączeniem potrzebny jest odrębny, krótko ważny dostęp przypisany do projektu i aktualnej sesji oraz niezależny dowód CSRF formularza. Wymaga to testów odwołania sesji, IDOR, ataków z obcej ramki oraz rzeczywistego uploadu HTTP 20 MiB z pomiarem pamięci. Sandbox i polityka sesji panelu pozostają wymaganiami bezpieczeństwa.
+
+## Uprawnienia i zasoby
+
 Backend łączy się z usługą `runtime` przez `/run/zawertun-runtime/runtime.sock` we współdzielonym wolumenie Compose. Usługa runtime ma bezpośredni dostęp do gniazda Docker. Działa z siecią `none`, systemem plików tylko do odczytu i limitem zasobów. Jej obraz zawiera moduły standardowe Node.js.
 
 Broker realizuje zamknięty zestaw operacji używanych przez panel. Każdy istniejący zasób musi mieć właściwą nazwę z UUID i etykietę właściciela projektu. Dla wcześniejszych wolumenów natywnego SFTP obsługiwana jest ich dokładna nazwa `zh-sshkeys-<UUID>`, ponieważ wcześniejszy kod tworzył je bez etykiet.
@@ -38,3 +48,5 @@ npm ci
 cd ../..
 node --test apps/runtime/test/*.test.mjs
 ```
+
+W odrębnej maszynie z markerem `/etc/zsti-disposable-test`, SELinux Enforcing i zbudowanymi obrazami można uruchomić `sudo env ZAWERTUN_DISPOSABLE_STACK=true bash tests/net2ftp-sftp-smoke.sh`. Próba tworzy tymczasową prywatną sieć i kontenery, sprawdza rzeczywiste hasło SFTP, zapis/odczyt, chroot i odczytowy rootfs, a następnie usuwa zasoby testowe. Nie potwierdza routingu panelu ani uploadu HTTP. Te ścieżki wymagają osobnego odbioru pełnego stosu i przeglądarki.

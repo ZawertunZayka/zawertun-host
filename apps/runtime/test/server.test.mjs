@@ -142,9 +142,9 @@ test('package builds stop before Docker when the managed image cache is full',as
 test('Dockerode terminal hijack forwards validated bidirectional streams',async t=>{
  const {docker}=await harness(t);
  const exec=await docker.getContainer(`zh-p-${id}`).exec({
-  Cmd:['/bin/sh','-i'],User:'0:0',WorkingDir:'/var/www/html',
+  Cmd:['/bin/sh','-i'],User:'1000:1000',WorkingDir:'/var/www/html',
   AttachStdin:true,AttachStdout:true,AttachStderr:true,Tty:true,
-  Env:['HOME=/root','PS1=root@school-site:/var/www/html# '],
+  Env:['HOME=/var/www/html','PS1=project@school-site:/var/www/html$ '],
  });
  const stream=await exec.start({hijack:true,stdin:true,Tty:true});
  const output=new Promise((resolve,reject)=>{

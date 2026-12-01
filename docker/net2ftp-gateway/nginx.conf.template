@@ -6,6 +6,11 @@ http {
   include /etc/nginx/mime.types;
   access_log /dev/stdout;
   client_max_body_size 21m;
+  client_body_temp_path /tmp/client_temp;
+  proxy_temp_path /tmp/proxy_temp;
+  fastcgi_temp_path /tmp/fastcgi_temp;
+  uwsgi_temp_path /tmp/uwsgi_temp;
+  scgi_temp_path /tmp/scgi_temp;
   map $http_cookie $net2ftp_cookie {
     default "";
     "~*(?:^|;\\s*)ZHNet2Ftp=([^;]+)" "ZHNet2Ftp=$1";

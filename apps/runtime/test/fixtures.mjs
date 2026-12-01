@@ -7,7 +7,7 @@ export function projectSpec(){
   Labels:{'zawertun.project':id,'zawertun.owner':id},
   HostConfig:{
    NetworkMode:`zh-net-${id}`,Binds:[`/opt/zawertun-host/data/projects/${id}:/var/www/html:rw`],
-   ReadonlyRootfs:true,CapDrop:['ALL'],CapAdd:['DAC_OVERRIDE','FOWNER','CHOWN'],
+   ReadonlyRootfs:true,CapDrop:['ALL'],
    SecurityOpt:['no-new-privileges:true'],Memory:128*1024*1024,MemorySwap:128*1024*1024,
    NanoCpus:250000000,PidsLimit:64,Tmpfs:{'/tmp':'rw,noexec,nosuid,nodev,size=32m,uid=1000,gid=1000'},
    LogConfig:logConfig,RestartPolicy:{Name:'unless-stopped'},

@@ -16,6 +16,8 @@
 
 ## Security decision
 
+As of 1 December 2026, the application is disabled by default behind `NET2FTP_ENABLED=false`. An explicit disposable-test flag is required to enable it. Actual AlmaLinux 9.9 SELinux Enforcing image tests verified the internal SFTP transport and read-only filesystems. Full browser form acceptance remains blocked by sandboxed opaque-origin requests omitting the platform Strict session cookie, and by the absence of an independent CSRF proof in automatic login. The primary panel file manager and native SFTP remain available.
+
 The artifact is pinned for reproducibility, not declared safe by checksum. Only a hardened, project-scoped build with extraction disabled and browser/network isolation proven in disposable tests may be used. A failure of the sandbox/CSP compatibility gate blocks release.
 
 Known public advisory (for earlier versions only; not proof about 1.4b): [Synacktiv Net2FTP advisory](https://www.synacktiv.com/sites/default/files/2023-06/synacktiv-net2ftp-rce_0.pdf).

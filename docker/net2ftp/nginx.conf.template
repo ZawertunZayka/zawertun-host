@@ -8,6 +8,9 @@ http {
   client_max_body_size 21m;
   client_body_temp_path /tmp/nginx/client;
   fastcgi_temp_path /tmp/nginx/fastcgi;
+  proxy_temp_path /tmp/nginx/proxy;
+  uwsgi_temp_path /tmp/nginx/uwsgi;
+  scgi_temp_path /tmp/nginx/scgi;
   server {
     listen 8080;
     server_name _;
@@ -19,7 +22,7 @@ http {
     }
     location ~ \.php$ {
       try_files $uri =404;
-      include fastcgi_params;
+      include /etc/nginx/fastcgi_params;
       fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
       fastcgi_param SCRIPT_NAME __PROJECT_PATH__/index.php;
       fastcgi_param PHP_SELF __PROJECT_PATH__/index.php;

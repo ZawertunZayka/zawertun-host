@@ -1,6 +1,6 @@
 import {randomBytes,randomUUID} from 'node:crypto';
 import type {FastifyInstance} from 'fastify';
-import argon2 from 'argon2';
+import {verifyPassword} from './passwords.js';
 import {z} from 'zod';
 import {sql,audit} from './db.js';
 import {config} from './config.js';
@@ -30,7 +30,7 @@ async function linkProof(credentials:z.infer<typeof requestSchema>['linkTo']):Pr
   where (u.email=${credentials.identifier.toLowerCase()} or u.username=${credentials.identifier})
   and u.role='user' and not u.disabled and (not u.banned or u.banned_until<=now())
   and not exists(select 1 from microsoft_identities where user_id=u.id) limit 1`;
- const valid=await argon2.verify(account?.password_hash??fakePasswordHash,credentials.password).catch(()=>false);
+ const valid=await verifyPassword(account?.password_hash??fakePasswordHash,credentials.password);
  if(!account||!valid)throw fail(401,'SCHOOL_LINK_INVALID');
  return {userId:account.id,passwordDigest:hashToken(account.password_hash)};
 }

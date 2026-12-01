@@ -5,12 +5,12 @@ import {db,sql,maria,audit,encrypt,decrypt} from './db.js';
 import {projects,databases,domains,users,sessions,project_members,audit_logs} from './schema.js';
 import {and,desc,eq} from 'drizzle-orm';
 import {randomUUID,randomBytes} from 'node:crypto';
-import argon2 from 'argon2';
+import {verifyPassword} from './passwords.js';
 import {owned,ownedForManagement,admin,fail,authenticatedUser} from './auth.js';
 import {slug,packages,safePath,allowedOrigin,projectTerminalOptions} from './security.js';
 import {storage} from './storage.js';
 import {allocateProjectStorage,minimumProjectStorageMb} from './storageQuota.js';
-import {config} from './config.js';
+import {config,net2FtpEnabled} from './config.js';
 import {docker,cname,inspect,exclusive,createRuntime,removeRuntime,reloadProxy,runningSlot,setupSftp,stopSftp} from './runtime.js';
 import {removeProjectRuntime,rollbackProvision} from './projectProvisioning.js';
 import {PassThrough} from 'node:stream';
@@ -38,7 +38,7 @@ async function removeProjectData(p:any){
   await removeProjectRuntime(p.id);
  });
  for(const d of await db.select().from(databases).where(eq(databases.project_id,p.id))){await maria.query('DROP DATABASE IF EXISTS ??',[d.db_name]);await maria.query('DROP USER IF EXISTS ?@\'%\'',[d.db_user]);}
- await storage({op:'archive',id:p.id});await db.delete(projects).where(eq(projects.id,p.id));
+ await storage({op:'archive',id:p.id,archive_owner:p.user_id,archive_limit_mb:config.USER_STORAGE_MB});await db.delete(projects).where(eq(projects.id,p.id));
 }
 export async function routes(app:FastifyInstance){
  const memberStore:ProjectMemberStore={
@@ -97,7 +97,7 @@ export async function routes(app:FastifyInstance){
   const body=z.object({password:z.string().min(12).max(128),confirmation:z.string().min(3).max(24)}).parse(req.body);
   if(body.confirmation!==req.user.username)throw fail(400,'ACCOUNT_CONFIRMATION_MISMATCH');
   const [account]=await db.select({password_hash:users.password_hash}).from(users).where(eq(users.id,req.user.id)).limit(1);
-  if(!account||!await argon2.verify(account.password_hash,body.password).catch(()=>false))throw fail(401,'ACCOUNT_PASSWORD_INVALID');
+  if(!account||!await verifyPassword(account.password_hash,body.password))throw fail(401,'ACCOUNT_PASSWORD_INVALID');
   if(req.user.role==='admin'){
    const [{count}]=await sql`select count(*)::int as count from users where role='admin' and disabled=false`;
    if(count<=1)throw fail(409,'LAST_ADMIN_ACCOUNT');
@@ -144,7 +144,7 @@ export async function routes(app:FastifyInstance){
   await audit(req.user.id,`project.create:${p.id}`).catch(()=>req.log.error({projectId:p.id},'Project creation audit could not be recorded'));
   reply.code(201);return p;
  }));
- app.get('/api/projects/:id',async(req:any)=>{const p=await owned(req);return {...p,...req.projectAccess,status:await projectStatus(p,async()=>(await inspect(p.id))?.State.Status??null),hostname:`${p.slug}.${config.BASE_DOMAIN}`,disk:await storage({op:'usage',id:p.id}).catch(()=>null)};});
+ app.get('/api/projects/:id',async(req:any)=>{const p=await owned(req);return {...p,...req.projectAccess,net2ftp_enabled:net2FtpEnabled,status:await projectStatus(p,async()=>(await inspect(p.id))?.State.Status??null),hostname:`${p.slug}.${config.BASE_DOMAIN}`,disk:await storage({op:'usage',id:p.id}).catch(()=>null)};});
  for(const action of ['start','stop','restart'] as const)app.post(`/api/projects/:id/${action}`,async(req:any)=>exclusive(async()=>{
   const p=await owned(req,'project_control');
   if(await applyStaticProjectAction(p,action,{updateStatus:async status=>{await db.update(projects).set({status}).where(eq(projects.id,p.id));},reloadProxy})){await audit(req.user.id,`project.${action}:${p.id}`);return {ok:true};}
@@ -163,7 +163,7 @@ export async function routes(app:FastifyInstance){
   const p=await owned(req,'logs');requireProjectContainer(p);const log=await docker.getContainer(cname(p.id)).logs({stdout:true,stderr:true,tail:200,timestamps:true});
   const b=Buffer.isBuffer(log)?log:Buffer.from(log as any);let content='';for(let i=0;i+8<=b.length;){const size=b.readUInt32BE(i+4);if(i+8+size>b.length)break;content+=b.subarray(i+8,i+8+size).toString();i+=8+size;}return {logs:content.slice(-131072)};
  });
- app.get('/api/projects/:id/files',async(req:any)=>{const p=await owned(req,'files');const path=safePath(req.query.path??'');return storage({id:p.id,op:req.query.read==='1'?'read':'list',path});});
+ app.get('/api/projects/:id/files',async(req:any)=>{const p=await owned(req,'files');const path=safePath(req.query.path??'');const format=z.enum(['utf8','base64']).parse(req.query.format??'utf8');return storage({id:p.id,op:req.query.read==='1'?'read':'list',path,format});});
  app.post('/api/projects/:id/files',{bodyLimit:29*1024*1024},async(req:any)=>{const p=await owned(req,'files');const b=z.object({op:z.enum(['write','mkdir','rename','extract']),path:z.string(),to:z.string().optional(),content:z.string().max(20*1024*1024).optional(),base64:z.string().max(28*1024*1024).optional()}).parse(req.body);safePath(b.path);if(b.to)safePath(b.to);return storage({id:p.id,...b});});
  app.delete('/api/projects/:id/files',async(req:any)=>{const p=await owned(req,'files');return storage({id:p.id,op:'delete',path:safePath(req.query.path)});});
  app.get('/api/projects/:id/database',async(req:any)=>{const p=await owned(req,'databases');requireProjectContainer(p);if(req.query?.summary==='1'){const [{count}]=await sql`select count(*)::int as count from databases where project_id=${p.id}`;return {count};}return (await db.select().from(databases).where(eq(databases.project_id,p.id))).map(d=>({id:d.id,db_name:d.db_name,db_user:d.db_user,password:decrypt(d.encrypted_password),host:'database',port:3306,phpmyadmin:`https://db.${config.BASE_DOMAIN}`}));});
@@ -184,9 +184,9 @@ export async function routes(app:FastifyInstance){
   const {imageFor}=await import('./runtime.js');await imageFor(p.runtime,b.packages);await removeRuntime(p.id);await createRuntime(p,b.packages);await db.update(projects).set({status:'running',packages:JSON.stringify(b.packages)}).where(eq(projects.id,p.id));await audit(req.user.id,`packages.rebuild:${p.id}`);return {ok:true};
  }));
  app.post('/api/projects/:id/sftp',async(req:any)=>exclusive(async()=>{const p=await owned(req,'sftp');requireProjectContainer(p);if(!(await inspect(p.id))?.State.Running)throw fail(409,'Start the project first');const b=z.object({publicKey:z.string().max(2000).regex(/^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256) [A-Za-z0-9+/]+=*(?: [^\r\n]*)?$/)}).parse(req.body);const result=await setupSftp(p,b.publicKey);await audit(req.user.id,`sftp.key:${p.id}`);return result;}));
- app.post('/api/projects/:id/net2ftp',{config:{rateLimit:{max:4,timeWindow:'1 minute'}},handler:async(req:any)=>exclusive(async()=>{const p=await owned(req,'sftp');requireProjectContainer(p);if(!net2FtpAvailable(p)||!(await inspect(p.id))?.State.Running)throw fail(409,'Net2FTP requires a running PHP project');const result=await ensureNet2Ftp(p,{maxRunning:config.NET2FTP_MAX_RUNNING});await reloadProxy();await audit(req.user.id,`net2ftp.start:${p.id}`);return result;})});
+ app.post('/api/projects/:id/net2ftp',{config:{rateLimit:{max:4,timeWindow:'1 minute'}},handler:async(req:any,reply)=>exclusive(async()=>{const p=await owned(req,'sftp');if(!net2FtpEnabled)return reply.code(503).send({error:'NET2FTP_UNAVAILABLE'});requireProjectContainer(p);if(!net2FtpAvailable(p)||!(await inspect(p.id))?.State.Running)throw fail(409,'Net2FTP requires a running PHP project');const result=await ensureNet2Ftp(p,{maxRunning:config.NET2FTP_MAX_RUNNING});await reloadProxy();await audit(req.user.id,`net2ftp.start:${p.id}`);return result;})});
  app.delete('/api/projects/:id/net2ftp',async(req:any)=>exclusive(async()=>{const p=await owned(req,'sftp');await stopNet2Ftp(p.id);await reloadProxy();await audit(req.user.id,`net2ftp.stop:${p.id}`);return {ok:true};}));
- app.get('/api/projects/:id/net2ftp/authorize',async(req:any,reply)=>{const p=await owned(req,'sftp');if(!net2FtpAvailable(p)||!(await inspect(p.id))?.State.Running)return reply.code(404).send();const runtime=await docker.getContainer(`zh-n2f-${p.id}`).inspect().catch(()=>null);if(!runtime?.State?.Running||runtime.Config?.Labels?.['zawertun.project']!==p.id||runtime.Config?.Labels?.['zawertun.net2ftp']!=='app')return reply.code(404).send();return reply.code(204).send();});
+ app.get('/api/projects/:id/net2ftp/authorize',async(req:any,reply)=>{const p=await owned(req,'sftp');if(!net2FtpEnabled)return reply.code(503).send({error:'NET2FTP_UNAVAILABLE'});if(!net2FtpAvailable(p)||!(await inspect(p.id))?.State.Running)return reply.code(404).send();const runtime=await docker.getContainer(`zh-n2f-${p.id}`).inspect().catch(()=>null);if(!runtime?.State?.Running||runtime.Config?.Labels?.['zawertun.project']!==p.id||runtime.Config?.Labels?.['zawertun.net2ftp']!=='app')return reply.code(404).send();return reply.code(204).send();});
  app.get('/api/projects/:id/terminal',{websocket:true,preValidation:async(req:any)=>{if(!allowedOrigin(req.headers.origin,[config.PANEL_ORIGIN,config.LOCAL_ORIGIN]))throw fail(403,'Invalid origin');requireProjectContainer(await owned(req,'terminal'));}},(ws,req:any)=>{
   let stream:any,timer:any;let closed=false;const finish=()=>{closed=true;clearInterval(timer);stream?.destroy();};ws.on('close',finish);ws.on('error',finish);
   (async()=>{const p=await owned(req,'terminal');requireProjectContainer(p);const c=docker.getContainer(cname(p.id));if(!(await c.inspect()).State.Running)throw Error('Project is stopped');

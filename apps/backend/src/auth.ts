@@ -3,7 +3,7 @@ import {db,sql,audit,decrypt} from './db.js';
 import {users,sessions,projects,project_members,email_verification_tokens} from './schema.js';
 import {eq,and,gt,or,isNotNull,lte,sql as expression} from 'drizzle-orm';
 import {randomUUID,randomBytes} from 'node:crypto';
-import argon2 from 'argon2';
+import {hashPassword,verifyPassword} from './passwords.js';
 import {z} from 'zod';
 import {config,microsoftConfig} from './config.js';
 import {isSchoolEmail,schoolDomain,microsoftCallbackPath} from './schoolAuthConfig.js';
@@ -88,7 +88,7 @@ export async function auth(app:FastifyInstance,microsoftProvider?:IdentityProvid
   if(!verificationEmailConfigured())throw fail(503,'EMAIL_VERIFICATION_UNAVAILABLE');
   const userId=randomUUID();
   await exclusive(async()=>{const [{count}]=await sql`select count(*)::int as count from users`;if(count>=config.MAX_USERS)throw fail(409,'Registration capacity reached');
-   const password_hash=await argon2.hash(body.password,{type:argon2.argon2id,memoryCost:19456,timeCost:2,parallelism:1});
+   const password_hash=await hashPassword(body.password);
    await db.insert(users).values({id:userId,username:body.username,email:body.email,password_hash,email_verified:false,terms_version:CURRENT_TERMS_VERSION,terms_accepted_at:new Date(),max_projects:config.MAX_PROJECTS});});
   await audit(userId,`terms.accepted:${CURRENT_TERMS_VERSION}`);
   try{await sendEmailVerification({id:userId,email:body.email,username:body.username},verificationSender);}
@@ -119,7 +119,7 @@ export async function auth(app:FastifyInstance,microsoftProvider?:IdentityProvid
   const [u]=await sql`select id,email,username,password_hash,email_verified,school_email_verified_at
    from users where (email=${body.identifier.toLowerCase()} or username=${body.identifier})
    and role='user' and not disabled and (not banned or banned_until<=now()) limit 1`;
-  const ok=await argon2.verify(u?.password_hash??oldPasswordFallback,body.password).catch(()=>false);
+  const ok=await verifyPassword(u?.password_hash??oldPasswordFallback,body.password);
   if(u&&ok&&verificationEmailConfigured()){
    const needsEmail=config.AUTH_MODE==='school_email'
     ?isSchoolEmail(u.email)&&!u.school_email_verified_at:!u.email_verified;
@@ -137,7 +137,7 @@ export async function auth(app:FastifyInstance,microsoftProvider?:IdentityProvid
   const body=loginCredentials.parse(req.body);
   const roles=emergency?eq(users.role,'admin'):config.AUTH_MODE==='school_email'?eq(users.role,'user'):undefined;
   const [u]=await db.select().from(users).where(and(roles,or(eq(users.email,body.identifier.toLowerCase()),eq(users.username,body.identifier)))).limit(1);
-  const ok=await argon2.verify(u?.password_hash??oldPasswordFallback,body.password).catch(()=>false);
+  const ok=await verifyPassword(u?.password_hash??oldPasswordFallback,body.password);
   if(!u||!ok||isUserBlocked({disabled:u.disabled,banned:u.banned,bannedUntil:u.banned_until})){await recordFailedLogin('host').catch(()=>app.log.warn('Failed login event could not be persisted'));throw fail(401,'Invalid credentials');}
   if(!emergency&&config.AUTH_MODE==='school_email'&&!isSchoolEmail(u.email))throw fail(403,'SCHOOL_EMAIL_REQUIRED');
   if(!u.email_verified)throw fail(403,'EMAIL_NOT_VERIFIED');

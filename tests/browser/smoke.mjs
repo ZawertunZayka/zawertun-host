@@ -16,6 +16,7 @@ const browser=await chromium.launch({headless:true,
 const checks=[];
 let mode='microsoft',registered=false,authOptionsFail=false,oauthUrl='https://login.microsoftonline.com/test-tenant/oauth2/v2.0/authorize?state=test-state&code_challenge=test-challenge';
 let user=null,sessionRows=[];
+let project=null,net2ftpPath='https://attacker.example.test/steal';
 const calls=[];
 const errors=[];
 const context=await browser.newContext({viewport:{width:1440,height:1000},colorScheme:'light'});
@@ -28,7 +29,9 @@ await context.route('**/api/**',async route=>{
   else body={mode,registrationOpen:registered,schoolDomain:'zstigliwicepl.onmicrosoft.com'};
  }else if(path==='/api/theme')body={seasonalTheme:'default'};
  else if(path==='/api/me'){if(user)body=user;else{status=401;body={error:'Sign in required'};}}
- else if(path==='/api/projects')body=[];
+ else if(path==='/api/projects')body=project?[project]:[];
+ else if(project&&path==='/api/projects/'+project.id)body=project;
+ else if(project&&path==='/api/projects/'+project.id+'/net2ftp')body={path:net2ftpPath};
  else if(path==='/api/support/messages')body={messages:[]};
  else if(path==='/api/me/activity')body={activity:[]};
  else if(path==='/api/me/sessions')body=sessionRows;
@@ -46,6 +49,7 @@ await context.route('**/api/**',async route=>{
  await route.fulfill({status,contentType:'application/json',body:JSON.stringify(body)});
 });
 await context.route('https://login.microsoftonline.com/**',route=>route.fulfill({status:200,contentType:'text/html',body:'<p>Test identity provider destination</p>'}));
+await context.route(origin+'/_net2ftp/**',route=>route.fulfill({status:200,contentType:'text/html',body:'<p>Menedżer plików projektu testowego</p>'}));
 const page=await context.newPage();
 page.on('pageerror',error=>errors.push(String(error)));
 async function check(name,action){await action();checks.push(name);console.log('PASS '+name);}
@@ -165,6 +169,38 @@ try{
   assert.ok(calls.slice(firstRequest).every(request=>!request.path.startsWith('/api/messenger')));
   await noOverflow();
   await page.screenshot({path:output+'/dashboard-without-messenger.png',fullPage:true});
+ });
+ await check('Retired messenger service worker unregisters itself',async()=>{
+  const scope=await page.evaluate(async()=>{
+   const registration=await navigator.serviceWorker.register('/sw.js');
+   return registration.scope;
+  });
+  await page.waitForFunction(async scope=>!(await navigator.serviceWorker.getRegistrations()).some(registration=>registration.scope===scope),scope);
+  assert.equal(await page.evaluate(async()=> (await navigator.serviceWorker.getRegistrations()).length),0);
+ });
+ await check('Net2FTP keeps the current origin and rejects an unexpected frame target',async()=>{
+  project={id:'223e4567-e89b-42d3-a456-426614174000',name:'Projekt testowy',slug:'browser-test',
+   hostname:'browser-test.example.test',runtime:'php',execution_mode:'docker',status:'running',net2ftp_enabled:true,
+   is_owner:true,permissions:{},packages:'[]',storage_mb:4096,memory_mb:128};
+  await page.goto(origin+'/projects/'+project.id+'/sftp');
+  await page.getByRole('button',{name:'Otwórz Net2FTP',exact:true}).click();
+  await page.getByRole('alert').waitFor();
+  assert.equal(await page.locator('iframe.net2ftp-frame').count(),0);
+  net2ftpPath='/_net2ftp/'+project.id+'/';
+  await page.getByRole('button',{name:'Otwórz Net2FTP',exact:true}).click();
+  const frame=page.locator('iframe.net2ftp-frame');
+  await frame.waitFor();
+  assert.equal(await frame.getAttribute('src'),net2ftpPath);
+  assert.equal(await frame.evaluate(element=>new URL(element.src).origin),origin);
+  assert.equal(await frame.getAttribute('sandbox'),'allow-scripts allow-forms allow-downloads');
+ });
+ await check('Net2FTP release gate preserves SFTP and removes the active start button',async()=>{
+  project.net2ftp_enabled=false;
+  await page.goto(origin+'/projects/'+project.id+'/sftp');
+  await page.getByText('Net2FTP jest wyłączony do zakończenia testów bezpieczeństwa.',{exact:false}).waitFor();
+  assert.equal(await page.getByRole('button',{name:'Otwórz Net2FTP',exact:true}).count(),0);
+  assert.equal(await page.locator('iframe.net2ftp-frame').count(),0);
+  await page.getByLabel('Klucz publiczny',{exact:true}).waitFor();
  });
  assert.deepEqual(errors,[]);
  await writeFile(output+'/results.json',JSON.stringify({fixtureOnly:true,checks,errors},null,2));
