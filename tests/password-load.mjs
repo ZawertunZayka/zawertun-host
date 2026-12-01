@@ -55,7 +55,7 @@ try{
  const options=await req('/auth/options');
  assert.equal(options.body.mode,'legacy');assert.equal(options.body.registrationOpen,false);
  const before=JSON.parse(docker(['inspect','zh-backend']))[0];
- const expectedMb=Number(process.env.EXPECTED_BACKEND_MEMORY_MB||256);
+ const expectedMb=Number(process.env.EXPECTED_BACKEND_MEMORY_MB||384);
  assert.equal(before.HostConfig.Memory,expectedMb*1024*1024,'Use the declared server memory budget');
  assert.match(before.Id,/^[a-f0-9]{64}$/);
  cgroup='/sys/fs/cgroup/system.slice/docker-'+before.Id+'.scope';

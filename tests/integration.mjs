@@ -147,7 +147,7 @@ assert.equal((await req(`/projects/${pa.id}/files?path=upload.bin`,{cookie:A,met
 pass('file write, read, rename, delete and binary transfer work');
 
 const backendBefore=JSON.parse(docker(['inspect','zh-backend']))[0];
-assert.equal(backendBefore.HostConfig.Memory,256*1024*1024,'The large-transfer test must retain the backend memory limit');
+assert.equal(backendBefore.HostConfig.Memory,384*1024*1024,'The large-transfer test must retain the backend memory limit');
 const largeBinary=Buffer.alloc(20*1024*1024,0xa5);
 const largePayload=JSON.stringify({op:'write',path:'large-transfer.bin',base64:largeBinary.toString('base64')});
 let heldRequest;
@@ -213,7 +213,7 @@ assert.equal(ci.HostConfig.MemorySwap,limits.memory*1048576);
 assert.equal(ci.HostConfig.NanoCpus,Math.floor(limits.cpu*1e9));
 assert.equal(ci.HostConfig.PidsLimit,limits.pids);
 assert.ok(ci.HostConfig.CapDrop.includes('ALL'));
-assert.deepEqual([...ci.HostConfig.CapAdd].sort(),['CHOWN','DAC_OVERRIDE','FOWNER']);
+assert.equal(ci.HostConfig.CapAdd,null,'Project runtimes must not add Linux capabilities');
 assert.ok(ci.Mounts.every(mount=>!mount.Source.includes('docker.sock')));
 pass('container UID, read-only root, capabilities and configured RAM, CPU and PID limits are enforced');
 const targetIP=(name,networkName)=>{

@@ -18,6 +18,7 @@ KEY_VOLUME = re.compile(r'zh-sshkeys-' + UUID + r'\.tar\.gz')
 RUNTIME = re.compile(r'zh-(?:p|sftp)-' + UUID)
 OTHER_RUNTIME = re.compile(r'zh-n2f-(?:sftp-|gateway-)?' + UUID)
 ARCHIVE_MARKER = re.compile(UUID + r'\.retired')
+TENANT_DATABASE = re.compile(r'p[0-9a-f]{12}x[a-z0-9]{6,16}')
 PLATFORM_SERVICES = {'backend', 'phpmyadmin', 'adminer', 'telegram-bot'}
 KEY_FILES = {'authorized_keys', 'ssh_host_ed25519_key', 'ssh_host_ed25519_key.pub'}
 REQUIRED = {'.env', 'docker-compose.yml', 'postgres.sql.gz', 'mariadb.sql.gz',
@@ -235,6 +236,23 @@ def is_archived(name, size, data=None):
 
 def is_key(name, size):
     return name in KEY_FILES and 0 < size <= 65536
+
+
+def tenant_database_names(data):
+    if len(data) > MIB:
+        raise ValueError('Tenant database inventory exceeds its size limit')
+    try:
+        text = data.decode('ascii')
+    except UnicodeDecodeError as error:
+        raise ValueError('Invalid tenant database inventory encoding') from error
+    if not text:
+        return []
+    names = text.splitlines()
+    if len(names) > 360 or len(set(names)) != len(names):
+        raise ValueError('Invalid tenant database inventory')
+    if any(TENANT_DATABASE.fullmatch(name) is None for name in names):
+        raise ValueError('Invalid tenant database name')
+    return names
 
 
 def check_sftp_mounts(identifier, mounts):
@@ -495,7 +513,7 @@ def runtime_manifest(root, images_dir):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('verify', 'check-content', 'check-capacity', 'check-sftp-mounts', 'write-artifact', 'manifest', 'running', 'capture-secrets', 'restore-secrets'))
+    parser.add_argument('action', choices=('verify', 'check-content', 'check-capacity', 'check-sftp-mounts', 'validate-database-names', 'write-artifact', 'manifest', 'running', 'capture-secrets', 'restore-secrets'))
     parser.add_argument('snapshot', type=pathlib.Path)
     parser.add_argument('--images', type=pathlib.Path)
     parser.add_argument('--installation', type=pathlib.Path)
@@ -504,6 +522,10 @@ def main():
     try:
         if args.action == 'check-sftp-mounts':
             check_sftp_mounts(str(args.snapshot), json.loads(sys.stdin.buffer.read(MIB)))
+        elif args.action == 'validate-database-names':
+            data = sys.stdin.buffer.read(MIB + 1)
+            for name in tenant_database_names(data):
+                print(name)
         elif args.action == 'write-artifact':
             write_backup_artifact(args.snapshot, sys.stdin.buffer)
         elif args.action == 'verify':

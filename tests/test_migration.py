@@ -59,6 +59,14 @@ class MigrationSnapshotTest(unittest.TestCase):
         manifest = ''.join(f'{migration.digest(self.snapshot / name)}  ./{name}\n' for name in sorted(files))
         (self.snapshot / 'SHA256SUMS').write_text(manifest)
 
+    def test_tenant_database_inventory_rejects_injection_duplicates_and_excess(self):
+        valid = b'p0123456789abx0123ab\npabcdef012345xfixture'
+        self.assertEqual(migration.tenant_database_names(valid), valid.decode().splitlines())
+        for invalid in (b'mysql', b'p0123456789abxabc;drop',
+                        b'p0123456789abx0123ab\np0123456789abx0123ab', b'\xff'):
+            with self.assertRaisesRegex(ValueError, 'Invalid tenant database'):
+                migration.tenant_database_names(invalid)
+
     def test_verify_manifest_preserves_storage_size_and_container_states(self):
         migration.verify(self.snapshot)
         manifest = migration.runtime_manifest(self.snapshot, self.images)

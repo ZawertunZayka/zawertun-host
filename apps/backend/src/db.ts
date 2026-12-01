@@ -12,7 +12,9 @@ export async function ensureAdminMariaDb(){
  await maria.query("CREATE USER IF NOT EXISTS 'zh_admin'@'%' IDENTIFIED BY ?",[config.ADMIN_DB_PASSWORD]);
  await maria.query("ALTER USER 'zh_admin'@'%' IDENTIFIED BY ?",[config.ADMIN_DB_PASSWORD]);
  const [rows]=await maria.query("SELECT SCHEMA_NAME AS name FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME NOT IN ('information_schema','mysql','performance_schema','sys')");
- for(const {name} of rows as {name:string}[])await maria.query("GRANT ALL PRIVILEGES ON ??.* TO 'zh_admin'@'%'",[name]);
+ for(const {name} of rows as {name:string}[]){
+  if(/^p[0-9a-f]{12}x[a-z0-9]{6,16}$/.test(name))await maria.query("GRANT ALL PRIVILEGES ON ??.* TO 'zh_admin'@'%'",[name]);
+ }
 }
 export async function ensureAdminPostgres(){
  const [role]=await sql`SELECT rolname FROM pg_roles WHERE rolname='zh_pgadmin'`;

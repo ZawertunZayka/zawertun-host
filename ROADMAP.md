@@ -9,8 +9,9 @@
 - [x] Testy podpisów, claimów, jednorazowego callback i transakcji PostgreSQL.
 - [ ] Odbiór rzeczywistego Entra po wymianie ujawnionego sekretu i zatwierdzeniu aplikacji przez szkołę.
 - [x] Ograniczony runtime z usunięciem Docker Socket z backendu i testami protokołu.
-- [ ] Odbiór brokera z rzeczywistym Dockerem i SELinux w pełnym stosie.
-- [ ] Test izolacji dwóch użytkowników, dysku pełnego i ruchu do infrastruktury.
+- [x] Odbiór brokera z rzeczywistym Dockerem i SELinux w pełnym stosie na AlmaLinux VM.
+- [x] Test izolacji dwóch użytkowników, ruchu do infrastruktury, ataków ścieżek/symlinków i limitu projektu w pełnym stosie.
+- [ ] Test wyczerpania całej kwoty dysku hosta i automatycznego odzyskiwania.
 - [ ] Rozwiązanie wspólnej kwoty fizycznej MariaDB.
 - [x] Budżet archiwów na właściciela, odporny na wielokrotne tworzenie i usuwanie projektów.
 - [ ] Bezpieczne uwierzytelnianie i CSRF net2ftp w odizolowanym iframe. Do odbioru funkcja jest wyłączona.
@@ -22,7 +23,8 @@
 - [ ] Próba montowań przed kontenerami i odtworzenia po reboot.
 - [ ] Odbiór firewalld i cgroups v2.
 - [x] Próba przeniesienia dumpów, obrazów projektów, kluczy SFTP i sekretów na czysty cel w AlmaLinux VM.
-- [x] Pełny backup/restore na czystym celu w jednorazowej VM AlmaLinux.
+- [x] Pełny backup/restore na czystym celu w jednorazowej VM AlmaLinux (roundtrip v6).
+- [ ] Powtórzyć roundtrip po zmianie kopii MariaDB na tenant-only dump z odtworzeniem ograniczonych kont z PostgreSQL.
 - [ ] Test rollback aktualizacji na obu dystrybucjach.
 - [x] Podstawowy CI, build frontend/backend i npm audit.
 - [x] Wymuszony szkolny e-mail jako alternatywa oraz administrator TOTP.
@@ -38,8 +40,10 @@
 - [x] Usunięcie czatu, połączeń i push na żądanie operatora, z zachowaniem historii w istniejących bazach.
 - [x] Zachowana pomoc z serwerowym limitem miejsca i liczby wiadomości.
 - [ ] Przegląd regulaminu, podstaw przetwarzania danych uczniów i retencji przez operatora i prawnika.
-- [ ] Testy obciążenia i częściowego braku usług na rzeczywistej infrastrukturze.
-- [ ] Pełne scenariusze terminal i natywnego SFTP, MariaDB/phpMyAdmin, bot i współpraca. Webowy Net2FTP pozostaje osobno zablokowany do odbioru jego nowej granicy uwierzytelniania.
+- [x] Test transferu 20 MiB i sześciu równoczesnych входов с Argon2 w VM AlmaLinux (szczyt backendu 338 MiB przy limicie 384 MiB).
+- [ ] Testy częściowego braku usług na rzeczywistej infrastrukturze.
+- [x] Pełne scenariusze terminala, natywnego SFTP, MariaDB/phpMyAdmin, PHP i współpracy w izolowanym stacku.
+- [ ] Scenariusze bota Telegram w pełnym stacku. Webowy Net2FTP pozostaje osobno zablokowany do odbioru jego nowej granicy uwierzytelniania.
 
 ## P3 — utrzymanie
 

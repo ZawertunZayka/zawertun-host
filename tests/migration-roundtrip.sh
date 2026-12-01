@@ -215,6 +215,7 @@ fi
 # Check that MariaDB retained the user's data and narrowed grants.
 db_name=$(docker compose exec -T postgres psql -X -At -U zawertun -d zawertun -c 'select db_name from databases limit 1')
 docker compose exec -T mariadb sh -c 'MYSQL_PWD="$MARIADB_ROOT_PASSWORD" exec mariadb -N -uroot "$1" -e "select content from sample where id=1"' -- "$db_name" | grep -Fxq synthetic-migration-row
+docker compose exec -T mariadb sh -c 'MYSQL_PWD="$MARIADB_ROOT_PASSWORD" exec mariadb -N -uroot -e "select max_user_connections,max_questions from mysql.user where user='"'"'$1'"'"' and host='"'"'%'"'"'"' -- "$db_name" | grep -Fqx $'5\t100000'
 docker compose run --rm --no-deps -T backend node --import tsx --input-type=module - <<'JS'
 import assert from 'node:assert/strict';
 import mysql from 'mysql2/promise';

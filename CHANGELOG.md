@@ -33,11 +33,12 @@
 - Ujednolicono polskie komunikaty błędów i prezentację quota.
 - Ograniczono równoległe operacje Argon2 bez osłabiania istniejących hashy.
 - Rozdzielono odczyt plików na UTF-8 i base64, unikając dwóch dużych kopii. Edytor obsługuje do 2 MiB, transfer binarny do 20 MiB. Klient API używa `format=base64` do pobierania.
+- Pomiary w AlmaLinux VM wykazały, że backend 256 MiB nie mieści jednoczesnego zapisu/odczytu 20 MiB. Limit podniesiono do 384 MiB; pełny scenariusz przeszedł przy szczycie 338 MiB bez restartu lub OOM.
 - Naprawiono nazwy wolumenów kluczy SFTP i dodano kontrolę historycznych współdzielonych montowań przed migracją.
 - Terminal projektu działa jako UID/GID 1000, a kontener projektu nie otrzymuje dodatkowych capabilities.
 - Dodano budżet archiwów na właściciela i bezpieczne usuwanie wyłącznie jego najstarszych archiwów; stare markery bez właściciela pozostają do przeglądu.
 - Brak publikowanego portu SFTP nie zapisuje już `NaN`. Próba Alma wykazała ograniczenie sieci `Internal=true`; dedykowany bridge zachowuje loopback bind, wyłączone ICC i filtr nft. Pełny roundtrip Alma zakończył się powodzeniem.
-- Kopia MariaDB pomija wyłącznie systemowy katalog ext4 `lost+found`, który wcześniej był błędnie serializowany jako pseudobaza i blokował odtworzenie.
+- Kopia MariaDB eksportuje tylko schematy projektów, omijając systemową schemę `mysql`, aby nie nadpisać haseł i healthcheck na celu. Przy odtworzeniu tenant-użytkownicy otrzymują poprzednie sekrety z zaszyfrowanych rekordów PostgreSQL, ograniczone granty i limity połączeń/zapytań. Pełny roundtrip po tej zmianie jest jeszcze do wykonania.
 - Net2ftp pozostaje wyłączone w konfiguracji produkcyjnej do odbioru izolowanych sesji i CSRF. Nie osłabiono sandbox. Menedżer plików i natywne SFTP pozostają dostępne.
 - Dodano powtarzalne scenariusze przeglądarkowe, obejmujące także zachowaną pomoc i usunięty komunikator.
 

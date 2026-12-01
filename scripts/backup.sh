@@ -108,11 +108,23 @@ if (("${#running[@]}")); then docker stop -t 10 "${running[@]}" >/dev/null; fi
 pg_options=(--no-owner --no-acl)
 # The application recreates service-role grants after restore. The fresh target has no source roles.
 docker compose exec -T postgres pg_dump -U zawertun "${pg_options[@]}" zawertun | gzip | write_artifact "$staging/postgres.sql.gz"
-# An ext4 filesystem mounted directly at /var/lib/mysql contains lost+found.
-# MariaDB exposes that directory as the pseudo database #mysql50#lost+found;
-# dumping it produces SQL that cannot be restored. It is filesystem metadata,
-# never tenant data, so exclude it explicitly from the logical backup.
-docker compose exec -T mariadb sh -c 'MYSQL_PWD="$MARIADB_ROOT_PASSWORD" exec mariadb-dump -uroot --all-databases --ignore-database="#mysql50#lost+found" --single-transaction --routines --events --triggers --flush-privileges' | gzip | write_artifact "$staging/mariadb.sql.gz"
+# Do not migrate MariaDB's mysql schema. It contains installation-local root
+# and healthcheck credentials; importing it on a new host breaks that host's
+# healthcheck and can replace its operator password. Tenant account passwords
+# are already stored encrypted in PostgreSQL and are recreated during restore.
+if ! tenant_output=$(docker compose exec -T postgres psql -X -At -U zawertun -d zawertun -c 'select db_name from databases order by db_name'); then
+  echo 'Could not inventory tenant MariaDB databases.' >&2
+  exit 1
+fi
+tenant_output=$(printf '%s' "$tenant_output" | python3 "$script_dir/migration-verify.py" validate-database-names -)
+tenant_databases=()
+if [[ -n $tenant_output ]]; then mapfile -t tenant_databases <<< "$tenant_output"; fi
+if (("${#tenant_databases[@]}")); then
+  docker compose exec -T mariadb sh -c 'MYSQL_PWD="$MARIADB_ROOT_PASSWORD" exec mariadb-dump -uroot --single-transaction --routines --events --triggers --databases "$@"' sh "${tenant_databases[@]}" |
+    gzip | write_artifact "$staging/mariadb.sql.gz"
+else
+  printf '%s\n' '-- No tenant MariaDB databases in this snapshot.' | gzip | write_artifact "$staging/mariadb.sql.gz"
+fi
 shopt -s nullglob
 images=(data/images/*.img)
 for image in "${images[@]}"; do

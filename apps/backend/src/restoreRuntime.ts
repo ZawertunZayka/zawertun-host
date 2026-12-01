@@ -1,7 +1,7 @@
 import {stdin} from 'node:process';
 import {z} from 'zod';
-import {db,migrate,sql} from './db.js';
-import {projects} from './schema.js';
+import {db,migrate,sql,maria,decrypt,ensureAdminMariaDb} from './db.js';
+import {databases,projects} from './schema.js';
 import {hasProjectContainer} from './projectLifecycle.js';
 import {packages} from './security.js';
 import {cname,docker,createRuntime,setupSftp} from './runtime.js';
@@ -30,6 +30,19 @@ async function readManifest(){
 try{
  const manifest=await readManifest();
  await migrate();
+ const restoredDatabases=await db.select().from(databases);
+ for(const database of restoredDatabases){
+  if(database.db_name!==database.db_user||!/^p[0-9a-f]{12}x[a-z0-9]{6,16}$/.test(database.db_name)){
+   throw new Error(`Invalid restored MariaDB identity: ${database.id}`);
+  }
+  const [schemas]=await maria.query('SELECT SCHEMA_NAME AS name FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME=?',[database.db_name]);
+  if(!Array.isArray(schemas)||schemas.length!==1)throw new Error(`Restored MariaDB schema is missing: ${database.id}`);
+  const password=decrypt(database.encrypted_password);
+  await maria.query("CREATE USER IF NOT EXISTS ?@'%' IDENTIFIED BY ? WITH MAX_USER_CONNECTIONS 5 MAX_QUERIES_PER_HOUR 100000",[database.db_user,password]);
+  await maria.query("ALTER USER ?@'%' IDENTIFIED BY ? WITH MAX_USER_CONNECTIONS 5 MAX_QUERIES_PER_HOUR 100000",[database.db_user,password]);
+  await maria.query("GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, INDEX, ALTER, CREATE TEMPORARY TABLES, LOCK TABLES, EXECUTE, CREATE VIEW, SHOW VIEW, TRIGGER ON ??.* TO ?@'%'",[database.db_name,database.db_user]);
+ }
+ await ensureAdminMariaDb();
  const projectById=new Map((await db.select().from(projects)).map(project=>[project.id,project]));
  const imageById=new Map(manifest.images.map(image=>[image.id,image.sizeMb]));
  const containerNames=new Set<string>();
@@ -90,5 +103,6 @@ try{
  }
  console.log(`Recreated ${definitions.length} project containers; resumed ${starts.length} previously running containers`);
 }finally{
+ await maria.end();
  await sql.end();
 }
