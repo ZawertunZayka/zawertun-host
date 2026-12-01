@@ -5,7 +5,7 @@ import {projects,databases,domains,users,sessions,project_members,audit_logs} fr
 import {and,desc,eq} from 'drizzle-orm';
 import {randomUUID,randomBytes} from 'node:crypto';
 import argon2 from 'argon2';
-import {owned,ownedForManagement,admin,fail,hashToken} from './auth.js';
+import {owned,ownedForManagement,admin,fail,authenticatedUser} from './auth.js';
 import {slug,packages,safePath,allowedOrigin,projectTerminalOptions} from './security.js';
 import {storage} from './storage.js';
 import {allocateProjectStorage,minimumProjectStorageMb} from './storageQuota.js';
@@ -196,7 +196,7 @@ export async function routes(app:FastifyInstance){
    stream=await exec.start({hijack:true,stdin:true,Tty:true});if(closed){stream.destroy();return;}
    stream.on('data',(b:Buffer)=>{if(ws.bufferedAmount>1024*1024){ws.close(1009);return;}if(ws.readyState===1)ws.send(b.toString());});stream.on('end',()=>ws.close());stream.on('error',()=>ws.close());
    ws.on('message',data=>{if(data.toString().length>8192){ws.close(1009);return;}try{const b=JSON.parse(data.toString());if(typeof b.input==='string')stream.write(b.input);if(Number.isInteger(b.cols)&&Number.isInteger(b.rows))exec.resize({w:Math.min(300,Math.max(20,b.cols)),h:Math.min(100,Math.max(5,b.rows))}).catch(()=>{});}catch{ws.close(1003);}});
-   timer=setInterval(async()=>{try{const rows=await sql`select s.id from sessions s join users u on u.id=s.user_id where s.id=${hashToken(req.cookies['__Host-zh']??'')} and s.expires_at>now() and u.disabled=false and (u.banned=false or (u.banned=true and u.banned_until is not null and u.banned_until<=now()))`;if(!rows.length){ws.close(1008);return;}await enforceTerminalProjectAccess(ws,()=>owned(req,'terminal'));}catch{ws.close(1008);}},5000);
+   timer=setInterval(async()=>{try{const current=await authenticatedUser(req.cookies['__Host-zh']??'');if(!current||current.id!==req.user.id){ws.close(1008);return;}await enforceTerminalProjectAccess(ws,()=>owned(req,'terminal'));}catch{ws.close(1008);}},5000);
    setTimeout(()=>ws.close(1000),30*60*1000).unref();await audit(req.user.id,`terminal.open:${p.id}`);
   })().catch(()=>ws.close(1011,'Terminal unavailable'));
  });

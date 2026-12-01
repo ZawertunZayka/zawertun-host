@@ -28,6 +28,23 @@ export async function ensureAdminPostgres(){
 export async function migrate(){await sql.unsafe(`
 CREATE TABLE IF NOT EXISTS users(id uuid PRIMARY KEY, username text UNIQUE NOT NULL,email text UNIQUE NOT NULL,password_hash text NOT NULL,email_verified boolean NOT NULL DEFAULT true,role text NOT NULL DEFAULT 'user',disabled boolean NOT NULL DEFAULT false,max_projects integer NOT NULL DEFAULT 3,created_at timestamptz DEFAULT now());
 ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified boolean NOT NULL DEFAULT true;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS school_email_verified_at timestamptz;
+CREATE TABLE IF NOT EXISTS microsoft_identities(
+ tenant_id uuid NOT NULL,
+ object_id uuid NOT NULL,
+ user_id uuid NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+ linked_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(tenant_id,object_id)
+);
+CREATE TABLE IF NOT EXISTS microsoft_login_attempts(
+ state_hash text PRIMARY KEY,
+ browser_hash text NOT NULL,
+ verifier text NOT NULL,
+ nonce text NOT NULL,
+ link_user_id uuid REFERENCES users(id) ON DELETE CASCADE,
+ link_password_digest text,
+ expires_at timestamptz NOT NULL
+);
 ALTER TABLE users ADD COLUMN IF NOT EXISTS terms_version text NULL;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS terms_accepted_at timestamptz NULL;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_data text NULL;
@@ -75,6 +92,7 @@ CREATE TABLE IF NOT EXISTS sessions(id text PRIMARY KEY,user_id uuid NOT NULL RE
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS public_id uuid NOT NULL DEFAULT gen_random_uuid();
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS created_at timestamptz;
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS mfa_verified boolean NOT NULL DEFAULT false;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS auth_method text NOT NULL DEFAULT 'local';
 CREATE TABLE IF NOT EXISTS admin_totp(
  user_id uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
  encrypted_key text NOT NULL,

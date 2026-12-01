@@ -23,6 +23,7 @@ setInterval(()=>recover().catch(()=>app.log.warn('Project provisioning recovery 
 setInterval(()=>storage({op:'expire-archives'}).catch(()=>app.log.warn('Archive retention cleanup failed')),3600000).unref();
 setInterval(()=>{
  void sql`delete from sessions where expires_at<now()`.catch(()=>{});
+ void sql`delete from microsoft_login_attempts where expires_at<now()`.catch(()=>{});
  void sql`delete from password_reset_tokens where expires_at<now()`.catch(()=>{});
 },3600000).unref();
 setInterval(()=>importSkarbnikSecurityEvents().catch(()=>app.log.warn('Skarbnik security event import failed')),10000).unref();

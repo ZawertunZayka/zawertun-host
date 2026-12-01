@@ -51,6 +51,9 @@ jobs:
   postgres-integration:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      matrix:
+        fixture: [accountSecurity, microsoftAuth, schoolEmail]
     services:
       postgres:
         image: postgres:17-alpine
@@ -79,4 +82,17 @@ jobs:
           PG_HOST: 127.0.0.1
           PG_PORT: ${{ job.services.postgres.ports[5432] }}
           ZAWERTUN_DISPOSABLE_TEST_DB: 'true'
-        run: node --env-file=../../.env --import tsx --test test/accountSecurity.postgres.ts
+          FIXTURE: ${{ matrix.fixture }}
+        run: |
+          if [ "$FIXTURE" = microsoftAuth ]; then
+            export AUTH_MODE=microsoft
+            export MICROSOFT_CLIENT_ID=11111111-2222-4333-8444-555555555555
+            export MICROSOFT_TENANT_ID=22222222-3333-4444-8555-666666666666
+            export MICROSOFT_REDIRECT_URI=https://host.zawertun.com/api/auth/microsoft/callback
+            export MICROSOFT_CLIENT_SECRET=local-test-provider-secret-only
+          fi
+          if [ "$FIXTURE" = schoolEmail ]; then
+            export AUTH_MODE=school_email REGISTRATION_OPEN=true
+            export SMTP_HOST=smtp.example.test SMTP_FROM=host@example.test
+          fi
+          node --env-file=../../.env --import tsx --test "test/$FIXTURE.postgres.ts"

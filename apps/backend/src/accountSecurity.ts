@@ -3,6 +3,8 @@ import type {FastifyInstance} from 'fastify';
 import argon2 from 'argon2';
 import {z} from 'zod';
 import {audit,sql} from './db.js';
+import {config} from './config.js';
+import {schoolDomain} from './schoolAuthConfig.js';
 import {sendPasswordResetEmail,verificationEmailConfigured} from './email.js';
 import {fail,hashToken,sessionCookie,sessionCookieOptions} from './authTokens.js';
 
@@ -11,13 +13,16 @@ const passwordSchema=z.string().min(12).max(128);
 
 export function registerAccountSecurityRoutes(app:FastifyInstance){
  app.post('/api/auth/password/request',{bodyLimit:1024,config:{rateLimit:{max:5,timeWindow:'1 hour'}}},async(req)=>{
+  if(config.AUTH_MODE==='microsoft')throw fail(403,'SCHOOL_MICROSOFT_REQUIRED');
   const {email}=z.object({email:z.email().max(254).transform(value=>value.toLowerCase())}).parse(req.body);
   if(!verificationEmailConfigured())throw fail(503,'PASSWORD_EMAIL_UNAVAILABLE');
   const token=randomBytes(32).toString('base64url');
   const digest=hashToken(token);
   const [delivery]=await sql`with eligible as (
    select id,email from users where email=${email} and email_verified and role='user'
-   and not disabled and (not banned or banned_until<=now()) for update
+   and not disabled and (not banned or banned_until<=now())
+   and (${config.AUTH_MODE}<>'school_email' or
+    (school_email_verified_at is not null and split_part(lower(email),'@',2)=${schoolDomain})) for update
   ), issued as (
    insert into password_reset_tokens(user_id,token_hash,expires_at)
    select id,${digest},now()+interval '30 minutes' from eligible
@@ -35,6 +40,7 @@ export function registerAccountSecurityRoutes(app:FastifyInstance){
   return {ok:true};
  });
  app.post('/api/auth/password/reset',{bodyLimit:2048,config:{rateLimit:{max:8,timeWindow:'15 minutes'}}},async(req,reply)=>{
+  if(config.AUTH_MODE==='microsoft')throw fail(403,'SCHOOL_MICROSOFT_REQUIRED');
   const {token,password}=z.object({token:tokenSchema,password:passwordSchema}).parse(req.body);
   const digest=hashToken(token);
   const [candidate]=await sql`select user_id from password_reset_tokens where token_hash=${digest} and expires_at>now()`;
@@ -42,7 +48,9 @@ export function registerAccountSecurityRoutes(app:FastifyInstance){
   const passwordHash=await argon2.hash(password,{type:argon2.argon2id,memoryCost:19456,timeCost:2,parallelism:1});
   const userId=await sql.begin(async tx=>{
    const [account]=await tx`select id from users where id=${candidate.user_id}
-    and email_verified and role='user' and not disabled and (not banned or banned_until<=now()) for update`;
+    and email_verified and role='user' and not disabled and (not banned or banned_until<=now())
+   and (${config.AUTH_MODE}<>'school_email' or
+    (school_email_verified_at is not null and split_part(lower(email),'@',2)=${schoolDomain})) for update`;
    if(!account)return null;
    const [consumed]=await tx`delete from password_reset_tokens
     where user_id=${account.id} and token_hash=${digest} and expires_at>now() returning user_id`;
