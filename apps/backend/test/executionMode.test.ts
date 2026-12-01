@@ -2,9 +2,9 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {normalizeExecutionMode} from '../src/executionMode.js';
 
-test('omitted execution mode uses lightweight hosting for Static and shared PHP for PHP',()=>{
+test('omitted execution mode uses lightweight hosting for Static and isolated Docker for PHP',()=>{
  assert.equal(normalizeExecutionMode('static'), 'static');
- assert.equal(normalizeExecutionMode('php'), 'shared_php');
+ assert.equal(normalizeExecutionMode('php'), 'docker');
 });
 
 test('explicit Docker mode accepts Static and PHP',()=>{
@@ -23,4 +23,8 @@ test('unknown execution modes are rejected',()=>{
 
 test('invalid execution mode is a client error',()=>{
  assert.throws(()=>normalizeExecutionMode('static','host'),(error:any)=>error.statusCode===400);
+});
+
+test('new PHP projects cannot select the unfinished shared runtime',()=>{
+ assert.throws(()=>normalizeExecutionMode('php','shared_php'),(error:any)=>error.statusCode===400);
 });

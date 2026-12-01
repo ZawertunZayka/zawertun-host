@@ -2,11 +2,10 @@ export type ExecutionMode='docker'|'static'|'shared_php';
 
 function invalid(message:string):Error&{statusCode:number}{return Object.assign(new Error(message),{statusCode:400});}
 
-export function normalizeExecutionMode(runtime:'static'|'php',input?:unknown):ExecutionMode{
- const mode=input===undefined||input===null||input===''?(runtime==='php'?'shared_php':'static'):input;
- if(mode!=='docker'&&mode!=='static'&&mode!=='shared_php')throw invalid('Invalid execution mode');
+export function normalizeExecutionMode(runtime:'static'|'php',input?:unknown):Exclude<ExecutionMode,'shared_php'>{
+ const mode=input===undefined||input===null||input===''?(runtime==='php'?'docker':'static'):input;
+ if(mode!=='docker'&&mode!=='static')throw invalid('Invalid or unavailable execution mode');
  if(mode==='static'&&runtime!=='static')throw invalid('Static hosting requires Static runtime');
- if(mode==='shared_php'&&runtime!=='php')throw invalid('Shared PHP hosting requires PHP runtime');
  return mode;
 }
 
