@@ -3,7 +3,6 @@ import {config} from './config.js';
 import {sql,db} from './db.js';
 import {projects} from './schema.js';
 import {eq} from 'drizzle-orm';
-import {storage} from './storage.js';
 import {writeFile,rename} from 'node:fs/promises';
 import tar from 'tar-stream';
 import {createHash} from 'node:crypto';
@@ -17,8 +16,14 @@ export const logConfig={Type:'json-file',Config:{'max-size':'5m','max-file':'2'}
 let queue:Promise<any>=Promise.resolve();
 export function exclusive<T>(fn:()=>Promise<T>):Promise<T>{const next=queue.then(fn,fn);queue=next.catch(()=>{});return next;}
 export async function inspect(id:string){try {return await docker.getContainer(cname(id)).inspect();} catch(e:any){if(e.statusCode===404)return null;throw e;}}
-export async function reloadProxy(){
- const rows=(await sql`select id,slug,runtime,execution_mode,status from projects where status != 'deleting'`) as unknown as {id:string;slug:string;runtime:string;execution_mode:string;status:string}[];
+let proxyQueue:Promise<void>=Promise.resolve();
+export function reloadProxy(){
+ const next=proxyQueue.then(applyProxyConfig);
+ proxyQueue=next.catch(()=>{});
+ return next;
+}
+async function applyProxyConfig(){
+ const rows=(await sql`select id,slug,runtime,execution_mode,status from projects where status in ('running','stopped')`) as unknown as {id:string;slug:string;runtime:string;execution_mode:string;status:string}[];
  for(const p of rows.filter(hasProjectContainer))for(const name of ['zh-caddy','zh-mariadb']){try{await docker.getNetwork(nname(p.id)).connect({Container:name,EndpointConfig:{Aliases:name==='zh-mariadb'?['database']:[]}});}catch(e:any){if(!String(e.message).includes('already exists'))throw e;}}
  const activeNet2Ftp=await docker.listContainers({filters:JSON.stringify({label:['zawertun.net2ftp=app'],status:['running']})});
  const activeIds=new Set(activeNet2Ftp.map(c=>c.Labels?.['zawertun.project']).filter((id):id is string=>typeof id==='string'&&/^[0-9a-f-]{36}$/i.test(id)));
@@ -71,7 +76,7 @@ export async function createRuntime(p:any,pkgs:string[]=[]){
  for(const name of ['zh-caddy','zh-mariadb']){try{await docker.getNetwork(nname(p.id)).connect({Container:name,EndpointConfig:{Aliases:name==='zh-mariadb'?['database']:[]}});}catch(e:any){if(!String(e.message).includes('already exists'))throw e;}}
  const image=await imageFor(p.runtime,pkgs);
  const c=await docker.createContainer({name:cname(p.id),Image:image,Hostname:p.slug,User:'1000:1000',WorkingDir:'/var/www/html',Env:['HOME=/var/www/html',`PS1=project@${p.slug}:/var/www/html$ `],Labels:{'zawertun.project':p.id,'zawertun.owner':p.user_id},HostConfig:{NetworkMode:nname(p.id),Binds:[`/opt/zawertun-host/data/projects/${p.id}:/var/www/html:rw`],ReadonlyRootfs:true,CapDrop:['ALL'],CapAdd:['DAC_OVERRIDE','FOWNER','CHOWN'],SecurityOpt:['no-new-privileges:true'],Memory:p.memory_mb*1024*1024,MemorySwap:p.memory_mb*1024*1024,NanoCpus:Math.floor(config.PROJECT_CPU*1e9),PidsLimit:config.PROJECT_PIDS,Tmpfs:{'/tmp':'rw,noexec,nosuid,nodev,size=32m,uid=1000,gid=1000'},LogConfig:logConfig,RestartPolicy:{Name:'unless-stopped'}}});
- await c.start();await new Promise(r=>setTimeout(r,800));if(!(await c.inspect()).State.Running)throw new Error('Project runtime failed to start');await db.update(projects).set({container_id:c.id,status:'running'}).where(eq(projects.id,p.id));
+ await c.start();await new Promise(r=>setTimeout(r,800));if(!(await c.inspect()).State.Running)throw new Error('Project runtime failed to start');await db.update(projects).set({container_id:c.id}).where(eq(projects.id,p.id));
 }
 export async function runningSlot(){const rows=await docker.listContainers({filters:JSON.stringify({label:['zawertun.project'],status:['running']})});if(rows.filter(x=>!x.Names.some(n=>n.includes('sftp'))).length>=config.MAX_RUNNING)throw Object.assign(new Error('Global running project limit reached'),{statusCode:409});}
 export async function removeRuntime(id:string){const c=docker.getContainer(cname(id));await c.remove({force:true}).catch((e:any)=>{if(e.statusCode!==404)throw e});}

@@ -10,7 +10,8 @@ import {slug,packages,safePath,allowedOrigin,projectTerminalOptions} from './sec
 import {storage} from './storage.js';
 import {allocateProjectStorage} from './storageQuota.js';
 import {config} from './config.js';
-import {docker,cname,nname,inspect,exclusive,createRuntime,removeRuntime,reloadProxy,runningSlot,setupSftp,stopSftp} from './runtime.js';
+import {docker,cname,inspect,exclusive,createRuntime,removeRuntime,reloadProxy,runningSlot,setupSftp,stopSftp} from './runtime.js';
+import {removeProjectRuntime,rollbackProvision} from './projectProvisioning.js';
 import {PassThrough} from 'node:stream';
 import http from 'node:http';
 import {normalizeExecutionMode} from './executionMode.js';
@@ -36,9 +37,7 @@ const staticFileTransport=(id:string,path:string,method:'GET'|'HEAD')=>new Promi
 });
 async function removeProjectData(p:any){
  await withProjectContainer(p,async()=>{
-  await stopNet2Ftp(p.id);await removeRuntime(p.id);await docker.getContainer('zh-sftp-'+p.id).remove({force:true}).catch((e:any)=>{if(e.statusCode!==404)throw e});
-  for(const container of ['zh-caddy','zh-mariadb'])await docker.getNetwork(nname(p.id)).disconnect({Container:container,Force:true}).catch(()=>{});
-  await docker.getNetwork(nname(p.id)).remove().catch((e:any)=>{if(e.statusCode!==404)throw e});
+  await removeProjectRuntime(p.id);
  });
  for(const d of await db.select().from(databases).where(eq(databases.project_id,p.id))){await maria.query('DROP DATABASE IF EXISTS ??',[d.db_name]);await maria.query('DROP USER IF EXISTS ?@\'%\'',[d.db_user]);}
  await storage({op:'archive',id:p.id});await db.delete(projects).where(eq(projects.id,p.id));
@@ -94,7 +93,7 @@ export async function routes(app:FastifyInstance){
   const ownedRows=await db.select().from(projects).where(eq(projects.user_id,req.user.id));
   const sharedRows=await db.select({project:projects,permissions:project_members.permissions}).from(project_members).innerJoin(projects,eq(project_members.project_id,projects.id)).where(eq(project_members.user_id,req.user.id));
   const visible=visibleProjectAccess(ownedRows,sharedRows,req.user.id,req.user.role);
-  return Promise.all(visible.map(async({project:p,isOwner,permissions})=>({...p,is_owner:isOwner,permissions,status:await projectStatus(p,async()=>(await inspect(p.id))?.State.Status??null),hostname:`${p.slug}.${config.BASE_DOMAIN}`,disk:await storage({op:'usage',id:p.id})})));
+  return Promise.all(visible.map(async({project:p,isOwner,permissions})=>({...p,is_owner:isOwner,permissions,status:await projectStatus(p,async()=>(await inspect(p.id))?.State.Status??null),hostname:`${p.slug}.${config.BASE_DOMAIN}`,disk:await storage({op:'usage',id:p.id}).catch(()=>null)})));
  });
  app.delete('/api/me',{config:{rateLimit:{max:3,timeWindow:'1 hour',hook:'preHandler'}}},async(req:any,reply)=>exclusive(async()=>{
   const body=z.object({password:z.string().min(12).max(128),confirmation:z.string().min(3).max(24)}).parse(req.body);
@@ -132,12 +131,22 @@ export async function routes(app:FastifyInstance){
    await storage({op:'allocate',id:p.id,size:p.storage_mb});
    await storage({op:'write',id:p.id,path:b.runtime==='php'?'index.php':'index.html',content:b.runtime==='php'?'<?php echo "Zawertun Host works!"; ?>':'<!doctype html><title>Zawertun Host</title><h1>Zawertun Host works!</h1>'});
    await withProjectContainer(p,()=>createRuntime(p));
-   await db.update(projects).set({status:'running'}).where(eq(projects.id,p.id));p.status='running';
-   await db.insert(domains).values({id:randomUUID(),project_id:p.id,hostname:`${p.slug}.${config.BASE_DOMAIN}`});await reloadProxy();await audit(req.user.id,`project.create:${p.id}`);
-  }catch(e){await db.update(projects).set({status:'error'}).where(eq(projects.id,p.id));throw e;}
+   await db.transaction(async tx=>{
+    await tx.insert(domains).values({id:randomUUID(),project_id:p.id,hostname:`${p.slug}.${config.BASE_DOMAIN}`});
+    await tx.update(projects).set({status:'running'}).where(eq(projects.id,p.id));
+   });
+   await reloadProxy();
+  }catch(error){
+   try {await rollbackProvision(p);}
+   catch {req.log.error({projectId:p.id},'Project provisioning cleanup pending');}
+   await reloadProxy().catch(()=>req.log.error({projectId:p.id},'Proxy reconciliation pending'));
+   throw error;
+  }
+  p.status='running';
+  await audit(req.user.id,`project.create:${p.id}`).catch(()=>req.log.error({projectId:p.id},'Project creation audit could not be recorded'));
   reply.code(201);return p;
  }));
- app.get('/api/projects/:id',async(req:any)=>{const p=await owned(req);return {...p,...req.projectAccess,status:await projectStatus(p,async()=>(await inspect(p.id))?.State.Status??null),hostname:`${p.slug}.${config.BASE_DOMAIN}`,disk:await storage({op:'usage',id:p.id})};});
+ app.get('/api/projects/:id',async(req:any)=>{const p=await owned(req);return {...p,...req.projectAccess,status:await projectStatus(p,async()=>(await inspect(p.id))?.State.Status??null),hostname:`${p.slug}.${config.BASE_DOMAIN}`,disk:await storage({op:'usage',id:p.id}).catch(()=>null)};});
  for(const action of ['start','stop','restart'] as const)app.post(`/api/projects/:id/${action}`,async(req:any)=>exclusive(async()=>{
   const p=await owned(req,'project_control');
   if(await applyStaticProjectAction(p,action,{updateStatus:async status=>{await db.update(projects).set({status}).where(eq(projects.id,p.id));},reloadProxy})){await audit(req.user.id,`project.${action}:${p.id}`);return {ok:true};}
@@ -174,7 +183,7 @@ export async function routes(app:FastifyInstance){
  }));
  app.post('/api/projects/:id/packages',async(req:any)=>exclusive(async()=>{
   const p=await owned(req,'project_control');requireProjectContainer(p);const b=z.object({packages}).parse(req.body);const state=await inspect(p.id);if(!state?.State.Running)await runningSlot();
-  const {imageFor}=await import('./runtime.js');await imageFor(p.runtime,b.packages);await removeRuntime(p.id);await createRuntime(p,b.packages);await db.update(projects).set({packages:JSON.stringify(b.packages)}).where(eq(projects.id,p.id));await audit(req.user.id,`packages.rebuild:${p.id}`);return {ok:true};
+  const {imageFor}=await import('./runtime.js');await imageFor(p.runtime,b.packages);await removeRuntime(p.id);await createRuntime(p,b.packages);await db.update(projects).set({status:'running',packages:JSON.stringify(b.packages)}).where(eq(projects.id,p.id));await audit(req.user.id,`packages.rebuild:${p.id}`);return {ok:true};
  }));
  app.post('/api/projects/:id/sftp',async(req:any)=>exclusive(async()=>{const p=await owned(req,'sftp');requireProjectContainer(p);if(!(await inspect(p.id))?.State.Running)throw fail(409,'Start the project first');const b=z.object({publicKey:z.string().max(2000).regex(/^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256) [A-Za-z0-9+/]+=*(?: [^\r\n]*)?$/)}).parse(req.body);const result=await setupSftp(p,b.publicKey);await audit(req.user.id,`sftp.key:${p.id}`);return result;}));
  app.post('/api/projects/:id/net2ftp',{config:{rateLimit:{max:4,timeWindow:'1 minute'}},handler:async(req:any)=>exclusive(async()=>{const p=await owned(req,'sftp');requireProjectContainer(p);if(!net2FtpAvailable(p)||!(await inspect(p.id))?.State.Running)throw fail(409,'Net2FTP requires a running PHP project');const result=await ensureNet2Ftp(p,{maxRunning:config.NET2FTP_MAX_RUNNING});await reloadProxy();await audit(req.user.id,`net2ftp.start:${p.id}`);return result;})});
@@ -192,7 +201,7 @@ export async function routes(app:FastifyInstance){
   })().catch(()=>ws.close(1011,'Terminal unavailable'));
  });
  app.put('/api/admin/theme',async(req:any)=>{admin(req);const {seasonalTheme}=z.object({seasonalTheme:z.enum(['default','halloween','new-year'])}).parse(req.body);await sql`insert into platform_settings(key,value) values('seasonal_theme',${seasonalTheme}) on conflict(key) do update set value=excluded.value,updated_at=now()`;await audit(req.user.id,`platform.theme:${seasonalTheme}`);return {ok:true,seasonalTheme};});
- app.get('/api/admin',async(req:any)=>{admin(req);const us=await db.select({id:users.id,username:users.username,email:users.email,role:users.role,disabled:users.disabled,banned:users.banned,banned_until:users.banned_until,ban_reason:users.ban_reason,supporter:users.supporter,supporter_since:users.supporter_since,max_projects:users.max_projects}).from(users);const ps=await db.select().from(projects);const counts=await sql`select user_id,count(*)::int as count from projects group by user_id`;const countByUser=new Map(counts.map((x:any)=>[x.user_id,x.count]));const userRows=us.map(u=>({...u,project_count:countByUser.get(u.id)||0}));const ds=await db.select({id:databases.id,project_id:databases.project_id,db_name:databases.db_name,db_user:databases.db_user,created_at:databases.created_at,project_name:projects.name,project_slug:projects.slug,owner_id:users.id,owner_username:users.username}).from(databases).innerJoin(projects,eq(databases.project_id,projects.id)).innerJoin(users,eq(projects.user_id,users.id));const info=await docker.info();return {users:userRows,projects:await Promise.all(ps.map(async p=>({...p,status:await projectStatus(p,async()=>(await inspect(p.id))?.State.Status??null),hostname:`${p.slug}.${config.BASE_DOMAIN}`,disk:await storage({op:'usage',id:p.id}).catch(()=>null)}))),databases:ds,host:{cpus:info.NCPU,memory:info.MemTotal,containersRunning:info.ContainersRunning,...await storage({op:"host-usage"})},quotas:{memory:config.PROJECT_MEMORY_MB,cpu:config.PROJECT_CPU,storage:config.PROJECT_STORAGE_MB,userStorage:config.USER_STORAGE_MB,maxRunning:config.MAX_RUNNING}};});
+ app.get('/api/admin',async(req:any)=>{admin(req);const us=await db.select({id:users.id,username:users.username,email:users.email,role:users.role,disabled:users.disabled,banned:users.banned,banned_until:users.banned_until,ban_reason:users.ban_reason,supporter:users.supporter,supporter_since:users.supporter_since,max_projects:users.max_projects}).from(users);const ps=await db.select().from(projects);const counts=await sql`select user_id,count(*)::int as count from projects group by user_id`;const countByUser=new Map(counts.map((x:any)=>[x.user_id,x.count]));const userRows=us.map(u=>({...u,project_count:countByUser.get(u.id)||0}));const ds=await db.select({id:databases.id,project_id:databases.project_id,db_name:databases.db_name,db_user:databases.db_user,created_at:databases.created_at,project_name:projects.name,project_slug:projects.slug,owner_id:users.id,owner_username:users.username}).from(databases).innerJoin(projects,eq(databases.project_id,projects.id)).innerJoin(users,eq(projects.user_id,users.id));const info=await docker.info();return {users:userRows,projects:await Promise.all(ps.map(async p=>({...p,status:await projectStatus(p,async()=>(await inspect(p.id))?.State.Status??null),hostname:`${p.slug}.${config.BASE_DOMAIN}`,disk:await storage({op:'usage',id:p.id}).catch(()=>null).catch(()=>null)}))),databases:ds,host:{cpus:info.NCPU,memory:info.MemTotal,containersRunning:info.ContainersRunning,...await storage({op:"host-usage"})},quotas:{memory:config.PROJECT_MEMORY_MB,cpu:config.PROJECT_CPU,storage:config.PROJECT_STORAGE_MB,userStorage:config.USER_STORAGE_MB,maxRunning:config.MAX_RUNNING}};});
  app.post('/api/admin/users/:id/supporter',async(req:any)=>{admin(req);const id=z.uuid().parse(params(req).id),{enabled}=z.object({enabled:z.boolean()}).parse(req.body);const [target]=await db.select({id:users.id}).from(users).where(eq(users.id,id)).limit(1);if(!target)throw fail(404,'User not found');await db.update(users).set({supporter:enabled,supporter_since:enabled?new Date():null}).where(eq(users.id,id));await audit(req.user.id,`user.supporter.${enabled?'grant':'revoke'}:${id}`);return {ok:true,supporter:enabled};});
  app.get('/api/admin/audit',async(req:any)=>{admin(req);const limit=z.coerce.number().int().min(1).max(100).catch(50).parse(req.query?.limit);return db.select({id:audit_logs.id,action:audit_logs.action,created_at:audit_logs.created_at,user_id:audit_logs.user_id,username:users.username}).from(audit_logs).leftJoin(users,eq(audit_logs.user_id,users.id)).orderBy(desc(audit_logs.created_at)).limit(limit);});
  app.get('/api/admin/phpmyadmin',async(req:any)=>{admin(req);return {url:`https://db.${config.BASE_DOMAIN}`,username:'zh_admin',password:config.ADMIN_DB_PASSWORD,scope:'Bazy danych projektów, bez uprawnień globalnych MariaDB.'};});

@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
 """Narrow root-owned UNIX service: bounded filesystems; fd-relative file operations."""
-import os, pathlib, json, uuid, stat, base64, subprocess, socketserver, http.server, sys, shutil, zipfile, urllib.parse
+import os, pathlib, json, uuid, stat, base64, subprocess, socketserver, http.server, sys, shutil, zipfile, urllib.parse, tempfile, time, errno
 BASE=pathlib.Path('/opt/zawertun-host/data')
 MAX=20*1024*1024
+MIB=1024**2
+PROJECT_MAX_MB=4096
+ACTIVE_LIMIT=120*1024*MIB
+FREE_RESERVE=5*1024*MIB
+ARCHIVE_RETENTION_DAYS=30
 STATIC_MIME={'.html':'text/html; charset=utf-8','.htm':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'application/javascript; charset=utf-8','.mjs':'application/javascript; charset=utf-8','.json':'application/json; charset=utf-8','.txt':'text/plain; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.gif':'image/gif','.webp':'image/webp','.ico':'image/vnd.microsoft.icon','.woff':'font/woff','.woff2':'font/woff2'}
 
 def parts(s):
@@ -215,32 +220,81 @@ def mount(ident):
  root,img=location(ident)
  if not os.path.ismount(root): subprocess.run(['mount','-o','loop,nodev,nosuid,noexec',str(img),str(root)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 
+def image_bytes(folder):
+ return sum(path.stat().st_size for path in folder.glob('*.img'))
+
+def create_image(image,size):
+ # Publish only a fully formatted image. Keep the reservation after mkfs,
+ # which would otherwise discard the preallocated blocks.
+ fd,temporary=tempfile.mkstemp(prefix='.'+image.name+'-',dir=image.parent)
+ try:
+  with os.fdopen(fd,'wb') as handle:
+   os.posix_fallocate(handle.fileno(),0,size)
+  subprocess.run(['mkfs.ext4','-q','-m','0','-E','nodiscard',temporary],
+                 check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+  # Link fails if another allocator already published this image.
+  os.link(temporary,image)
+ finally:
+  os.unlink(temporary)
+
+def expire_archives(now=None):
+ cutoff=(time.time() if now is None else now)-ARCHIVE_RETENTION_DAYS*86400
+ directory=BASE/'archived'
+ count=0
+ for marker in directory.glob('*.retired'):
+  ident=marker.stem
+  try: location(ident)
+  except ValueError: continue
+  if marker.stat().st_mtime>cutoff: continue
+  (directory/(ident+'.img')).unlink(missing_ok=True)
+  marker.unlink()
+  count+=1
+ return count
+
 def dispatch(b):
- if b.get('op')=='health': return {'ok':True}
- if b.get('op')=='host-usage':
+ op=b.get('op')
+ if op=='health': return {'ok':True}
+ if op=='expire-archives': return {'removed':expire_archives()}
+ if op=='host-usage':
   d=shutil.disk_usage(BASE);m={}
   for line in pathlib.Path('/proc/meminfo').read_text().splitlines():
    k,v=line.split(':',1);m[k]=int(v.strip().split()[0])*1024
-  return {'disk_used':d.used,'disk_total':d.total,'memory_used':m['MemTotal']-m['MemAvailable'],'memory_total':m['MemTotal'],'load':os.getloadavg()[0]}
- root,img=location(b['id'])
+  return {'disk_used':d.used,'disk_total':d.total,'disk_free':d.free,
+          'active_storage_reserved':image_bytes(BASE/'images'),'active_storage_limit':ACTIVE_LIMIT,
+          'archive_storage_reserved':image_bytes(BASE/'archived'),'disk_free_reserve':FREE_RESERVE,
+          'memory_used':m['MemTotal']-m['MemAvailable'],'memory_total':m['MemTotal'],'load':os.getloadavg()[0]}
+ ident=b['id']
+ root,img=location(ident)
  owner=int(b.get('uid',1000))
  if owner!=1000 and not 20000<=owner<=89999: raise ValueError('Invalid project UID')
- if b['op']=='allocate':
+ if op=='allocate':
   size=int(b.get('size',500))
-  if not 64<=size<=4096: raise ValueError('Invalid storage size')
-  root.mkdir(parents=True,exist_ok=True); img.parent.mkdir(parents=True,exist_ok=True)
+  if not 64<=size<=PROJECT_MAX_MB: raise ValueError('Invalid storage size')
+  root.mkdir(parents=True,exist_ok=True)
+  img.parent.mkdir(parents=True,exist_ok=True)
   if not img.exists():
-   reserved=sum(p.stat().st_size for folder in ['images','archived'] for p in (BASE/folder).glob('*.img'))
-   if reserved+size*1024*1024>120*1024**3 or shutil.disk_usage(BASE).free<size*1024*1024+5*1024**3: raise ValueError('Platform storage budget reached; ask administrator to review archives')
-   fd=os.open(img,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
-   with os.fdopen(fd,'wb') as f: f.truncate(size*1024*1024)
-   subprocess.run(['mkfs.ext4','-q','-m','0',str(img)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-  mount(b['id']); os.chown(root,owner,owner); os.chmod(root,0o700 if owner!=1000 else 0o755)
+   requested=size*MIB
+   if image_bytes(img.parent)+requested>ACTIVE_LIMIT: raise ValueError('Active project storage budget reached')
+   if shutil.disk_usage(BASE).free<requested+FREE_RESERVE: raise ValueError('Insufficient free space on the host')
+   create_image(img,requested)
+  mount(ident)
+  os.chown(root,owner,owner); os.chmod(root,0o700 if owner!=1000 else 0o755)
   return {'ok':True}
- if b['op']=='archive':
+ if op in ('archive','discard'):
   if os.path.ismount(root): subprocess.run(['umount',str(root)],check=True)
-  dest=BASE/'archived';dest.mkdir(exist_ok=True)
-  if img.exists(): img.rename(dest/img.name)
+  if op=='discard':
+   img.unlink(missing_ok=True)
+  elif img.exists():
+   dest=BASE/'archived';dest.mkdir(exist_ok=True)
+   archived=dest/img.name
+   if archived.exists(): raise ValueError('Project archive already exists')
+   marker=dest/(ident+'.retired')
+   marker.touch()
+   img.rename(archived)
+  try: root.rmdir()
+  except FileNotFoundError: pass
+  except OSError as error:
+   if error.errno!=errno.ENOTEMPTY: raise
   return {'ok':True}
  if not os.path.ismount(root):
   if img.exists(): mount(ident)
@@ -258,9 +312,11 @@ class StorageHandler(http.server.BaseHTTPRequestHandler):
   if len(pieces)<3 or pieces[1]!='public': return self._empty(404)
   try:
    root,_=location(pieces[2])
-   if not os.path.ismount(root): return self._empty(404)
+   if not os.path.ismount(root):
+    if not (BASE/'images'/(pieces[2]+'.img')).exists(): return self._empty(404)
+    mount(pieces[2])
    fd,mime,size=open_static_file(root,pieces[3] if len(pieces)>3 else '')
-  except (ValueError,OSError,UnicodeError): return self._empty(404)
+  except (ValueError,OSError,UnicodeError,subprocess.CalledProcessError): return self._empty(404)
   try:
    self.send_response(200);self.send_header('Content-Type',mime);self.send_header('Content-Length',str(size));self.send_header('X-Content-Type-Options','nosniff');self.send_header('Cache-Control','no-cache');self.end_headers()
    if send_body:
@@ -289,9 +345,7 @@ if __name__=='__main__':
  service_root=BASE/'mariadb';service_image=BASE/'mariadb.img'
  service_root.mkdir(exist_ok=True)
  if not service_image.exists():
-  fd=os.open(service_image,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
-  with os.fdopen(fd,'wb') as f: f.truncate(4096*1024*1024)
-  subprocess.run(['mkfs.ext4','-q','-m','0',str(service_image)],check=True)
+  create_image(service_image,4096*MIB)
  if not os.path.ismount(service_root): subprocess.run(['mount','-o','loop,nodev,nosuid,noexec',str(service_image),str(service_root)],check=True)
  for img in (BASE/'images').glob('*.img'): mount(img.stem)
  if '--restore' in sys.argv: sys.exit(0)

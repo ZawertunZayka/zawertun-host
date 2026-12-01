@@ -102,7 +102,7 @@ export async function auth(app:FastifyInstance){
 async function projectAccess(req:any,permission?:ProjectPermission,managementOnly=false){
  const [active]=await db.select({disabled:users.disabled}).from(users).where(eq(users.id,req.user.id));if(!active||active.disabled)throw fail(401,'Account disabled');
  const id=z.uuid().parse(req.params.id),[p]=await db.select().from(projects).where(eq(projects.id,id)).limit(1);
- if(!p)throw fail(404,'Project not found');
+ if(!p||(!managementOnly&&['creating','provision_failed','deleting'].includes(p.status)))throw fail(404,'Project not found');
  const isOwner=p.user_id===req.user.id,isAdmin=req.user.role==='admin';
  if(managementOnly&&!isOwner&&!isAdmin)throw fail(404,'Project not found');
  let membershipPermissions:unknown|null=null;

@@ -101,4 +101,53 @@ class StorageTests(unittest.TestCase):
   self.assertIn('405',headers)
   headers,_=self.storage_request('GET','/public/not-a-uuid/index.html')
   self.assertIn('404',headers)
+
+class StorageLifecycleTests(unittest.TestCase):
+ def setUp(self):
+  temporary=tempfile.TemporaryDirectory()
+  self.addCleanup(temporary.cleanup)
+  self.base=pathlib.Path(temporary.name)
+  self.ident=str(uuid.uuid4())
+  override=patch.object(storage,'BASE',self.base)
+  override.start()
+  self.addCleanup(override.stop)
+  self.root,self.image=storage.location(self.ident)
+  self.root.mkdir(parents=True)
+  self.image.parent.mkdir()
+  self.archive=self.base/'archived'
+  self.archive.mkdir()
+
+ def test_file_operation_remounts_existing_image(self):
+  self.image.touch()
+  with patch.object(storage.os.path,'ismount',return_value=False), patch.object(storage,'mount') as mount:
+   self.assertEqual(storage.dispatch({'op':'list','id':self.ident}),{'files':[]})
+  mount.assert_called_once_with(self.ident)
+
+ def test_archive_releases_active_budget_and_preserves_legacy_archives(self):
+  with self.image.open('wb') as handle:
+   handle.truncate(64*storage.MIB)
+  legacy=self.archive/(str(uuid.uuid4())+'.img')
+  legacy.touch()
+  storage.dispatch({'op':'archive','id':self.ident})
+  self.assertEqual(storage.image_bytes(self.image.parent),0)
+  self.assertEqual(storage.image_bytes(self.archive),64*storage.MIB)
+  marker=self.archive/(self.ident+'.retired')
+  self.assertEqual(storage.expire_archives(marker.stat().st_mtime+29*86400),0)
+  self.assertEqual(storage.expire_archives(marker.stat().st_mtime+31*86400),1)
+  self.assertTrue(legacy.exists())
+
+ def test_failed_format_leaves_no_image(self):
+  with patch.object(storage.subprocess,'run',side_effect=RuntimeError('format failed')):
+   with self.assertRaisesRegex(RuntimeError,'format failed'):
+    storage.create_image(self.image,storage.MIB)
+  self.assertEqual(list(self.image.parent.iterdir()),[])
+
+ def test_discard_is_idempotent(self):
+  self.image.touch()
+  for _ in range(2):
+   storage.dispatch({'op':'discard','id':self.ident})
+  self.assertFalse(self.image.exists())
+  self.assertFalse(self.root.exists())
+  self.assertEqual(list(self.archive.iterdir()),[])
+
 if __name__=='__main__': unittest.main()
