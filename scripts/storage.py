@@ -21,6 +21,8 @@ def open_static_file(root,request_path):
  decoded=urllib.parse.unquote(request_path,errors='strict')
  trailing=decoded.endswith('/')
  names=parts(decoded.rstrip('/')) if decoded else []
+ if any(name.startswith('.') for name in names):
+  raise ValueError('Hidden paths are not public')
  current=os.open(root,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
  try:
   if not names:

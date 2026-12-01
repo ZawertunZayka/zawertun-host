@@ -94,6 +94,15 @@ class StorageTests(unittest.TestCase):
   (project_root/'link').symlink_to('/etc/passwd');(project_root/'assets').mkdir();(project_root/'assets'/'escape').symlink_to('/etc')
   for path in [f'/public/{ident}/%2e%2e/etc/passwd',f'/public/{ident}/link',f'/public/{ident}/assets/escape/passwd',f'/public/{ident}/missing.txt']:
    headers,_=self.storage_request('GET',path);self.assertIn('404',headers)
+ def test_public_static_never_exposes_hidden_configuration_or_repository(self):
+  ident='123e4567-e89b-42d3-a456-426614174000';project_root=self.root/'projects'/ident;project_root.mkdir(parents=True)
+  (project_root/'.env').write_text('private configuration')
+  (project_root/'.git').mkdir();(project_root/'.git/config').write_text('private repository')
+  (project_root/'assets').mkdir();(project_root/'assets/.secret').write_text('private nested file')
+  for suffix in ['.env','%2eenv','.git/config','assets/.secret']:
+   headers,body=self.storage_request('GET',f'/public/{ident}/{suffix}')
+   self.assertIn('404',headers)
+   self.assertEqual(body,b'')
  def test_public_static_rejects_fifo_and_uses_binary_mime_for_unknown_extensions(self):
   ident='123e4567-e89b-42d3-a456-426614174000';project_root=self.root/'projects'/ident;project_root.mkdir(parents=True)
   os.mkfifo(project_root/'pipe');(project_root/'asset.bin').write_bytes(b'bytes')
