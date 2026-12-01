@@ -12,6 +12,7 @@ trap 'python3 -c "import shutil,sys;shutil.rmtree(sys.argv[1],ignore_errors=True
 for file in "$installer" "$guard" "$0"; do bash -n "$file"; done
 "$installer" --help >/dev/null
 grep -Fq 'COMPOSE_PROFILES=tunnel,telegram docker compose config --format json' "$installer"
+grep -Fq -- '--resolve localhost:8443:127.0.0.1 --insecure https://localhost:8443/api/health' "$installer"
 ! grep -Fq 'ExecStartPre=' "$storage_unit"
 grep -Fq 'CapabilityBoundingSet=CAP_NET_ADMIN' "$host_guard_unit"
 grep -Fq 'AmbientCapabilities=CAP_NET_ADMIN' "$host_guard_unit"

@@ -507,7 +507,10 @@ case "$action" in
   check)
     cd "$ROOT"
     check_prepared
-    if systemctl is-active --quiet zawertun-host.service; then curl --fail --silent --show-error --max-time 10 http://127.0.0.1/api/health; fi
+    if systemctl is-active --quiet zawertun-host.service; then
+      curl --fail --silent --show-error --max-time 10 \
+        --resolve localhost:8443:127.0.0.1 --insecure https://localhost:8443/api/health
+    fi
     ;;
   prepare-only) prepare;;
   start) cd "$ROOT"; start_stack;;
