@@ -3,6 +3,7 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 installer=$root/scripts/install-ubuntu.sh
 guard=$root/infra/ubuntu/network-guard.sh
+compose_override=$root/infra/ubuntu/compose.override.yaml
 storage_unit=$root/infra/ubuntu/zawertun-storage.service
 host_guard_unit=$root/infra/ubuntu/zawertun-host-guard.service
 temporary=$(mktemp -d)
@@ -14,6 +15,8 @@ grep -Fq 'COMPOSE_PROFILES=tunnel,telegram docker compose config --format json' 
 ! grep -Fq 'ExecStartPre=' "$storage_unit"
 grep -Fq 'CapabilityBoundingSet=CAP_NET_ADMIN' "$host_guard_unit"
 grep -Fq 'AmbientCapabilities=CAP_NET_ADMIN' "$host_guard_unit"
+grep -Fq 'apparmor=docker-default' "$compose_override"
+! grep -Fq 'no-new-privileges:true' "$compose_override"
 python3 - "$installer" <<'PY'
 from pathlib import Path
 import sys
