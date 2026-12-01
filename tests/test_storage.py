@@ -51,6 +51,14 @@ class StorageTests(unittest.TestCase):
   with zipfile.ZipFile(bad,'w') as z: z.writestr('../escape.txt','no')
   with self.assertRaises(ValueError): fileop(self.root,{'op':'extract','path':'bad.zip'})
   self.assertFalse((self.root/'escape.txt').exists())
+ def test_root_zip_extraction_sets_directory_permissions_through_open_fd(self):
+  archive=self.root/'nested.zip'
+  with zipfile.ZipFile(archive,'w') as package: package.writestr('folder/site/index.html','hello')
+  with patch.object(storage.os,'geteuid',return_value=0), patch.object(storage.os,'fchown'):
+   fileop(self.root,{'op':'extract','path':'nested.zip'})
+  self.assertEqual((self.root/'nested/folder/site/index.html').read_text(),'hello')
+  self.assertEqual((self.root/'nested/folder').stat().st_mode & 0o777,0o755)
+
  def storage_request(self,method,path):
   ident='123e4567-e89b-42d3-a456-426614174000';project_root=self.root/'projects'/ident;project_root.mkdir(parents=True,exist_ok=True)
   sockpath=str(self.root/f'storage-{uuid.uuid4().hex}.sock');server=socketserver.UnixStreamServer(sockpath,storage.StorageHandler)
@@ -149,5 +157,72 @@ class StorageLifecycleTests(unittest.TestCase):
   self.assertFalse(self.image.exists())
   self.assertFalse(self.root.exists())
   self.assertEqual(list(self.archive.iterdir()),[])
+
+class StorageConcurrencyTests(unittest.TestCase):
+ def setUp(self):
+  temporary=tempfile.TemporaryDirectory()
+  self.addCleanup(temporary.cleanup)
+  self.sockpath=str(pathlib.Path(temporary.name)/'storage.sock')
+
+ def connect(self):
+  client=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
+  client.settimeout(2)
+  client.connect(self.sockpath)
+  self.addCleanup(client.close)
+  return client
+
+ def serve(self,server_type=storage.BoundedStorageServer):
+  ready=threading.Event()
+  class Handler(storage.StorageHandler):
+   def setup(self):
+    super().setup()
+    ready.set()
+  server=server_type(self.sockpath,Handler)
+  thread=threading.Thread(target=server.serve_forever,daemon=True)
+  thread.start()
+  def close():
+   server.shutdown();server.server_close();thread.join(timeout=2)
+  self.addCleanup(close)
+  return ready
+
+ def test_stalled_post_does_not_block_health(self):
+  ready=self.serve()
+  stalled=self.connect()
+  stalled.sendall(b'POST / HTTP/1.0\r\nContent-Length: 100\r\n\r\n{')
+  self.assertTrue(ready.wait(1))
+  client=self.connect()
+  body=b'{"op":"health"}'
+  client.sendall(b'POST / HTTP/1.0\r\nContent-Length: '+str(len(body)).encode()+b'\r\n\r\n'+body)
+  response=b''
+  while chunk:=client.recv(4096): response+=chunk
+  self.assertIn(b'200 OK',response)
+  self.assertIn(b'"ok": true',response)
+  stalled.close()
+
+ def test_saturated_worker_limit_rejects_extra_connection(self):
+  class OneWorker(storage.BoundedStorageServer): max_workers=1
+  ready=self.serve(OneWorker)
+  stalled=self.connect()
+  stalled.sendall(b'GET / HTTP/1.0\r\n')
+  self.assertTrue(ready.wait(1))
+  client=self.connect()
+  self.assertIn(b'503 Service Unavailable',client.recv(4096))
+  stalled.close()
+
+ def test_idle_connection_times_out(self):
+  with patch.object(storage,'REQUEST_TIMEOUT',0.1):
+   ready=self.serve()
+   client=self.connect()
+   client.sendall(b'GET / HTTP/1.0\r\n')
+   self.assertTrue(ready.wait(1))
+   self.assertEqual(client.recv(4096),b'')
+
+ def test_lifecycle_lock_does_not_block_health(self):
+  with storage.LIFECYCLE_LOCK:
+   result=[]
+   thread=threading.Thread(target=lambda:result.append(storage.dispatch({'op':'health'})))
+   thread.start();thread.join(timeout=1)
+   self.assertFalse(thread.is_alive())
+   self.assertEqual(result,[{'ok':True}])
 
 if __name__=='__main__': unittest.main()

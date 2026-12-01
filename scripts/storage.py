@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Narrow root-owned UNIX service: bounded filesystems; fd-relative file operations."""
-import os, pathlib, json, uuid, stat, base64, subprocess, socketserver, http.server, sys, shutil, zipfile, urllib.parse, tempfile, time, errno
+import os, pathlib, json, uuid, stat, base64, subprocess, socketserver, socket, http.server, sys, shutil, zipfile, urllib.parse, tempfile, time, errno, threading, contextlib
 BASE=pathlib.Path('/opt/zawertun-host/data')
 MAX=20*1024*1024
 MIB=1024**2
@@ -8,6 +8,9 @@ PROJECT_MAX_MB=4096
 ACTIVE_LIMIT=120*1024*MIB
 FREE_RESERVE=5*1024*MIB
 ARCHIVE_RETENTION_DAYS=30
+REQUEST_TIMEOUT=15
+MAX_WORKERS=4
+LIFECYCLE_LOCK=threading.RLock()
 STATIC_MIME={'.html':'text/html; charset=utf-8','.htm':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'application/javascript; charset=utf-8','.mjs':'application/javascript; charset=utf-8','.json':'application/json; charset=utf-8','.txt':'text/plain; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.gif':'image/gif','.webp':'image/webp','.ico':'image/vnd.microsoft.icon','.woff':'font/woff','.woff2':'font/woff2'}
 
 def parts(s):
@@ -65,7 +68,7 @@ def child_dir(fd,name,owner=1000):
  except FileExistsError: pass
  nxt=os.open(name,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fd)
  if os.geteuid()==0:
-  os.fchown(nxt,owner,owner);os.chmod(name,mode,dir_fd=fd,follow_symlinks=False)
+  os.fchown(nxt,owner,owner);os.fchmod(nxt,mode)
  return nxt
 
 def clean_entry(fd,name):
@@ -216,9 +219,30 @@ def location(ident):
  if str(uuid.UUID(ident))!=ident: raise ValueError('Invalid project ID')
  return BASE/'projects'/ident, BASE/'images'/(ident+'.img')
 
+def mount_image(image, root):
+ enforcing = os.environ.get('ZAWERTUN_STORAGE_SELINUX') == '1'
+ context = 'system_u:object_r:container_file_t:s0'
+ if not os.path.ismount(root):
+  options = 'loop,nodev,nosuid,noexec'
+  if enforcing:
+   options += ',context=' + context
+  subprocess.run(['mount','-o',options,str(image),str(root)],
+                 check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+ if enforcing:
+  mounted_context = os.getxattr(root,'security.selinux').rstrip(b'\0').decode()
+  if mounted_context != context:
+   raise RuntimeError(f'Unexpected SELinux context for {root}: {mounted_context}')
+
 def mount(ident):
  root,img=location(ident)
- if not os.path.ismount(root): subprocess.run(['mount','-o','loop,nodev,nosuid,noexec',str(img),str(root)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+ mount_image(img,root)
+
+def notify_ready():
+ address=os.environ.get('NOTIFY_SOCKET')
+ if address:
+  if address.startswith('@'): address='\0'+address[1:]
+  with socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM) as signal:
+   signal.sendto(b'READY=1\nSTATUS=Mounted project filesystems and listening',address)
 
 def image_bytes(folder):
  return sum(path.stat().st_size for path in folder.glob('*.img'))
@@ -252,6 +276,11 @@ def expire_archives(now=None):
  return count
 
 def dispatch(b):
+ if b.get('op')=='health': return {'ok':True}
+ with LIFECYCLE_LOCK:
+  return dispatch_locked(b)
+
+def dispatch_locked(b):
  op=b.get('op')
  if op=='health': return {'ok':True}
  if op=='expire-archives': return {'removed':expire_archives()}
@@ -303,7 +332,48 @@ def dispatch(b):
   s=os.statvfs(root);return {'used':(s.f_blocks-s.f_bfree)*s.f_frsize,'total':s.f_blocks*s.f_frsize,'available':s.f_bavail*s.f_frsize}
  return fileop(root,b,owner)
 
+class BoundedStorageServer(socketserver.ThreadingMixIn,socketserver.UnixStreamServer):
+ daemon_threads=True
+ request_queue_size=8
+ max_workers=MAX_WORKERS
+
+ def __init__(self,*args,**kwargs):
+  self.workers=threading.BoundedSemaphore(self.max_workers)
+  super().__init__(*args,**kwargs)
+
+ def process_request(self,request,address):
+  if not self.workers.acquire(blocking=False):
+   try:
+    request.settimeout(1)
+    request.sendall(b'HTTP/1.0 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
+   except OSError: pass
+   finally: self.shutdown_request(request)
+   return
+  try: super().process_request(request,address)
+  except BaseException:
+   self.workers.release()
+   raise
+
+ def process_request_thread(self,request,address):
+  try: super().process_request_thread(request,address)
+  finally: self.workers.release()
+
 class StorageHandler(http.server.BaseHTTPRequestHandler):
+ def setup(self):
+  self.request.settimeout(REQUEST_TIMEOUT)
+  super().setup()
+  self.deadline=threading.Timer(REQUEST_TIMEOUT,self._expire_connection)
+  self.deadline.daemon=True
+  self.deadline.start()
+ def _expire_connection(self):
+  try: self.connection.shutdown(socket.SHUT_RDWR)
+  except OSError: pass
+ def finish(self):
+  self.deadline.cancel()
+  super().finish()
+ def handle(self):
+  try: super().handle()
+  except (BrokenPipeError,ConnectionResetError): pass
  def log_message(self,*args): pass
  def _empty(self,status):
   self.send_response(status);self.send_header('Content-Length','0');self.send_header('Cache-Control','no-store');self.end_headers()
@@ -311,11 +381,12 @@ class StorageHandler(http.server.BaseHTTPRequestHandler):
   path=urllib.parse.urlsplit(self.path).path;pieces=path.split('/',3)
   if len(pieces)<3 or pieces[1]!='public': return self._empty(404)
   try:
-   root,_=location(pieces[2])
-   if not os.path.ismount(root):
-    if not (BASE/'images'/(pieces[2]+'.img')).exists(): return self._empty(404)
-    mount(pieces[2])
-   fd,mime,size=open_static_file(root,pieces[3] if len(pieces)>3 else '')
+   with LIFECYCLE_LOCK:
+    root,_=location(pieces[2])
+    if not os.path.ismount(root):
+     if not (BASE/'images'/(pieces[2]+'.img')).exists(): return self._empty(404)
+     mount(pieces[2])
+    fd,mime,size=open_static_file(root,pieces[3] if len(pieces)>3 else '')
   except (ValueError,OSError,UnicodeError,subprocess.CalledProcessError): return self._empty(404)
   try:
    self.send_response(200);self.send_header('Content-Type',mime);self.send_header('Content-Length',str(size));self.send_header('X-Content-Type-Options','nosniff');self.send_header('Cache-Control','no-cache');self.end_headers()
@@ -333,9 +404,22 @@ class StorageHandler(http.server.BaseHTTPRequestHandler):
   try:
    n=int(self.headers.get('Content-Length','0'))
    if n<1 or n>MAX*2: raise ValueError('Invalid request size')
-   result=dispatch(json.loads(self.rfile.read(n)));code=200
-  except Exception as e: result={'error':str(e)[:200]};code=400
-  data=json.dumps(result).encode();self.send_response(code);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
+   body=json.loads(self.rfile.read(n))
+  except Exception as error:
+   self._json_response(400,{'error':str(error)[:200]})
+   return
+  guard=contextlib.nullcontext() if isinstance(body,dict) and body.get('op')=='health' else LIFECYCLE_LOCK
+  with guard:
+   try: result=dispatch(body);code=200
+   except Exception as error: result={'error':str(error)[:200]};code=400
+   self._json_response(code,result)
+ def _json_response(self,code,result):
+  data=json.dumps(result).encode()
+  self.send_response(code)
+  self.send_header('Content-Type','application/json')
+  self.send_header('Content-Length',str(len(data)))
+  self.end_headers()
+  self.wfile.write(data)
  def do_PUT(self): self._empty(405)
  def do_DELETE(self): self._empty(405)
  def do_PATCH(self): self._empty(405)
@@ -346,12 +430,15 @@ if __name__=='__main__':
  service_root.mkdir(exist_ok=True)
  if not service_image.exists():
   create_image(service_image,4096*MIB)
- if not os.path.ismount(service_root): subprocess.run(['mount','-o','loop,nodev,nosuid,noexec',str(service_image),str(service_root)],check=True)
+ mount_image(service_image,service_root)
  for img in (BASE/'images').glob('*.img'): mount(img.stem)
  if '--restore' in sys.argv: sys.exit(0)
  run=pathlib.Path('/run/zawertun-storage');run.mkdir(exist_ok=True)
  sock=run/'storage.sock'
  if sock.exists(): sock.unlink()
- class Server(socketserver.UnixStreamServer): pass
- with Server(str(sock),StorageHandler) as server:
-  os.chmod(sock,0o660);server.serve_forever()
+ with BoundedStorageServer(str(sock),StorageHandler) as server:
+  os.chmod(sock,0o660)
+  if os.environ.get('ZAWERTUN_STORAGE_SELINUX')=='1':
+   subprocess.run(['/usr/sbin/restorecon','-F',str(sock)],check=True)
+  notify_ready()
+  server.serve_forever()
