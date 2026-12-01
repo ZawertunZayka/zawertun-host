@@ -1,0 +1,286 @@
+import gzip
+import importlib.util
+import io
+import json
+import pathlib
+import shutil
+import subprocess
+import tempfile
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+SCRIPT = pathlib.Path(__file__).resolve().parents[1] / 'scripts' / 'migration-verify.py'
+SPEC = importlib.util.spec_from_file_location('migration_verify', SCRIPT)
+migration = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(migration)
+
+PROJECT = 'e4e6d622-015d-43bd-969c-0858f447aa15'
+
+
+class MigrationSnapshotTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        base = pathlib.Path(directory.name)
+        self.snapshot = base / 'snapshot'
+        self.snapshot.mkdir(mode=0o700)
+        self.images = base / 'images'
+        self.images.mkdir()
+        image = self.images / (PROJECT + '.img')
+        with image.open('wb') as stream:
+            stream.truncate(64 * migration.MIB)
+        subprocess.run(
+            ['tar', '--sparse', '-czf', str(self.snapshot / 'project-images.tar.gz'), '-C', directory.name, 'images'],
+            check=True,
+        )
+        self.keys = base / 'keys'
+        self.keys.mkdir()
+        (self.keys / 'authorized_keys').write_text('ssh-ed25519 YWJj test\n')
+        (self.keys / 'ssh_host_ed25519_key').write_text('synthetic-fixture-private-host-key\n')
+        (self.keys / 'ssh_host_ed25519_key.pub').write_text('ssh-ed25519 YWJj synthetic-host\n')
+        (self.snapshot / 'sftp-hostkeys').mkdir()
+        self.volume = self.snapshot / 'sftp-hostkeys' / f'zh-sshkeys-{PROJECT}.tar.gz'
+        subprocess.run(['tar', '-czf', str(self.volume), '-C', str(self.keys), '.'], check=True)
+        for name in ('postgres.sql.gz', 'mariadb.sql.gz'):
+            (self.snapshot / name).write_bytes(gzip.compress(b'SELECT 1;\n'))
+        (self.snapshot / '.env').write_text('TEST_ENVIRONMENT=test\n')
+        (self.snapshot / 'docker-compose.yml').write_text('services: {}\n')
+        (self.snapshot / 'runtime-state.txt').write_text(f'zh-p-{PROJECT} running\nzh-sftp-{PROJECT} exited\n')
+        (self.snapshot / 'active-services.txt').write_text('backend\n')
+        (self.snapshot / 'project-state.json').write_text(json.dumps([
+            {'id': PROJECT, 'storage_mb': 64, 'execution_mode': 'docker', 'status': 'running'},
+        ]))
+        (self.snapshot / '.complete').touch()
+        self.checksum()
+
+    def checksum(self):
+        files = migration.inventory(self.snapshot)
+        manifest = ''.join(f'{migration.digest(self.snapshot / name)}  ./{name}\n' for name in sorted(files))
+        (self.snapshot / 'SHA256SUMS').write_text(manifest)
+
+    def test_verify_manifest_preserves_storage_size_and_container_states(self):
+        migration.verify(self.snapshot)
+        manifest = migration.runtime_manifest(self.snapshot, self.images)
+        self.assertEqual(manifest['images'], [{'id': PROJECT, 'sizeMb': 64}])
+        self.assertEqual(manifest['containers'], [
+            {'id': PROJECT, 'type': 'app', 'state': 'running'},
+            {'id': PROJECT, 'type': 'sftp', 'state': 'exited', 'publicKey': 'ssh-ed25519 YWJj test'},
+        ])
+
+    @unittest.skipUnless(shutil.which('mkfs.ext4') and shutil.which('debugfs'), 'ext4 tools not installed')
+    def test_sparse_archive_roundtrip_preserves_ext4_content_and_file_mode(self):
+        base = self.images.parent
+        source = base / 'project-files'
+        source.mkdir()
+        file = source / 'index.html'
+        file.write_text('project migration roundtrip')
+        file.chmod(0o640)
+        image = self.images / (PROJECT + '.img')
+        archive = self.snapshot / 'project-images.tar.gz'
+        subprocess.run(['mkfs.ext4', '-q', '-F', '-d', str(source), str(image)], check=True)
+        subprocess.run(['tar', '--sparse', '-czf', str(archive), '-C', str(base), 'images'], check=True)
+        self.checksum()
+        migration.verify(self.snapshot)
+        restored = base / 'restored'
+        restored.mkdir()
+        subprocess.run(['tar', '--extract', '--gzip', '--sparse', '--file', str(archive), '--directory', str(restored)], check=True)
+        restored_image = restored / 'images' / image.name
+        self.assertEqual(restored_image.stat().st_size, 64 * migration.MIB)
+        self.assertEqual(migration.digest(restored_image), migration.digest(image))
+        content = subprocess.run(['debugfs', '-R', 'cat /index.html', str(restored_image)], capture_output=True, check=True, text=True)
+        self.assertEqual(content.stdout, 'project migration roundtrip')
+        metadata = subprocess.run(['debugfs', '-R', 'stat /index.html', str(restored_image)], capture_output=True, check=True, text=True)
+        self.assertRegex(metadata.stdout, r'Mode:\s+0640')
+
+    def test_changed_secret_file_invalidates_the_snapshot(self):
+        (self.snapshot / '.env').write_text('TEST_ENVIRONMENT=changed\n')
+        with self.assertRaisesRegex(ValueError, 'Checksum failed'):
+            migration.verify(self.snapshot)
+
+    def test_capacity_includes_retired_images_and_preserves_host_reserve(self):
+        archived = self.images.parent / 'archived'
+        archived.mkdir()
+        with (archived / (PROJECT + '.img')).open('wb') as stream:
+            stream.truncate(128 * migration.MIB)
+        subprocess.run(['tar', '--sparse', '-czf', str(self.snapshot / 'archived.tar.gz'),
+                        '-C', str(archived.parent), 'archived'], check=True)
+        self.checksum()
+        migration.verify(self.snapshot)
+        required = (64 + 128) * migration.MIB + migration.RESTORE_RESERVE
+        usage = SimpleNamespace(free=required - 1)
+        with patch.object(migration.shutil, 'disk_usage', return_value=usage):
+            with self.assertRaisesRegex(ValueError, 'active and archived images'):
+                migration.check_restore_capacity(self.snapshot, self.images.parent)
+        usage = SimpleNamespace(free=required)
+        with patch.object(migration.shutil, 'disk_usage', return_value=usage):
+            migration.check_restore_capacity(self.snapshot, self.images.parent)
+
+    def test_backup_writer_preserves_the_disk_reserve_between_chunks(self):
+        target = self.images.parent / 'bounded-output.gz'
+        first = b'a' * migration.MIB
+        data = first + b'b'
+        usage = [SimpleNamespace(free=migration.RESTORE_RESERVE + migration.MIB),
+                 SimpleNamespace(free=migration.RESTORE_RESERVE)]
+        with patch.object(migration.shutil, 'disk_usage', side_effect=usage):
+            with self.assertRaisesRegex(ValueError, 'preserve the host disk reserve'):
+                migration.write_backup_artifact(target, io.BytesIO(data))
+        self.assertEqual(target.read_bytes(), first)
+        self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+
+    def test_backup_writer_rejects_existing_output_and_writes_complete_data(self):
+        target = self.images.parent / 'bounded-output.gz'
+        data = b'complete backup artifact'
+        with patch.object(migration.shutil, 'disk_usage', return_value=SimpleNamespace(free=migration.RESTORE_RESERVE + len(data))):
+            migration.write_backup_artifact(target, io.BytesIO(data))
+        self.assertEqual(target.read_bytes(), data)
+        with self.assertRaises(FileExistsError):
+            migration.write_backup_artifact(target, io.BytesIO(b'replacement'))
+        self.assertEqual(target.read_bytes(), data)
+
+    def test_runtime_state_cannot_inject_docker_targets(self):
+        (self.snapshot / 'runtime-state.txt').write_text('--privileged running\n')
+        self.checksum()
+        with self.assertRaisesRegex(ValueError, 'Unknown platform runtime name'):
+            migration.verify(self.snapshot)
+
+    def test_runtime_is_rejected_if_its_sftp_volume_is_missing(self):
+        self.volume.unlink()
+        self.checksum()
+        with self.assertRaisesRegex(ValueError, 'Missing SFTP volume'):
+            migration.verify(self.snapshot)
+
+    def test_existing_sftp_host_keys_cannot_be_silently_regenerated(self):
+        (self.keys / 'ssh_host_ed25519_key').unlink()
+        subprocess.run(['tar', '-czf', str(self.volume), '-C', str(self.keys), '.'], check=True)
+        self.checksum()
+        with self.assertRaisesRegex(ValueError, 'Existing SFTP host keys'):
+            migration.verify(self.snapshot)
+
+    def test_empty_sftp_keys_block_migration(self):
+        (self.keys / 'ssh_host_ed25519_key').write_bytes(b'')
+        subprocess.run(['tar', '-czf', str(self.volume), '-C', str(self.keys), '.'], check=True)
+        self.checksum()
+        with self.assertRaisesRegex(ValueError, 'Unexpected member name or size'):
+            migration.verify(self.snapshot)
+
+    def test_symlink_in_key_archive_is_rejected_even_with_matching_hash(self):
+        (self.keys / 'ssh_host_ed25519_key').unlink()
+        (self.keys / 'ssh_host_ed25519_key').symlink_to('/etc/passwd')
+        subprocess.run(['tar', '-czf', str(self.volume), '-C', str(self.keys), '.'], check=True)
+        self.checksum()
+        with self.assertRaisesRegex(ValueError, 'Unexpected member type'):
+            migration.verify(self.snapshot)
+
+    def test_project_uuid_and_allocation_must_match_image_inventory(self):
+        (self.snapshot / 'project-state.json').write_text(json.dumps([
+            {'id': PROJECT, 'storage_mb': 128, 'execution_mode': 'docker', 'status': 'running'},
+        ]))
+        self.checksum()
+        with self.assertRaisesRegex(ValueError, 'image missing or different size'):
+            migration.verify(self.snapshot)
+
+    def test_transient_project_operations_block_migration(self):
+        (self.snapshot / 'project-state.json').write_text(json.dumps([
+            {'id': PROJECT, 'storage_mb': 64, 'execution_mode': 'docker', 'status': 'deleting'},
+        ]))
+        self.checksum()
+        with self.assertRaisesRegex(ValueError, 'pending project lifecycle'):
+            migration.verify(self.snapshot)
+
+    def test_external_secret_survives_roundtrip_and_existing_different_secret_is_preserved(self):
+        source = self.images.parent / 'source'
+        directory = source / 'data' / 'platform-secrets'
+        directory.mkdir(parents=True)
+        secret = directory / migration.SECRET_FILE
+        content = b'local-fixture-application-secret'
+        secret.write_bytes(content)
+        secret.chmod(0o600)
+        (self.snapshot / '.env').write_text('MICROSOFT_CLIENT_SECRET_FILE=' + migration.SECRET_CONTAINER_PATH + '\n')
+        migration.capture_secrets(self.snapshot, source)
+        self.checksum()
+        migration.verify(self.snapshot)
+        destination = self.images.parent / 'restored'
+        migration.restore_secrets(self.snapshot, destination)
+        restored = destination / 'data' / 'platform-secrets' / migration.SECRET_FILE
+        self.assertEqual(restored.read_bytes(), content)
+        self.assertEqual(restored.stat().st_mode & 0o777, 0o600)
+        migration.restore_secrets(self.snapshot, destination)
+        restored.write_text('different-existing-private-secret')
+        with self.assertRaisesRegex(ValueError, 'Existing Microsoft secret'):
+            migration.restore_secrets(self.snapshot, destination)
+        self.assertEqual(restored.read_text(), 'different-existing-private-secret')
+
+    def test_external_secret_cannot_be_silently_omitted(self):
+        (self.snapshot / '.env').write_text('MICROSOFT_CLIENT_SECRET_FILE=' + migration.SECRET_CONTAINER_PATH + '\n')
+        self.checksum()
+        with self.assertRaisesRegex(ValueError, 'secret is missing'):
+            migration.verify(self.snapshot)
+
+    def test_noncanonical_secret_path_requires_migration_preparation(self):
+        (self.snapshot / '.env').write_text('MICROSOFT_CLIENT_SECRET_FILE=/etc/another-secret\n')
+        self.checksum()
+        with self.assertRaisesRegex(ValueError, 'canonical'):
+            migration.verify(self.snapshot)
+
+    def test_operator_settings_are_restored_inactive_with_private_permissions(self):
+        source = self.images.parent / 'source'
+        source.mkdir()
+        system = self.images.parent / 'system'
+        (system / 'etc' / 'zawertun').mkdir(parents=True)
+        (system / 'etc' / 'cloudflared').mkdir()
+        (source / '.env.cloudflared').write_text('TUNNEL_TOKEN=synthetic-fixture-token\n')
+        (system / 'etc' / 'zawertun' / 'backup.env').write_text(
+            'RESTIC_REPOSITORY=synthetic-fixture-repo\nRESTIC_PASSWORD_FILE=/etc/zawertun/restic-password\n')
+        restic_password = system / 'etc' / 'zawertun' / 'restic-password'
+        restic_password.write_text('synthetic-fixture-restic-password')
+        credentials = system / 'etc' / 'cloudflared' / (PROJECT + '.json')
+        credentials.write_text('{"fixture":"private-connector-credentials"}')
+        config = system / 'etc' / 'cloudflared' / 'config.yml'
+        config.write_text('credentials-file: /etc/cloudflared/' + credentials.name + '\n')
+        migration.capture_operator_config(self.snapshot, source, system)
+        self.checksum()
+        migration.verify(self.snapshot)
+        target = self.images.parent / 'destination'
+        migration.restore_operator_config(self.snapshot, target)
+        inactive = target / 'backups' / 'restored-settings'
+        self.assertEqual((inactive / 'cloudflared' / 'config.yml').read_text(), config.read_text())
+        self.assertEqual((inactive / 'cloudflared' / credentials.name).read_text(), credentials.read_text())
+        self.assertEqual((inactive / 'zawertun' / 'restic-password').read_text(), restic_password.read_text())
+        self.assertEqual((inactive / 'zawertun' / 'cloudflared.env').stat().st_mode & 0o777, 0o600)
+        self.assertFalse((target / '.env.cloudflared').exists())
+        self.assertFalse((target / 'etc').exists())
+
+    def test_operator_configuration_cannot_follow_a_symlink(self):
+        source = self.images.parent / 'source'
+        source.mkdir()
+        system = self.images.parent / 'system'
+        (source / '.env.cloudflared').symlink_to(self.snapshot / '.env')
+        with self.assertRaisesRegex(ValueError, 'bounded regular files'):
+            migration.capture_operator_config(self.snapshot, source, system)
+
+    def test_missing_referenced_cloudflare_credential_blocks_export(self):
+        source = self.images.parent / 'source'
+        source.mkdir()
+        system = self.images.parent / 'system'
+        (system / 'etc' / 'cloudflared').mkdir(parents=True)
+        (system / 'etc' / 'cloudflared' / 'config.yml').write_text('credentials-file: /root/private.json\n')
+        with self.assertRaises(FileNotFoundError):
+            migration.capture_operator_config(self.snapshot, source, system)
+
+    def test_referenced_cloudflare_credential_outside_default_directory_is_captured_passively(self):
+        source = self.images.parent / 'source'
+        source.mkdir()
+        system = self.images.parent / 'system'
+        (system / 'etc' / 'cloudflared').mkdir(parents=True)
+        (system / 'root').mkdir()
+        (system / 'root' / 'connector.json').write_text('{"fixture":"external-credential"}')
+        (system / 'etc' / 'cloudflared' / 'config.yml').write_text('credentials-file: /root/connector.json\n')
+        migration.capture_operator_config(self.snapshot, source, system)
+        self.checksum()
+        migration.verify(self.snapshot)
+        target = self.images.parent / 'destination'
+        migration.restore_operator_config(self.snapshot, target)
+        restored = target / 'backups' / 'restored-settings' / 'cloudflared' / 'credentials.json'
+        self.assertEqual(restored.read_text(), '{"fixture":"external-credential"}')
+        self.assertFalse((target / 'root').exists())

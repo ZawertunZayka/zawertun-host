@@ -14,7 +14,7 @@ for tool in docker systemctl python3 mkfs.ext4 mount iptables flock; do
 done
 docker compose version >/dev/null
 
-install -d -m 700 backups/system data data/projects data/images data/net2ftp-secrets
+install -d -m 700 backups/system data data/projects data/images data/net2ftp-secrets data/platform-secrets
 if [[ ! -e .env ]]; then python3 scripts/init-env.py; fi
 docker compose config --quiet
 
