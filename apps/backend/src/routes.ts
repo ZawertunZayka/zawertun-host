@@ -8,7 +8,7 @@ import argon2 from 'argon2';
 import {owned,ownedForManagement,admin,fail,hashToken} from './auth.js';
 import {slug,packages,safePath,allowedOrigin,projectTerminalOptions} from './security.js';
 import {storage} from './storage.js';
-import {allocateProjectStorage} from './storageQuota.js';
+import {allocateProjectStorage,minimumProjectStorageMb} from './storageQuota.js';
 import {config} from './config.js';
 import {docker,cname,inspect,exclusive,createRuntime,removeRuntime,reloadProxy,runningSlot,setupSftp,stopSftp} from './runtime.js';
 import {removeProjectRuntime,rollbackProvision} from './projectProvisioning.js';
@@ -123,7 +123,7 @@ export async function routes(app:FastifyInstance){
   const [{count,allocated}]=await sql`select count(*)::int as count,coalesce(sum(storage_mb),0)::int as allocated from projects where user_id=${req.user.id}`;
   if(count>=req.user.max_projects)throw fail(409,'Project quota reached');
   const projectStorage=allocateProjectStorage({quotaMb:config.USER_STORAGE_MB,projectCapMb:config.PROJECT_STORAGE_MB,maxProjects:req.user.max_projects,projectCount:count,allocatedMb:allocated});
-  if(projectStorage<64)throw fail(409,'Account storage quota reached');
+  if(projectStorage<minimumProjectStorageMb)throw fail(409,'Account storage quota reached');
   const p={id:randomUUID(),user_id:req.user.id,...b,execution_mode,status:'creating',memory_mb:config.PROJECT_MEMORY_MB,storage_mb:projectStorage};
   await withProjectContainer(p,()=>runningSlot());
   await db.insert(projects).values(p);
