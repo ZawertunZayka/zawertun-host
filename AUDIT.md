@@ -10,7 +10,7 @@ Audyt rozpoczęto 1 grudnia 2026 z rewizji `4f95b605e1f473b79b8531e80cb7458302eb
 | Panel | React 19 i Vite, polski interfejs, responsywny CSS, jasny/ciemny/systemowy motyw. Monaco i xterm ładowane osobno. |
 | Projekty | PHP i statyczny Docker oraz lekki hosting statyczny przez broker. Domyślne PHP wskazywało niezaimplementowany wspólny runtime. Poprawiono wybór. |
 | Dysk | Obrazy ext4, limit 4 GiB na projekt, 50 GiB na konto, 120 GiB aktywnych obrazów. Rezerwacja miejsca i zapas hosta są egzekwowane przez broker. |
-| Docker | Sieć per projekt, odczytowy rootfs, RAM/CPU/PIDs i logi. Backend miał bezpośredni socket administratora hosta. Trwa wydzielenie ograniczonego runtime. |
+| Docker | Sieć per projekt, odczytowy rootfs, RAM/CPU/PIDs i logi. Backend miał bezpośredni socket administratora hosta. Wydzielono ograniczony runtime. Backend korzysta wyłącznie z jego gniazda Unix, a pełny odbiór wymaga testu VM. |
 | Bazy | PostgreSQL platformy i współdzielona MariaDB z odrębnymi użytkownikami i grantami per baza projektu. Globalny obraz MariaDB ma 4 GiB. |
 | HTTP | Caddy generuje konfigurację z listy projektów. Cloudflare Tunnel korzysta z origin na loopback. Własne domeny mają model danych, pełnego przepływu weryfikacji i TLS brak. |
 | Pliki | Operacje względem deskryptorów, O_NOFOLLOW, atomowy upload, ZIP z limitami liczby i rozmiaru wpisów. Broker wymaga dalszych prób przeciążeniowych. |
@@ -18,17 +18,22 @@ Audyt rozpoczęto 1 grudnia 2026 z rewizji `4f95b605e1f473b79b8531e80cb7458302eb
 | SFTP/net2ftp | Klucze SFTP, chroot, osobne kontenery i sieci net2ftp. Zdalny SFTP wymaga prywatnej ścieżki dostępu. |
 | Logowanie | Nowy Entra OIDC z PKCE/state/nonce, trwałe tid/oid, kontrola członkostwa i grup. Alternatywa szkolnego e-maila. Oddzielny administrator i TOTP. |
 | Współpraca | Uprawnienia JSON per członek projektu, odrębne kontrole widoczności i zarządzania. |
-| Pomoc i wiadomości | Rozmowy wsparcia, Telegram admin, prywatne/grupowe wiadomości, załączniki, Web Push i sygnalizacja połączeń. |
-| Operacje | Compose, systemd, kopie lokalne i restic, przygotowywane instalatory Alma/Rocky i odtwarzanie migracji. |
+| Pomoc | Zgłoszenia wsparcia i Telegram admin. Na żądanie operatora usunięto czat użytkowników, połączenia audio i Web Push. Historyczne tabele pozostają w istniejących bazach. |
+| Operacje | Compose, systemd, kopie lokalne i restic oraz instalator Alma/Rocky i odtwarzanie migracji. Etapy Alma prepare/start/check przeszły; pełny roundtrip, reboot i odbiór Rocky nadal trwają. |
 
 ## P0
 
 - Potwierdzono `mount(ident)` z niezdefiniowanym identyfikatorem w brokerze. Poprawiono i dodano regresję.
 - Nowy projekt PHP mógł powstać jako `shared_php` bez usługi PHP-FPM, bind mountów i przygotowania UID. Nowe projekty korzystają z implementacji Docker. Historyczne wpisy pozostają rozpoznawane do kontrolowanej migracji.
 - Niepowodzenie tworzenia projektu pozostawiało sieć, obraz, kontener i rekord w stanie błędu. Dodano porządkowanie i wznowienie usuwania stanu tworzenia po restarcie.
-- Bezpośredni dostęp backendu do Docker Socket umożliwiał przejęcie hosta po kompromitacji API. Wydzielenie runtime jest w toku i wymaga testów.
+- Bezpośredni dostęp backendu do Docker Socket umożliwiał przejęcie hosta po kompromitacji API. Dodano broker z walidacją pełnych szablonów, ograniczeniem pamięci i kolejki. 20 testów jego protokołu i polityki przeszło, odbiór prawdziwego Dockera nadal trwa.
 - Użytkownicy MariaDB mają wspólne fizyczne miejsce. Brak twardego limitu bajtów na pojedynczą bazę pozostaje blokadą dla otwartego niezaufanego hostingu.
+- Archiwa mają oddzielną ewidencję i retencję. Dodano metadane powiązane z identyfikatorem właściciela oraz osobny budżet równy kwocie konta; przed archiwizacją usuwane są wyłącznie najstarsze archiwa tego samego właściciela. Stare, puste markery pozostają zachowane i nie są przypisywane automatycznie. Rezerwa 5 GiB nadal chroni host przed całkowitym wypełnieniem.
 - Konieczny jest odbiór rzeczywistej izolacji sieci, montowań i SELinux w VM przed publikacją.
+- Rzeczywisty roundtrip wykrył użycie `Volume.Name` po `docker.createVolume`, które w Dockerode zwraca obiekt z polem `name`. Powodowało to bind `undefined:/keys`, a w starszej instalacji mogło prowadzić do współdzielenia kluczy między projektami. Naprawiono oba warianty SFTP przez jawne nazwy UUID. Eksport migracyjny sprawdza rzeczywiste montowania i odmawia kopiowania starego współdzielonego wariantu bez kontrolowanej naprawy.
+- Net2ftp w sandbox bez `allow-same-origin` nie wysyła cookie Strict przy kolejnym POST. Próba Chromium potwierdziła odmowę. Vendor nie ma wystarczającego CSRF, dlatego poluzowanie sandbox byłoby niebezpieczne. Funkcja pozostaje wyłączona w konfiguracji produkcyjnej do odbioru nowej granicy uwierzytelniania. Podstawowy menedżer plików i SFTP pozostają dostępne.
+- Dawne hashe Argon2 z kosztem 64/128 MiB umożliwiały przeciążenie procesu API przez równoległą weryfikację. Dodano jeden aktywny job i ograniczoną kolejkę bez obniżania siły istniejących hashy. Odbiór rzeczywistego szczytu pamięci wymaga testu obciążenia w kontenerze.
+- Terminal użytkownika był uruchamiany jako root wewnątrz kontenera i dziedziczył dodatkowe capabilities projektu. Zmieniono exec na UID/GID 1000 i usunięto capabilities z runtime projektu; pakiety instaluje wyłącznie ograniczony builder.
 
 ## P1
 
@@ -44,10 +49,15 @@ Audyt rozpoczęto 1 grudnia 2026 z rewizji `4f95b605e1f473b79b8531e80cb7458302eb
 
 ## P2
 
-- Własne domeny, zgłoszenia nadużyć i publiczna strona statusu wymagają uzupełnienia normalnych ścieżek aplikacji.
-- Brakuje limitu całkowitego miejsca wiadomości i załączników na użytkownika oraz retencji sygnalizacji połączeń.
+- Dodano publiczną stronę stanu, zgłoszenia nadużyć i obsługę administracyjną. Testy PostgreSQL sprawdzają prywatność zgłoszeń i kontrolę ról. Pełny przepływ weryfikacji własnych domen nadal pozostaje do realizacji.
+- Czat i połączenia usunięto na żądanie operatora. Pozostawiona pomoc ma transakcyjny limit miejsca i liczby zgłoszeń. Test równoczesnych zapisów potwierdza jego egzekwowanie.
 - Operacje administracyjne PostgreSQL są szerokie. Panel administratorski i klucze szyfrowania muszą pozostawać ograniczone do operatora.
+- Konto utworzone wyłącznie przez Entra nie ma lokalnego hasła, a obecny endpoint samodzielnego usunięcia wymaga hasła. Potrzebny jest świeży, celowy re-auth Entra dla operacji destrukcyjnej albo audytowany proces administratora; nie wolno dodawać fikcyjnego hasła szkolnego.
+- Poprawność adresu klienta i limitów żądań za ścieżką Cloudflare Tunnel → Caddy → backend wymaga testu anty-spoofingu. Do czasu odbioru nie należy zakładać, że dowolny `X-Forwarded-For` odpowiada uczniowi.
 - Kolejka mutacji w pamięci zakłada pojedynczą instancję backendu. Poziome skalowanie wymaga blokad bazy w każdym liczniku zasobów.
+- Globalny limit JSON wynosił 29 MiB dla każdej trasy. Zmniejszono go do 64 KiB, duże pliki mają osobne limity i pojedynczy slot przed parsowaniem. Dodano timeout częściowych uploadów oraz test zwalniania slotu po 408.
+- Jednorazowe odświeżenie Caddy mogło nastąpić przed jego startem. Dodano ponawianie początkowej konfiguracji.
+- Tworzenie sekretu net2ftp wymagało chown mimo odebrania backendowi CAP_CHOWN. Usunięto tę zależność bez rozszerzenia capabilities.
 - Główne pliki panelu i routingu są mocno zagęszczone. Nowe logowanie wydzielono do modułów. Dalszy podział powinien zachować kontrakty funkcji i UI.
 
 ## P3
@@ -59,3 +69,7 @@ Audyt rozpoczęto 1 grudnia 2026 z rewizji `4f95b605e1f473b79b8531e80cb7458302eb
 ## Zakres weryfikacji
 
 Bieżące wyniki testów i blokady znajdują się w `STATUS.md`. Test z podpisanymi tokenami i test z dostawcą zastępczym nie potwierdzają zgody szkoły, rzeczywistego manifestu Entra ani odbioru zewnętrznej poczty.
+
+## Próba infrastruktury
+
+W jednorazowej VM AlmaLinux 9.9 potwierdzono SELinux Enforcing, cgroups v2/systemd, podpisany Compose 2.40.3, politykę SELinux, broker danych, reguły nftables i siedem usług Compose. Pełny roundtrip v6 przeniósł na pusty cel trzy projekty, oba silniki baz, UUID, granty, pliki, stan Entra, sekret plikowy oraz dwa niezależne SFTP i odrzucił obcy klucz. Próby ujawniły i naprawiły konflikt podsieci, błędną nazwę volume, brak portu na `Internal=true`, rekursję fixture `fsfreeze`, pseudobazę `lost+found` w dumpie MariaDB i walidację markerów archiwów. Nadal trwają testy multi-user/load/reboot oraz osobny odbiór Rocky Linux.

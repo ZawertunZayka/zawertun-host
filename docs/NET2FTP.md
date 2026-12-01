@@ -1,11 +1,9 @@
-# Net2FTP integration status
+# Stan integracji Net2FTP
 
-Net2FTP has been deployed on 2026-09-29. The dashboard button starts it on demand for a running PHP Docker project. It uses project-scoped SFTP credentials, limited isolated containers, and an authenticated Caddy route.
+Net2FTP jest domyślnie wyłączony i nie jest dopuszczony do użycia w produkcji. Test w Chromium wykazał, że sandboxowany iframe nie wysyła cookie `SameSite=Strict` w kolejnym żądaniu formularza z nieprzezroczystym origin. Usunięcie ograniczenia `allow-same-origin` osłabiłoby izolację, dlatego nie włączono go jako obejścia.
 
-The backend TypeScript check and frontend typecheck/build pass. Production backend and Caddy images were rebuilt and restarted; PostgreSQL, MariaDB, Cloudflare Tunnel, SSH, firewall, DNS, and existing project containers were left running. Public dashboard and health endpoint returned healthy responses, and the existing `test.zawertun.com` route returned 200.
+Kod zachowuje ograniczone obrazy, poświadczenia SFTP przypisane do projektu i odseparowane sieci. Próba w AlmaLinux 9 potwierdziła połączenie SFTP wewnątrz obrazu, zapis i odczyt pliku, odmowę błędnego hasła, chroot, read-only rootfs i brak OOM. To sprawdza komponenty kontenerowe, ale nie rozwiązuje uwierzytelnienia przeglądarki.
 
-## Security model and use
+Brama konfiguracji serwera wymaga `NET2FTP_ENABLED=true` wyłącznie w jednorazowym stosie oznaczonym `ZAWERTUN_DISPOSABLE_STACK=true`. W zwykłym uruchomieniu backend nie startuje Net2FTP, a API zwraca `NET2FTP_UNAVAILABLE`. Interfejs po polsku wyjaśnia blokadę. Wbudowany menedżer plików i natywne SFTP pozostają dostępne.
 
-Open a running PHP Docker project's SFTP tab and select **Otwórz Net2FTP**. Static projects and PHP projects without a project container cannot use it. The SFTP helper accesses only that project's `/files` mount, has no host port, and is attached only to the project's internal network. The app and gateway have resource limits and no Docker socket or host filesystem mount.
-
-Legacy inline scripts and event handlers are permitted by per-response CSP hashes and `unsafe-hashes`; `unsafe-inline` and `unsafe-eval` are absent. The iframe sandbox does not grant `allow-same-origin`, popups, or top navigation. Containers are created only after an authorized user's click, so the first real PHP project flow remains to be exercised by the owner.
+Aby ponownie rozważyć tę funkcję, należy zaprojektować osobny przepływ sesji Net2FTP z ochroną CSRF, limitem czasu powiązanym z aktualną sesją panelu oraz ponownie sprawdzić sandbox i CSP w rzeczywistej przeglądarce. Nie dodawaj `allow-same-origin` i nie przekazuj do usługi cookie platformy, sekretów ani dowolnego celu SFTP. Testy regresyjne znajdują się w `tests/browser/sandbox-cookie.mjs` i `tests/browser/real-stack.mjs`.

@@ -1,0 +1,36 @@
+# Bezpieczeństwo ZSTI Host
+
+ZSTI Host uruchamia kod użytkowników, dlatego odbiór granic uprawnień jest warunkiem wydania. Lista aktywnych ustaleń i priorytetów znajduje się w `AUDIT.md` oraz `ROADMAP.md`.
+
+## Zgłaszanie problemów
+
+Zgłoszenia prywatne kieruj do operatora projektu pod istniejący adres `lekse2122@gmail.com`. Opisz wersję, warunki odtworzenia i wpływ. Nie wysyłaj danych uczniów, kluczy, tokenów sesji ani zawartości środowiska. Operator powinien uzgodnić ze szkołą docelowy kontakt techniczny i ścieżkę eskalacji.
+
+## Granice systemu
+
+- Sesje są tokenami losowymi z hashem w PostgreSQL, cookie Secure/HttpOnly/SameSite. Zmiana hasła lub powiązanie istniejącego konta odwołuje wcześniejsze sesje.
+- Nowe szkolne logowanie sprawdza tenant, podpisy OIDC i członkostwo. Administrator korzysta z osobnego lokalnego wejścia z TOTP.
+- Backend nie ma Docker Socket. Ograniczony runtime kontroluje szablony kontenerów, montowania, sieci, exec oraz pamięć hosta.
+- Projekt ma odrębny obraz ext4, bind mount oraz limity pamięci, CPU, procesów i logów. Broker blokuje ścieżki bezwzględne, przejścia `..`, symlinki w ścieżkach i specjalne pliki.
+- ZIP jest ograniczony liczbą wpisów, wielkością pliku i rozmiarem po rozpakowaniu. Upload zapisuje plik tymczasowy i wykonuje atomowe przemianowanie.
+- Zapytania SQL korzystają z parametrów, a identyfikatory baz z mechanizmu escapowania sterownika.
+- Odmowy dostępu do obcych projektów, wsparcia i terminala są sprawdzane na serwerze. Czat użytkowników i połączenia zostały usunięte z API oraz panelu. Istniejące dane pozostają objęte kopiami i wymagają uzgodnionej retencji.
+- Instalator RHEL wymaga SELinux Enforcing, cgroups v2 i dodatkowej izolacji mostów projektów. Zakres faktycznie odebrany w VM jest raportowany w STATUS.
+- Terminal projektu działa jako UID/GID 1000. Runtime projektu ma `CapDrop=ALL` bez dodatkowych capabilities; instalowanie pakietów przechodzi przez ograniczony builder.
+- Nowe archiwa są przypisane do właściciela i mają osobny budżet konta. Stare archiwa bez metadanych nie są automatycznie przypisywane ani usuwane przez mechanizm budżetu.
+
+## Sekrety i kopie
+
+Chronione środowisko ma prawa 0600. Klucz ENCRYPTION_KEY musi być zachowany razem z dumpem bazy, ponieważ szyfruje hasła baz projektów i klucze TOTP. Sekret Entra może być przekazany plikiem z katalogu `data/platform-secrets`. Kopie obejmują materiał uwierzytelniający i wymagają szyfrowania przy przenoszeniu i składowaniu poza serwerem.
+
+Sekret Entra przesłany w rozmowie należy unieważnić przed rzeczywistym użyciem. W tej gałęzi przechowywane są wyłącznie identyfikatory publiczne i przykładowe dane testowe.
+
+## Odbiór przed publikacją
+
+Sprawdź izolację dwóch użytkowników, rzeczywiste limity, awarię usług, restart hosta i pełne odtworzenie. Pełny test szkolnego OAuth wymaga administratora aplikacji, konta testowego, grupy uczniów i nowego poświadczenia. Wyniki lokalnego JWKS i PostgreSQL opisują zachowanie kodu, a odbiór rzeczywistego dostawcy należy zapisać osobno.
+
+Aktualizacja zależności npm usuwa wykryte podatności z locków. Oddzielny skan obrazów systemowych i vendored net2ftp nadal wymaga weryfikacji. Wspólne miejsce MariaDB i rzeczywista izolacja runtime pozostają objęte pracami do odbioru. Duże uploady mają osobne ograniczenie współbieżności, timeout odbioru oraz limity rozmiaru. Pomoc ma limit miejsca na konto.
+
+Przed publikacją trzeba potwierdzić anty-spoofing adresu klienta na całej ścieżce Cloudflare Tunnel → Caddy → backend. Samoobsługowe usunięcie konta Entra wymaga świeżego re-auth Microsoft; do czasu wdrożenia obowiązuje audytowana obsługa operatora, bez żądania hasła szkolnego.
+
+Nie ujawniaj luk z danymi użytkowników w publicznych issues.
