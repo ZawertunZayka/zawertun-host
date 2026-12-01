@@ -50,6 +50,14 @@ test('password reset and TOTP enforce database-backed session boundaries',async(
   const current=session(await login(owner.username));
   const other=session(await login(owner.username));
   const foreign=session(await login(stranger.username));
+  await sql`update users set terms_version=null where id=${owner.id}`;
+  const acceptTerms=()=>app.inject({method:'POST',url:'/api/me/accept-terms',
+   cookies:{'__Host-zh':current},headers:{origin:'https://localhost:8443'},payload:{termsVersion:CURRENT_TERMS_VERSION}});
+  assert.deepEqual((await Promise.all([acceptTerms(),acceptTerms()])).map(response=>response.statusCode),[200,200]);
+  await acceptTerms();
+  const [{count:acceptances}]=await sql`select count(*)::int as count from audit_logs
+   where user_id=${owner.id} and action=${'terms.accepted:'+CURRENT_TERMS_VERSION}`;
+  assert.equal(acceptances,1,'repeated requests cannot flood the terms audit log');
   const list=(await getSessions(current)).json();
   assert.equal(list.length,2);
   assert.equal(list.filter((row:{current:boolean})=>row.current).length,1);

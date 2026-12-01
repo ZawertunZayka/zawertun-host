@@ -2,6 +2,9 @@
 **/dist
 .git
 .env
+**/.env*
+**/test-results
+tests/sftp_test_key*
 backups
 data
 

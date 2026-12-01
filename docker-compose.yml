@@ -78,7 +78,7 @@ services:
     container_name: zh-runtime
     network_mode: none
     environment:
-      HOST_MEMORY_RESERVE_MB: ${HOST_MEMORY_RESERVE_MB:-2048}
+      HOST_MEMORY_RESERVE_MB: ${HOST_MEMORY_RESERVE_MB:-3072}
       PROJECT_MEMORY_MB: ${PROJECT_MEMORY_MB:-128}
       PROJECT_CPU: ${PROJECT_CPU:-0.25}
       PROJECT_PIDS: ${PROJECT_PIDS:-64}

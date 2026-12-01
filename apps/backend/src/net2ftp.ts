@@ -1,7 +1,6 @@
 import {docker} from './dockerClient.js';
-import {mkdir,writeFile,chown,chmod,unlink,rmdir} from 'node:fs/promises';
-import {randomBytes} from 'node:crypto';
-import {createNet2FtpNetworks} from './net2ftpCredentials.js';
+import {unlink,rmdir} from 'node:fs/promises';
+import {createNet2FtpNetworks,createNet2FtpSecret} from './net2ftpCredentials.js';
 import {logConfig} from './runtime.js';
 
 const idPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -22,16 +21,6 @@ async function disconnectCaddyFromNetwork(networkName:string){
  const caddy=await docker.getContainer('zh-caddy').inspect().catch((e:any)=>{if(e.statusCode===404)return null;throw e;});
  if(caddy?.NetworkSettings?.Networks?.[networkName])await docker.getNetwork(networkName).disconnect({Container:'zh-caddy',Force:true});
 }
-async function writeSecret(id:string):Promise<string>{
- const dir=`${secretRoot}/${id}`;
- await mkdir(dir,{recursive:true,mode:0o700});
- await chmod(dir,0o700);
- const file=`${dir}/sftp-password`;
- const secret=randomBytes(32).toString('base64url');
- await writeFile(file,`${secret}\n`,{mode:0o400,flag:'wx'});
- await chown(file,82,82);await chmod(file,0o400);
- return secret;
-}
 
 export async function ensureNet2Ftp(project:any,limits:{maxRunning:number}):Promise<{path:string}>{
  const id=String(project.id);const n=names(id);
@@ -46,7 +35,7 @@ export async function ensureNet2Ftp(project:any,limits:{maxRunning:number}):Prom
  if(active.length>=limits.maxRunning)throw Object.assign(new Error('Net2FTP capacity reached'),{statusCode:409});
  let secretCreated=false;
  try{
-  await writeSecret(id);secretCreated=true;
+  await createNet2FtpSecret(id);secretCreated=true;
   const secretPath=`${hostRoot}/net2ftp-secrets/${id}/sftp-password`;
   const secretBind=`${secretPath}:/run/secrets/sftp-password:ro`;
   const networks=await createNet2FtpNetworks(id,docker as any);
@@ -58,7 +47,7 @@ export async function ensureNet2Ftp(project:any,limits:{maxRunning:number}):Prom
   await docker.getNetwork(networks.privateName).connect({Container:sftp.id,EndpointConfig:{Aliases:['zh-sftp']}});await sftp.start();
   const app=await docker.createContainer({
    name:n.app,Image:'zawertun/net2ftp:local',Hostname:'net2ftp',Env:[`PROJECT_PATH=/_net2ftp/${id}`],Labels:{'zawertun.project':id,'zawertun.net2ftp':'app'},
-   ExposedPorts:{'8080/tcp':{}},HostConfig:{NetworkMode:'none',Binds:[secretBind],ReadonlyRootfs:true,CapDrop:['ALL'],SecurityOpt:['no-new-privileges:true'],Memory:96*1024*1024,MemorySwap:96*1024*1024,NanoCpus:250000000,PidsLimit:48,Tmpfs:{'/tmp':'rw,nosuid,nodev,noexec,size=16m,uid=82,gid=82','/var/www/html/temp':'rw,nosuid,nodev,noexec,size=8m,uid=82,gid=82','/var/www/html/logs':'rw,nosuid,nodev,noexec,size=4m,uid=82,gid=82'},LogConfig:logConfig,RestartPolicy:{Name:'no'}}
+   ExposedPorts:{'8080/tcp':{}},HostConfig:{NetworkMode:'none',Binds:[secretBind],ReadonlyRootfs:true,CapDrop:['ALL'],SecurityOpt:['no-new-privileges:true'],Memory:128*1024*1024,MemorySwap:128*1024*1024,NanoCpus:250000000,PidsLimit:48,Tmpfs:{'/tmp':'rw,nosuid,nodev,noexec,size=32m,uid=82,gid=82','/var/www/html/temp':'rw,nosuid,nodev,noexec,size=32m,uid=82,gid=82','/var/www/html/logs':'rw,nosuid,nodev,noexec,size=4m,uid=82,gid=82'},LogConfig:logConfig,RestartPolicy:{Name:'no'}}
   });
   await docker.getNetwork(networks.privateName).connect({Container:app.id,EndpointConfig:{Aliases:['net2ftp']}});await app.start();
   const gateway=await docker.createContainer({

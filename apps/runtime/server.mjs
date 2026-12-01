@@ -3,7 +3,7 @@ import {mkdir,chmod,unlink} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import {
  containerIdentity,containerSpec,networkIdentity,networkSpec,volumeIdentity,volumeSpec,
- execSpec,networkAttachment,validatePackageBuild,exact,requirePolicy,denied,
+ execSpec,networkAttachment,validatePackageBuild,packageImageBudget,exact,requirePolicy,denied,
 } from './policy.mjs';
 
 const token=/^(?:[0-9a-f]{64}|zh-[a-z0-9-]{1,100})$/;
@@ -25,7 +25,7 @@ export function runtimeLimits(env=process.env){
   pids:integer(env.PROJECT_PIDS,64,8,512),
   running:integer(env.MAX_RUNNING,60,1,100),
   net2ftp:integer(env.NET2FTP_MAX_RUNNING,4,1,90),
-  hostMemoryReserveMb:integer(env.HOST_MEMORY_RESERVE_MB,2048,512,1048576),
+  hostMemoryReserveMb:integer(env.HOST_MEMORY_RESERVE_MB,3072,512,1048576),
   projects:Math.max(1,integer(env.MAX_USERS,30,1,10000)*integer(env.MAX_PROJECTS,12,0,100)),
   sftpNetwork,
  };
@@ -153,13 +153,11 @@ export class RuntimeBroker {
   });
  }
 
- async capacity(info){
-  const identity=containerIdentity(info);
+ async memoryCapacity(requested){
   const running=await this.allContainers(true);
   const {body:host}=await this.daemonJson('GET','/info');
   const active=await Promise.all(running.map(container=>this.container(container.Id)));
   const reservations=active.map(container=>container.HostConfig?.Memory);
-  const requested=info.HostConfig?.Memory;
   const bounded=memory=>Number.isSafeInteger(memory)&&memory>0;
   if(!Number.isSafeInteger(host.MemTotal)||!bounded(requested)||!reservations.every(bounded)){
    throw Object.assign(new Error('Runtime memory reservation unavailable'),{statusCode:409});
@@ -169,6 +167,12 @@ export class RuntimeBroker {
   if(allocated+requested>memoryBudget){
    throw Object.assign(new Error('Host memory budget reached'),{statusCode:409});
   }
+  return running;
+ }
+
+ async capacity(info){
+  const identity=containerIdentity(info);
+  const running=await this.memoryCapacity(info.HostConfig?.Memory);
   if(!['p','n2f'].includes(identity.kind))return;
   const count=running.filter(row=>containerIdentity({Name:row.Names[0],Config:{Labels:row.Labels}}).kind===identity.kind).length;
   const limit=identity.kind==='p'?this.limits.running:this.limits.net2ftp;
@@ -257,6 +261,9 @@ export class RuntimeBroker {
    if(request.method==='POST'&&path==='/build'){
     validatePackageBuild(bytes,url.searchParams);
     await this.serialized(async()=>{
+     await this.memoryCapacity(512*1024*1024);
+     const images=await this.daemonJson('GET','/images/json?all=true');
+     packageImageBudget(images.body);
      const response=await this.daemon('POST','/build?'+url.searchParams,bytes,'application/x-tar');
      // Keep the build reservation until completion, including client disconnects.
      await new Promise((resolve,reject)=>{

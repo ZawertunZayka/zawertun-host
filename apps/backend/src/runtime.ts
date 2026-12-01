@@ -51,7 +51,7 @@ async function applyProxyConfig(){
  const net2ftpSites=rows.filter(p=>p.status==='running'&&activeIds.has(p.id)).map(p=>net2FtpProxySite(p.id)??'').join('');
  const strictCsp=`Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; connect-src 'self' wss:; img-src 'self' data:; form-action 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'"`;
  const panel=` handle /api/* {\n  header {\n   X-Frame-Options DENY\n   ${strictCsp}\n  }\n  reverse_proxy backend:3000\n }\n${net2ftpSites} handle {\n  header {\n   X-Frame-Options DENY\n   ${strictCsp}\n  }\n  @hashedAssets path /assets/*\n  header @hashedAssets Cache-Control "public, max-age=31536000, immutable"\n  @appShell not path /assets/*\n  header @appShell Cache-Control "no-cache"\n  root * /srv/frontend\n  try_files {path} /index.html\n  file_server\n }`;
- const headers=` header {\n  X-Content-Type-Options nosniff\n  Referrer-Policy same-origin\n  Strict-Transport-Security "max-age=31536000"\n }`;
+ const headers=` header {\n  Permissions-Policy "camera=(), microphone=(), geolocation=()"\n  X-Content-Type-Options nosniff\n  Referrer-Policy same-origin\n  Strict-Transport-Security "max-age=31536000"\n }`;
  const text=`{\n admin off\n auto_https disable_redirects\n}\n`+
  site(`http://${config.PANEL_HOST}`,` redir https://${config.PANEL_HOST}{uri} permanent`)+
  site(`https://localhost:8443, https://${config.PANEL_HOST}:8443`,` tls internal\n${headers}\n${panel}`)+
@@ -73,7 +73,7 @@ export async function imageFor(runtime:string,pkgs:string[]){
  if(!pkgs.length)return base;
  const tag=`zawertun/${runtime}:pkg-${createHash('sha256').update(pkgs.join(',')).digest('hex').slice(0,16)}`;
  try{await docker.getImage(tag).inspect();return tag;}catch{}
- const pack=tar.pack();pack.entry({name:'Dockerfile'},`FROM ${base}\nUSER root\nRUN apk add --no-cache ${pkgs.join(' ')}\nUSER 1000:1000\n`);pack.finalize();
+ const pack=tar.pack();pack.entry({name:'Dockerfile'},`FROM ${base}\nLABEL zawertun.package-image="true"\nUSER root\nRUN apk add --no-cache ${pkgs.join(' ')}\nUSER 1000:1000\n`);pack.finalize();
  const stream=await docker.buildImage(pack as unknown as NodeJS.ReadableStream,{t:tag,rm:true,forcerm:true,memory:512*1024*1024});
  await new Promise<void>((resolve,reject)=>docker.modem.followProgress(stream,(err:any,output:any[])=>{if(err||output?.some(x=>x.error))reject(new Error('Package image build failed'));else resolve();}));return tag;
 }

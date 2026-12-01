@@ -10,6 +10,24 @@ const packages=new Set(['curl','git','imagemagick','ffmpeg','zip','unzip']);
 const mib=1024*1024;
 export const logConfig={Type:'json-file',Config:{'max-size':'5m','max-file':'2'}};
 
+/** Conservative preflight budget. Docker build cache has no hard storage quota. */
+export function packageImageBudget(images){
+ const unavailable=()=>Object.assign(new Error('Package image inventory unavailable'),{statusCode:409});
+ if(!Array.isArray(images))throw unavailable();
+ const owned=new Map();
+ for(const image of images){
+  const tagged=Array.isArray(image.RepoTags)&&image.RepoTags.some(tag=>/^zawertun\/(php|static):pkg-[0-9a-f]{16}$/.test(tag));
+  if(!tagged&&image.Labels?.['zawertun.package-image']!=='true')continue;
+  if(typeof image.Id!=='string'||!image.Id||!Number.isSafeInteger(image.Size)||image.Size<0)throw unavailable();
+  owned.set(image.Id,Math.max(owned.get(image.Id)??0,image.Size));
+ }
+ const bytes=[...owned.values()].reduce((sum,size)=>sum+size,0);
+ if(owned.size>=32||bytes>=6*1024**3){
+  throw Object.assign(new Error('Package image cache budget reached'),{statusCode:409});
+ }
+ return {count:owned.size,bytes};
+}
+
 export function denied(message='Runtime operation is not permitted'){
  return Object.assign(new Error(message),{statusCode:403});
 }
@@ -138,9 +156,9 @@ export function containerSpec(body,name,limits){
    Image:'zawertun/net2ftp:local',Hostname:'net2ftp',Env:[`PROJECT_PATH=/_net2ftp/${id}`],
    Labels:{...labels,'zawertun.net2ftp':'app'},ExposedPorts:{'8080/tcp':{}},
    HostConfig:{
-    ...hostConfig(96*mib,250000000,48),NetworkMode:'none',Binds:[secretBind],
-    Tmpfs:{'/tmp':'rw,nosuid,nodev,noexec,size=16m,uid=82,gid=82',
-     '/var/www/html/temp':'rw,nosuid,nodev,noexec,size=8m,uid=82,gid=82',
+    ...hostConfig(128*mib,250000000,48),NetworkMode:'none',Binds:[secretBind],
+    Tmpfs:{'/tmp':'rw,nosuid,nodev,noexec,size=32m,uid=82,gid=82',
+     '/var/www/html/temp':'rw,nosuid,nodev,noexec,size=32m,uid=82,gid=82',
      '/var/www/html/logs':'rw,nosuid,nodev,noexec,size=4m,uid=82,gid=82'},
    },
   };
@@ -207,7 +225,7 @@ export function validatePackageBuild(archive,query){
  requirePolicy(size>0&&size<=1024);
  const dockerfile=archive.subarray(512,512+size).toString();
  requirePolicy(archive.subarray(512+size).every(byte=>byte===0));
- const match=/^FROM zawertun\/(php|static):local\nUSER root\nRUN apk add --no-cache ([a-z ]+)\nUSER 1000:1000\n$/.exec(dockerfile);
+ const match=/^FROM zawertun\/(php|static):local\nLABEL zawertun\.package-image="true"\nUSER root\nRUN apk add --no-cache ([a-z ]+)\nUSER 1000:1000\n$/.exec(dockerfile);
  requirePolicy(match);
  const selected=match[2].split(' ');
  requirePolicy(selected.length<=6&&selected.every(value=>packages.has(value))&&

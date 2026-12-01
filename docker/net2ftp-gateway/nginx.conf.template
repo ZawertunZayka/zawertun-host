@@ -5,6 +5,7 @@ events { worker_connections 32; }
 http {
   include /etc/nginx/mime.types;
   access_log /dev/stdout;
+  client_max_body_size 21m;
   map $http_cookie $net2ftp_cookie {
     default "";
     "~*(?:^|;\\s*)ZHNet2Ftp=([^;]+)" "ZHNet2Ftp=$1";
@@ -19,6 +20,8 @@ http {
       set $net2ftp_upstream net2ftp;
       proxy_pass http://$net2ftp_upstream:8080;
       proxy_http_version 1.1;
+      proxy_request_buffering off;
+      proxy_buffering off;
       proxy_set_header Host $http_host;
       proxy_set_header Cookie $net2ftp_cookie;
       proxy_set_header Authorization "";

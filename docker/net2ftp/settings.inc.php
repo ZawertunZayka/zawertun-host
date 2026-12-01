@@ -1,5 +1,7 @@
 <?php
 require __DIR__ . '/settings.defaults.inc.php';
+$net2ftp_settings['default_language'] = 'pl';
+$net2ftp_settings['max_filesize'] = 20 * 1024 * 1024;
 $net2ftp_settings['show_ads'] = 'no';
 $net2ftp_settings['check_authorization'] = 'yes';
 $net2ftp_settings['error_reporting'] = 'NONE';

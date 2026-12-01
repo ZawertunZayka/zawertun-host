@@ -34,8 +34,8 @@ export function net2ftpSpecs(){
    name:`zh-n2f-${id}`,Image:'zawertun/net2ftp:local',Hostname:'net2ftp',Env:[`PROJECT_PATH=/_net2ftp/${id}`],
    Labels:{'zawertun.project':id,'zawertun.net2ftp':'app'},ExposedPorts:{'8080/tcp':{}},
    HostConfig:{...security,NetworkMode:'none',Binds:[secret],
-    Memory:96*1024*1024,MemorySwap:96*1024*1024,NanoCpus:250000000,PidsLimit:48,
-    Tmpfs:{'/tmp':'rw,nosuid,nodev,noexec,size=16m,uid=82,gid=82','/var/www/html/temp':'rw,nosuid,nodev,noexec,size=8m,uid=82,gid=82','/var/www/html/logs':'rw,nosuid,nodev,noexec,size=4m,uid=82,gid=82'},
+    Memory:128*1024*1024,MemorySwap:128*1024*1024,NanoCpus:250000000,PidsLimit:48,
+    Tmpfs:{'/tmp':'rw,nosuid,nodev,noexec,size=32m,uid=82,gid=82','/var/www/html/temp':'rw,nosuid,nodev,noexec,size=32m,uid=82,gid=82','/var/www/html/logs':'rw,nosuid,nodev,noexec,size=4m,uid=82,gid=82'},
    },
   },
   {

@@ -5,7 +5,7 @@ events { worker_connections 32; }
 http {
   include /etc/nginx/mime.types;
   access_log /dev/stdout;
-  client_max_body_size 20m;
+  client_max_body_size 21m;
   client_body_temp_path /tmp/nginx/client;
   fastcgi_temp_path /tmp/nginx/fastcgi;
   server {
@@ -24,6 +24,8 @@ http {
       fastcgi_param SCRIPT_NAME __PROJECT_PATH__/index.php;
       fastcgi_param PHP_SELF __PROJECT_PATH__/index.php;
       fastcgi_param HTTPS on;
+      fastcgi_request_buffering off;
+      fastcgi_buffering off;
       fastcgi_pass 127.0.0.1:9000;
     }
   }

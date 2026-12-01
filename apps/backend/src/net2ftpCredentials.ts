@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { mkdir, chmod, writeFile } from 'node:fs/promises';
 
 export interface Net2FtpDockerNetworks {
   getNetwork(name: string): { inspect(): Promise<any> };
@@ -9,6 +10,18 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 export function createNet2FtpCredential(): string {
   return randomBytes(32).toString('base64url');
+}
+
+export async function createNet2FtpSecret(projectId: string, root = '/run/zawertun-net2ftp-secrets'): Promise<void> {
+  if (!UUID_RE.test(projectId)) throw new Error('Invalid project id');
+  const directory = `${root}/${projectId}`;
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await chmod(directory, 0o700);
+  const file = `${directory}/sftp-password`;
+  await writeFile(file, `${createNet2FtpCredential()}\n`, { mode: 0o400, flag: 'wx' });
+  // The host directory is private. Only this file is bind-mounted read-only
+  // into the matching PHP (UID 82) and SFTP containers. Avoid CAP_CHOWN in API.
+  await chmod(file, 0o444);
 }
 
 export function net2FtpNetworkNames(projectId: string): { privateName: string; ingressName: string } {

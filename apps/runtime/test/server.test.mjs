@@ -16,7 +16,7 @@ const limits={memoryMb:128,cpu:0.25,pids:64,running:60,net2ftp:4,projects:360,
  hostMemoryReserveMb:2048,sftpNetwork:'zawertun-egress'};
 
 test('runtime configuration rejects invalid resource limits and unexpected SFTP networks',()=>{
- assert.deepEqual(runtimeLimits({}),limits);
+ assert.deepEqual(runtimeLimits({}),{...limits,hostMemoryReserveMb:3072});
  assert.equal(runtimeLimits({ZAWERTUN_NATIVE_SFTP_NETWORK:'zawertun-sftp'}).sftpNetwork,'zawertun-sftp');
  for(const [name,values] of Object.entries({
   PROJECT_MEMORY_MB:['0','4097','Infinity'],PROJECT_CPU:['0','4.1','NaN'],
@@ -31,7 +31,7 @@ function close(server){
  return new Promise(resolve=>server.close(resolve));
 }
 
-async function harness(t){
+async function harness(t,{hostMemory=4096*1024*1024,images=[]}={}){
  const directory=await mkdtemp(path.join(os.tmpdir(),'zh-runtime-'));
  const daemonPath=path.join(directory,'daemon.sock'),brokerPath=path.join(directory,'runtime.sock');
  const requests=[];
@@ -43,6 +43,7 @@ async function harness(t){
   const url=new URL(req.url,'http://daemon');
   res.setHeader('content-type','application/json');
   if(url.pathname==='/containers/json')res.end('[]');
+  else if(url.pathname==='/images/json')res.end(JSON.stringify(images));
   else if(url.pathname.endsWith('/json')&&url.pathname.startsWith('/containers/')){
    const name=url.pathname.split('/')[2];
    const actual=name==='zh-caddy'?'zh-caddy':`zh-p-${id}`;
@@ -53,7 +54,7 @@ async function harness(t){
   else if(url.pathname===`/exec/${execId}/start`){res.end('validation output');}
   else if(url.pathname===`/exec/${execId}/json`){res.end(JSON.stringify({ExitCode:0}));}
   else if(url.pathname==='/build'){res.end(JSON.stringify({stream:'built\n'})+'\n');}
-  else if(url.pathname==='/info'){res.end(JSON.stringify({NCPU:2,MemTotal:4096,ContainersRunning:200,DockerRootDir:'/private'}));}
+  else if(url.pathname==='/info'){res.end(JSON.stringify({NCPU:2,MemTotal:hostMemory,ContainersRunning:200,DockerRootDir:'/private'}));}
   else{res.statusCode=404;res.end(JSON.stringify({message:'unexpected fake endpoint'}));}
  });
  fake.on('upgrade',(req,socket,head)=>{
@@ -109,12 +110,33 @@ test('package build permits the exact tar-stream archive emitted by the backend'
  const selected=['curl','git'];
  const tag='zawertun/php:pkg-'+createHash('sha256').update(selected.join(',')).digest('hex').slice(0,16);
  const archive=tar.pack();
- archive.entry({name:'Dockerfile'},'FROM zawertun/php:local\nUSER root\nRUN apk add --no-cache curl git\nUSER 1000:1000\n');
+ archive.entry({name:'Dockerfile'},'FROM zawertun/php:local\nLABEL zawertun.package-image="true"\nUSER root\nRUN apk add --no-cache curl git\nUSER 1000:1000\n');
  archive.finalize();
  const stream=await docker.buildImage(archive,{t:tag,rm:true,forcerm:true,memory:512*1024*1024});
  let output='';
  for await(const chunk of stream)output+=chunk;
  assert.match(output,/built/);
+});
+
+test('package builds cannot consume the host memory reserve',async t=>{
+ const {docker,requests}=await harness(t,{hostMemory:(2048+511)*1024*1024});
+ const tag='zawertun/php:pkg-'+createHash('sha256').update('curl').digest('hex').slice(0,16);
+ const archive=tar.pack();
+ archive.entry({name:'Dockerfile'},'FROM zawertun/php:local\nLABEL zawertun.package-image="true"\nUSER root\nRUN apk add --no-cache curl\nUSER 1000:1000\n');
+ archive.finalize();
+ await assert.rejects(docker.buildImage(archive,{t:tag,rm:true,forcerm:true,memory:512*1024*1024}),{statusCode:409});
+ assert.ok(requests.every(request=>!request.url.startsWith('/build')));
+});
+
+test('package builds stop before Docker when the managed image cache is full',async t=>{
+ const images=Array.from({length:32},(_,index)=>({Id:String(index),Size:1,RepoTags:null,Labels:{'zawertun.package-image':'true'}}));
+ const {docker,requests}=await harness(t,{images});
+ const tag='zawertun/php:pkg-'+createHash('sha256').update('curl').digest('hex').slice(0,16);
+ const archive=tar.pack();
+ archive.entry({name:'Dockerfile'},'FROM zawertun/php:local\nLABEL zawertun.package-image="true"\nUSER root\nRUN apk add --no-cache curl\nUSER 1000:1000\n');
+ archive.finalize();
+ await assert.rejects(docker.buildImage(archive,{t:tag,rm:true,forcerm:true,memory:512*1024*1024}),{statusCode:409});
+ assert.ok(requests.every(request=>!request.url.startsWith('/build')));
 });
 
 test('Dockerode terminal hijack forwards validated bidirectional streams',async t=>{

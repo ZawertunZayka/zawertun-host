@@ -2,11 +2,26 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {
  containerIdentity,containerSpec,networkSpec,volumeSpec,execSpec,networkAttachment,logConfig,
- validatePackageBuild,
+ validatePackageBuild,packageImageBudget,
 } from '../policy.mjs';
 
 const id='123e4567-e89b-42d3-a456-426614174000';
 const limits={memoryMb:128,cpu:0.25,pids:64,sftpNetwork:'zawertun-egress'};
+
+test('package image accounting includes historical tags and labelled dangling images only once',()=>{
+ const image=(Id,Size,extra={})=>({Id,Size,RepoTags:null,Labels:{'zawertun.package-image':'true'},...extra});
+ const legacy=image('old',1024,{Labels:null,RepoTags:['zawertun/php:pkg-0123456789abcdef']});
+ const dangling=image('dangling',2048);
+ const unrelated=image('operator',1024**4,{Labels:null,RepoTags:['operator/private:latest']});
+ assert.deepEqual(packageImageBudget([legacy,dangling,legacy,unrelated]),{count:2,bytes:3072});
+ assert.deepEqual(packageImageBudget(Array.from({length:31},(_,index)=>image(String(index),1))),{count:31,bytes:31});
+ assert.throws(()=>packageImageBudget(Array.from({length:32},(_,index)=>image(String(index),1))),{statusCode:409});
+ assert.throws(()=>packageImageBudget([image('full',6*1024**3)]),{statusCode:409});
+ for(const size of [undefined,NaN,Infinity,-1]){
+  assert.throws(()=>packageImageBudget([image('unknown',size)]),{statusCode:409,message:'Package image inventory unavailable'});
+ }
+ assert.throws(()=>packageImageBudget(null),{statusCode:409});
+});
 
 import {projectSpec,net2ftpSpecs} from './fixtures.mjs';
 
