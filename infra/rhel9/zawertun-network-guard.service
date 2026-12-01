@@ -1,0 +1,11 @@
+[Unit]
+Description=Zawertun project bridge firewall rules
+Requires=firewalld.service
+After=firewalld.service
+Before=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/nft -f /opt/zawertun-host/infra/rhel9/network-guard.nft
+ExecReload=/usr/sbin/nft -f /opt/zawertun-host/infra/rhel9/network-guard.nft
+RemainAfterExit=yes

@@ -20,3 +20,6 @@ docs/host-audit.txt
 *.tmp
 
 /tests/sftp_test_key*
+
+# Link to the RHEL 9 Compose override installed on purpose-built hosts.
+/compose.override.yaml

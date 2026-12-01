@@ -1,0 +1,5 @@
+/var/run/zawertun-storage(/.*)? gen_context(system_u:object_r:zawertun_storage_run_t,s0)
+/opt/zawertun-host/infra/caddy(/.*)? gen_context(system_u:object_r:container_file_t,s0)
+/opt/zawertun-host/infra/phpmyadmin\.php -- gen_context(system_u:object_r:container_file_t,s0)
+/opt/zawertun-host/data/net2ftp-secrets(/.*)? gen_context(system_u:object_r:container_file_t,s0)
+/opt/zawertun-host/data/platform-secrets(/.*)? gen_context(system_u:object_r:container_file_t,s0)
