@@ -1,4 +1,4 @@
-export const TERMS_VERSION='2026-10-11';
+export const TERMS_VERSION='2026-12-01';
 export const requiresTermsAcceptance=(acceptedVersion:unknown)=>acceptedVersion!==TERMS_VERSION;
 
 export const TERMS_ALLOWED=[

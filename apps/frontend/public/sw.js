@@ -1,2 +1,11 @@
-self.addEventListener('push',event=>{let data={title:'Zawertun Host',body:'Masz nową wiadomość.',url:'/messages'};try{data={...data,...event.data.json()}}catch{}event.waitUntil(self.registration.showNotification(data.title,{body:data.body,icon:'/icon.svg',badge:'/icon.svg',data:{url:data.url||'/messages'},tag:'zawertun-message',renotify:true}))});
-self.addEventListener('notificationclick',event=>{event.notification.close();event.waitUntil(clients.matchAll({type:'window',includeUncontrolled:true}).then(list=>{const target=new URL(event.notification.data?.url||'/messages',self.location.origin).href;for(const client of list)if(client.url.startsWith(self.location.origin)){client.navigate(target);return client.focus()}return clients.openWindow(target)}))});
+// Retire registrations installed by the removed messenger. New panels do not
+// register this worker. Keep this URL available until older browsers update.
+self.addEventListener('install',event=>event.waitUntil(self.skipWaiting()));
+self.addEventListener('activate',event=>event.waitUntil((async()=>{
+ try{
+  const subscription=await self.registration.pushManager?.getSubscription();
+  if(subscription)await subscription.unsubscribe();
+ }finally{
+  await self.registration.unregister();
+ }
+})()));

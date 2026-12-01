@@ -50,6 +50,9 @@ export function SchoolLogin({themeButton,describeError,go,schoolDomain}:LoginPro
    {link?'Wróć do logowania':'Połącz istniejące konto Zawertun Host'}
   </button>
   <a className="link" href="/terms" onClick={event=>{event.preventDefault();go('/terms')}}>Zasady korzystania</a>
+  <nav className="actions" aria-label="Informacje">
+   <a href="/privacy">Prywatność</a><a href="/report-abuse">Zgłoś nadużycie</a><a href="/status">Stan usług</a>
+  </nav>
  </LoginLayout>;
 }
 
@@ -75,5 +78,8 @@ export function EmergencyAdminLogin({themeButton,describeError,go,onLogin}:Login
    <button disabled={busy} className="primary">{busy?'Proszę czekać…':'Zaloguj się jako administrator'}</button>
   </form>
   <button className="link" onClick={()=>go('/login')}>Wróć do logowania</button>
+  <nav className="actions" aria-label="Informacje">
+   <a href="/privacy">Prywatność</a><a href="/report-abuse">Zgłoś nadużycie</a><a href="/status">Stan usług</a>
+  </nav>
  </LoginLayout>;
 }

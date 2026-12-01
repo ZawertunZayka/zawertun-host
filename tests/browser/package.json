@@ -1,0 +1,11 @@
+{
+  "name": "zsti-frontend-smoke",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node run.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.58.2"
+  }
+}

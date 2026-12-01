@@ -23,6 +23,7 @@ jobs:
           npm ci
           npm run check
           npm test
+          node --test ../../apps/runtime/test/*.test.mjs
       - name: Frontend check and bundle
         working-directory: apps/frontend
         run: |
@@ -48,12 +49,28 @@ jobs:
           node-version: '22'
       - run: npm audit --omit=dev --audit-level=high
         working-directory: apps/${{ matrix.app }}
+  browser-interface:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix apps/frontend
+      - run: npm ci
+        working-directory: tests/browser
+      - run: npx playwright install --with-deps chromium
+        working-directory: tests/browser
+      - name: Polish interface with isolated API fixtures
+        run: npm test
+        working-directory: tests/browser
   postgres-integration:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       matrix:
-        fixture: [accountSecurity, microsoftAuth, schoolEmail]
+        fixture: [accountSecurity, microsoftAuth, schoolEmail, support, retiredMessenger, publicApi]
     services:
       postgres:
         image: postgres:17-alpine
@@ -82,6 +99,7 @@ jobs:
           PG_HOST: 127.0.0.1
           PG_PORT: ${{ job.services.postgres.ports[5432] }}
           ZAWERTUN_DISPOSABLE_TEST_DB: 'true'
+          MESSAGE_STORAGE_MB: '1'
           FIXTURE: ${{ matrix.fixture }}
         run: |
           if [ "$FIXTURE" = microsoftAuth ]; then

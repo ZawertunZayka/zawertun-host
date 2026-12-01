@@ -1,6 +1,72 @@
+const messages:Record<string,string>={
+ 'SUPPORT_STORAGE_QUOTA': 'Osiągnięto limit wiadomości pomocy. Skontaktuj się z administratorem przez e-mail.',
+ 'REPORT_CAPACITY_REACHED': 'Formularz zgłoszeń jest chwilowo niedostępny. Napisz do administratora na lekse2122@gmail.com.',
+ 'RATE_LIMIT': 'Wykonano wiele żądań. Odczekaj chwilę i spróbuj ponownie.',
+ 'Request failed': 'Nie udało się wykonać operacji. Spróbuj ponownie.',
+ 'REPORT_SITE_NOT_FOUND': 'Podany adres nie należy do projektu hostowanego na tej platformie.',
+ 'UPLOAD_BUSY': 'Trwa duże przesyłanie plików. Spróbuj ponownie za chwilę.',
+ 'Platform is busy': 'Platforma jest zajęta. Spróbuj ponownie za chwilę.',
+ 'Project quota reached': 'Osiągnięto limit projektów.',
+ 'Account storage quota reached': 'Osiągnięto limit miejsca konta.',
+ 'Global running project limit reached': 'Osiągnięto limit uruchomionych projektów.',
+ 'Database quota reached': 'Osiągnięto limit baz danych.',
+ 'Active project storage budget reached': 'Wyczerpano miejsce przeznaczone na aktywne projekty.',
+ 'Insufficient free space on the host': 'Na serwerze brakuje wolnego miejsca. Skontaktuj się z administratorem.',
+ 'Name already in use': 'Ta nazwa jest już zajęta.',
+ 'Sign in required': 'Zaloguj się, aby kontynuować.',
+ 'Project not found': 'Projekt jest niedostępny lub nie masz do niego dostępu.',
+ 'SCHOOL_PROVIDER_UNAVAILABLE': 'Logowanie Microsoft jest chwilowo niedostępne.',
+ 'SCHOOL_LINK_INVALID': 'Sprawdź dane istniejącego konta Zawertun Host lub skontaktuj się z administratorem.',
+ 'SCHOOL_EMAIL_REQUIRED': 'Użyj adresu w szkolnej domenie zstigliwicepl.onmicrosoft.com.',
+ 'SCHOOL_MICROSOFT_REQUIRED': 'Zaloguj się przy użyciu konta szkolnego Microsoft.',
+ 'Invalid credentials': 'Nieprawidłowy login lub hasło.',
+ 'ADMIN_TOTP_REQUIRED': 'Wpisz kod z aplikacji uwierzytelniającej.',
+ 'ADMIN_TOTP_INVALID': 'Kod jest nieprawidłowy, wykorzystany lub wygasł.',
+ 'ADMIN_TOTP_SETUP_REQUIRED': 'Administrator musi skonfigurować uwierzytelnianie dwuskładnikowe na serwerze.',
+ 'PASSWORD_EMAIL_UNAVAILABLE': 'Odzyskiwanie hasła przez e-mail jest chwilowo niedostępne.',
+ 'PASSWORD_RESET_INVALID': 'Link jest nieprawidłowy lub wygasł. Poproś o nowy.',
+ 'SESSION_NOT_FOUND': 'Ta sesja jest już zakończona.',
+ 'Registration closed': 'Rejestracja jest obecnie zamknięta.',
+ 'EMAIL_NOT_VERIFIED': 'Potwierdź adres e-mail, korzystając z linku wysłanego po rejestracji.',
+ 'EMAIL_VERIFICATION_UNAVAILABLE': 'Wysyłka potwierdzeń e-mail nie jest jeszcze skonfigurowana.',
+ 'EMAIL_DELIVERY_FAILED': 'Nie udało się wysłać wiadomości. Spróbuj ponownie za chwilę.',
+ 'EMAIL_VERIFICATION_LINK_INVALID': 'Link jest nieprawidłowy lub wygasł. Poproś o nowy.',
+ 'TERMS_ACCEPTANCE_REQUIRED': 'Przeczytaj zasady korzystania i zaznacz zgodę przed rejestracją.',
+ 'PROJECT_SLUG_BLOCKED': 'Ta nazwa projektu jest niedozwolona. Wybierz inną, neutralną nazwę.',
+ 'Invalid input': 'Sprawdź wpisane dane.',
+ 'ACCOUNT_CONFIRMATION_MISMATCH': 'Wpisana nazwa użytkownika jest nieprawidłowa.',
+ 'ACCOUNT_PASSWORD_INVALID': 'Podane hasło jest nieprawidłowe.',
+ 'LAST_ADMIN_ACCOUNT': 'Nie można wyłączyć ani zablokować ostatniego aktywnego administratora.',
+ 'Administrator accounts cannot be banned': 'Kont administratorów nie można zablokować.',
+ 'NETWORK': 'Nie można połączyć się z serwerem. Sprawdź połączenie i spróbuj ponownie.',
+ 'INVALID_RESPONSE': 'Serwer jest chwilowo niedostępny. Spróbuj ponownie za chwilę.',
+};
+
+export function humanError(error:any):string{
+ const code=String(error?.code||error?.message||'');
+ if(error?.status===429||/rate.?limit|too many requests/i.test(code))return messages.RATE_LIMIT;
+ return messages[code]??'Nie udało się wykonać operacji. Spróbuj ponownie.';
+}
+
 export async function api(path:string,method='GET',body?:unknown){
- const response=await fetch('/api'+path,{method,headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined});
- const result=await response.json();
- if(!response.ok){const error:any=new Error(result.error||'Nie udało się wykonać operacji.');error.status=response.status;throw error;}
+ let response:Response;
+ try{
+  response=await fetch('/api'+path,{
+   method,
+   headers:body?{'Content-Type':'application/json'}:{},
+   body:body?JSON.stringify(body):undefined,
+   signal:AbortSignal.timeout(120000),
+  });
+ }catch{
+  throw Object.assign(new Error(messages.NETWORK),{code:'NETWORK'});
+ }
+ let result:any;
+ try{result=await response.json();}
+ catch{throw Object.assign(new Error(messages.INVALID_RESPONSE),{code:'INVALID_RESPONSE'});}
+ if(!response.ok){
+  const code=typeof result.error==='string'?result.error:'Request failed';
+  const error=Object.assign(new Error(humanError({code,status:response.status})),{code,status:response.status});
+  throw error;
+ }
  return result;
 }
