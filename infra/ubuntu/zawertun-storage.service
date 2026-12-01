@@ -7,7 +7,6 @@ RequiresMountsFor=/opt/zawertun-host/data
 [Service]
 Type=notify
 NotifyAccess=main
-ExecStartPre=/usr/local/libexec/zawertun-network-guard install-pre-docker
 ExecStart=/usr/bin/python3 /opt/zawertun-host/scripts/storage.py
 RuntimeDirectory=zawertun-storage
 RuntimeDirectoryMode=0750

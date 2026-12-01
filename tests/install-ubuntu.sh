@@ -3,12 +3,17 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 installer=$root/scripts/install-ubuntu.sh
 guard=$root/infra/ubuntu/network-guard.sh
+storage_unit=$root/infra/ubuntu/zawertun-storage.service
+host_guard_unit=$root/infra/ubuntu/zawertun-host-guard.service
 temporary=$(mktemp -d)
 trap 'python3 -c "import shutil,sys;shutil.rmtree(sys.argv[1],ignore_errors=True)" "$temporary"' EXIT
 
 for file in "$installer" "$guard" "$0"; do bash -n "$file"; done
 "$installer" --help >/dev/null
 grep -Fq 'COMPOSE_PROFILES=tunnel,telegram docker compose config --format json' "$installer"
+! grep -Fq 'ExecStartPre=' "$storage_unit"
+grep -Fq 'CapabilityBoundingSet=CAP_NET_ADMIN' "$host_guard_unit"
+grep -Fq 'AmbientCapabilities=CAP_NET_ADMIN' "$host_guard_unit"
 python3 - "$installer" <<'PY'
 from pathlib import Path
 import sys

@@ -27,7 +27,7 @@ sudo bash scripts/install-ubuntu.sh --plan
 sudo bash scripts/install-ubuntu.sh --prepare-only
 ```
 
-`--prepare-only` instaluje Docker Engine, weryfikuje oficjalny klucz repozytorium, przypina Docker Compose V2 2.40.3 po SHA-256, konfiguruje systemd, brokera loop-storage, AppArmor i reguły `DOCKER-USER`. Zapisuje poprzednie wersje nadpisywanych plików konfiguracyjnych w `backups/system/ubuntu-*`. Polecenie nie powinno być uruchamiane na istniejącym hoście Dockera.
+`--prepare-only` instaluje Docker Engine, weryfikuje oficjalny klucz repozytorium, przypina Docker Compose V2 2.40.3 po SHA-256, konfiguruje systemd, brokera loop-storage, AppArmor i reguły `DOCKER-USER`. Wczesna blokada ruchu z mostów do hosta działa w osobnej oneshot-usłudze z `CAP_NET_ADMIN`; broker pamięci nie otrzymuje tej capability. Instalator zapisuje poprzednie wersje nadpisywanych plików konfiguracyjnych w `backups/system/ubuntu-*`. Polecenie nie powinno być uruchamiane na istniejącym hoście Dockera.
 
 Skonfiguruj `.env` jako plik root-owned z trybem `0600`. Ustaw szkolny Tenant ID, Client ID, Redirect URI i secret aplikacji Microsoft według [instrukcji Entra](MICROSOFT_ENTRA.md). Nie wpisuj hasła szkolnego użytkownika. Profil tunelu włączaj dopiero po skonfigurowaniu tokenu Cloudflare. Przed uruchomieniem sprawdź dostępność awaryjnego administratora w odizolowanym środowisku.
 

@@ -129,7 +129,7 @@ check_no_legacy_docker_state() {
   if [[ -d /var/lib/docker ]] && find /var/lib/docker -mindepth 1 -maxdepth 1 -print -quit | grep -q .; then
     die 'Existing /var/lib/docker state detected. Back up and migrate it explicitly; this clean-host installer will not touch it.'
   fi
-  for unit in zawertun-storage.service zawertun-network-guard.service zawertun-host.service \
+  for unit in zawertun-storage.service zawertun-host-guard.service zawertun-network-guard.service zawertun-host.service \
     zawertun-backup.service zawertun-backup.timer zawertun-health.service zawertun-health.timer \
     zawertun-cloudflared.service; do
     if [[ -e /etc/systemd/system/$unit || -L /etc/systemd/system/$unit ]]; then
@@ -205,7 +205,7 @@ check_prepared() {
   check_docker
   check_compose
   local unit
-  for unit in zawertun-storage.service docker.service zawertun-network-guard.service; do
+  for unit in zawertun-storage.service zawertun-host-guard.service docker.service zawertun-network-guard.service; do
     systemctl is-active --quiet "$unit" || die "Inactive service: $unit"
   done
   mountpoint -q data/mariadb || die 'MariaDB loop image is not mounted.'
@@ -331,6 +331,7 @@ prepare() {
 
   # Add an early host INPUT guard before any Docker package can start dockerd.
   install_preserving_previous infra/ubuntu/network-guard.sh /usr/local/libexec/zawertun-network-guard 755
+  install_preserving_previous infra/ubuntu/zawertun-host-guard.service /etc/systemd/system/zawertun-host-guard.service
   install_preserving_previous infra/ubuntu/zawertun-storage.service /etc/systemd/system/zawertun-storage.service
   install_preserving_previous infra/ubuntu/docker.service.d/zawertun.conf /etc/systemd/system/docker.service.d/zawertun.conf
   systemctl daemon-reload
@@ -338,7 +339,8 @@ prepare() {
   DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     ca-certificates curl gnupg e2fsprogs util-linux iproute2 iptables apparmor apparmor-utils \
     chrony unattended-upgrades
-  systemctl enable --now zawertun-storage.service
+  # Apply the isolated host INPUT deny before Docker packages can start dockerd.
+  systemctl enable --now zawertun-host-guard.service zawertun-storage.service
   temporary_key="$temporary_dir/docker.asc"
   curl --connect-timeout 15 --max-time 300 --retry 3 --retry-delay 2 -fsSL \
     https://download.docker.com/linux/ubuntu/gpg -o "$temporary_key"
@@ -417,7 +419,8 @@ APTUPGRADES
   install_preserving_previous infra/rhel9/zawertun-health.service /etc/systemd/system/zawertun-health.service
   install_preserving_previous infra/rhel9/zawertun-health.timer /etc/systemd/system/zawertun-health.timer
   systemctl daemon-reload
-  systemctl enable --now apparmor.service chrony.service zawertun-network-guard.service
+  systemctl enable --now apparmor.service chrony.service \
+    zawertun-host-guard.service zawertun-network-guard.service
   check_docker
   # Ensure loopback-only origin ports and iptables firewall integration before
   # creating runtime networks or starting platform containers.
@@ -454,7 +457,7 @@ rollback() {
   temporary_dir=$(mktemp -d)
   systemctl stop zawertun-cloudflared.service zawertun-host.service zawertun-backup.timer \
     zawertun-health.timer apt-daily-upgrade.timer 2>/dev/null || true
-  systemctl stop zawertun-network-guard.service 2>/dev/null || true
+  systemctl stop zawertun-network-guard.service zawertun-host-guard.service 2>/dev/null || true
   # Remove our host and DOCKER-USER rules while the installed helper still exists.
   /usr/local/libexec/zawertun-network-guard remove 2>/dev/null || true
   # The storage broker has no unmount-on-stop operation: keep loop images mounted
@@ -493,7 +496,7 @@ rollback() {
   fi
   systemctl disable zawertun-cloudflared.service zawertun-host.service \
     zawertun-network-guard.service zawertun-backup.timer zawertun-health.timer \
-    zawertun-storage.service 2>/dev/null || true
+    zawertun-host-guard.service zawertun-storage.service 2>/dev/null || true
   systemctl daemon-reload
   if systemctl is-active --quiet docker.service; then systemctl restart docker.service; fi
   printf 'Configuration rolled back from %s. Docker packages and platform data were preserved.\n' "$rollback_dir"
