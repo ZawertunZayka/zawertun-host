@@ -12,17 +12,17 @@ export async function sendVerificationEmail(to:string,username:string,token:stri
  url.searchParams.set('token',token);
  const safeName=username.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
  const link=url.toString();
- const text=`Cześć ${username},\n\nAby potwierdzić adres e-mail w Zawertun Host, otwórz link (ważny przez 24 godziny):\n${link}\n\nJeśli nie zakładałeś(-aś) konta, zignoruj tę wiadomość.`;
- const html=`<!doctype html><html lang="pl"><meta charset="utf-8"><title>Potwierdź e-mail</title><body style="margin:0;background:#f4f6f8;color:#202b37;font:16px Arial,sans-serif"><main style="max-width:560px;margin:32px auto;padding:28px;background:#fff;border:1px solid #dfe5eb;border-radius:8px"><p style="color:#16745c;font-weight:bold">ZAWERTUN HOST</p><h1 style="font-size:22px">Potwierdź adres e-mail</h1><p>Cześć ${safeName}, potwierdź swój adres, aby aktywować konto.</p><p><a href="${link}" style="display:inline-block;padding:12px 18px;background:#16745c;color:#fff;text-decoration:none;border-radius:6px">Potwierdź e-mail</a></p><p style="font-size:13px;color:#5f6d7b">Link jest ważny przez 24 godziny. Jeśli nie zakładałeś(-aś) konta, zignoruj tę wiadomość.</p></main></body></html>`;
- await sendAccountEmail(to,'Potwierdź adres e-mail · Zawertun Host',text,html);
+ const text=`Cześć ${username},\n\nAby potwierdzić adres e-mail w ZSTI Host, otwórz link (ważny przez 24 godziny):\n${link}\n\nJeśli nie zakładałeś(-aś) konta, zignoruj tę wiadomość.`;
+ const html=`<!doctype html><html lang="pl"><meta charset="utf-8"><title>Potwierdź e-mail</title><body style="margin:0;background:#f4f6f8;color:#202b37;font:16px Arial,sans-serif"><main style="max-width:560px;margin:32px auto;padding:28px;background:#fff;border:1px solid #dfe5eb;border-radius:8px"><p style="color:#16745c;font-weight:bold">ZSTI HOST</p><h1 style="font-size:22px">Potwierdź adres e-mail</h1><p>Cześć ${safeName}, potwierdź swój adres, aby aktywować konto.</p><p><a href="${link}" style="display:inline-block;padding:12px 18px;background:#16745c;color:#fff;text-decoration:none;border-radius:6px">Potwierdź e-mail</a></p><p style="font-size:13px;color:#5f6d7b">Link jest ważny przez 24 godziny. Jeśli nie zakładałeś(-aś) konta, zignoruj tę wiadomość.</p></main></body></html>`;
+ await sendAccountEmail(to,'Potwierdź adres e-mail · ZSTI Host',text,html);
 }
 
 export async function sendPasswordResetEmail(to:string,token:string):Promise<void>{
  const url=new URL('/reset-password',config.PANEL_ORIGIN);
  url.hash=new URLSearchParams({token}).toString();
- const text='Aby ustawić nowe hasło w Zawertun Host, otwórz link ważny przez 30 minut:\n'+url.toString()+
+ const text='Aby ustawić nowe hasło w ZSTI Host, otwórz link ważny przez 30 minut:\n'+url.toString()+
   '\n\nJeśli nie proszono o zmianę hasła, zignoruj tę wiadomość.';
- await sendAccountEmail(to,'Resetowanie hasła · Zawertun Host',text);
+ await sendAccountEmail(to,'Resetowanie hasła · ZSTI Host',text);
 }
 
 async function sendAccountEmail(to:string,subject:string,text:string,html?:string):Promise<void>{

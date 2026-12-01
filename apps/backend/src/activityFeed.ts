@@ -21,6 +21,7 @@ const labels:Record<string,string>={
  'account.avatar.remove':'Usunięto zdjęcie profilowe',
  'support.message':'Wysłano wiadomość do pomocy',
  'terms.accepted':'Zaakceptowano zasady korzystania',
+ // Presentation of historical audit records only. The messenger was removed.
  'messenger.group.create':'Utworzono grupę w komunikatorze',
  'messenger.message':'Wysłano wiadomość w komunikatorze',
  'messenger.group.add':'Dodano osobę do grupy',

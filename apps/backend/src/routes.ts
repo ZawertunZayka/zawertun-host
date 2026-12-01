@@ -1,3 +1,4 @@
+import {healthSnapshot} from './health.js';
 import {FastifyInstance} from 'fastify';
 import {z} from 'zod';
 import {db,sql,maria,audit,encrypt,decrypt} from './db.js';
@@ -19,9 +20,6 @@ import {applyStaticProjectAction,hasProjectContainer,projectStatus,requireProjec
 import {serveStaticProjectFile,StaticFileResponse} from './staticDelivery.js';
 import {registerProjectMembersApi,type ProjectMemberStore} from './projectMembersApi.js';
 import {registerSupportWebApi} from './supportWebApi.js';
-import {registerMessengerApi} from './messengerApi.js';
-import {messengerStore} from './messengerRuntime.js';
-import {registerMessengerCalls} from './messengerCalls.js';
 import {visibleProjectAccess} from './projectAccessPolicy.js';
 import {enforceTerminalProjectAccess} from './terminalAccess.js';
 import {ensureNet2Ftp,net2FtpAvailable,stopNet2Ftp} from './net2ftp.js';
@@ -68,7 +66,6 @@ export async function routes(app:FastifyInstance){
  };
  registerProjectMembersApi(app,memberStore);
  registerSupportWebApi(app);
- registerMessengerApi(app,messengerStore);registerMessengerCalls(app);
  app.get('/api/theme',async()=>{const [setting]=await sql`select value from platform_settings where key='seasonal_theme'`;const value=setting?.value;return {seasonalTheme:value==='halloween'||value==='new-year'?value:'default'};});
  app.get('/api/me/activity',async(req:any)=>{
   const rows=await db.select({id:audit_logs.id,action:audit_logs.action,created_at:audit_logs.created_at}).from(audit_logs).where(eq(audit_logs.user_id,req.user.id)).orderBy(desc(audit_logs.created_at)).limit(80);
@@ -85,9 +82,10 @@ export async function routes(app:FastifyInstance){
   return serveStaticProjectFile(project??null,req.headers.host,requestPath.slice(prefix.length)||'/',config.BASE_DOMAIN,staticFileTransport,reply,req.method==='HEAD'?'HEAD':'GET');
  }});
  app.get('/api/health',async(req,reply)=>{
-  const results=await Promise.allSettled([sql`select 1`,maria.query('SELECT 1'),docker.ping(),storage({op:'health'})]);
-  const names=['postgres','mariadb','docker','storage'];const status=Object.fromEntries(results.map((r,i)=>[names[i],r.status==='fulfilled'?'ok':'unavailable']));
-  if(results.some(r=>r.status==='rejected'))reply.code(503);return {backend:'ok',...status};
+  const snapshot=await healthSnapshot();
+  const {checkedAt,...services}=snapshot;
+  if(Object.values(services).some(value=>value!=='ok'))reply.code(503);
+  return services;
  });
  app.get('/api/projects',async(req:any)=>{
   const ownedRows=await db.select().from(projects).where(eq(projects.user_id,req.user.id));
@@ -166,7 +164,7 @@ export async function routes(app:FastifyInstance){
   const b=Buffer.isBuffer(log)?log:Buffer.from(log as any);let content='';for(let i=0;i+8<=b.length;){const size=b.readUInt32BE(i+4);if(i+8+size>b.length)break;content+=b.subarray(i+8,i+8+size).toString();i+=8+size;}return {logs:content.slice(-131072)};
  });
  app.get('/api/projects/:id/files',async(req:any)=>{const p=await owned(req,'files');const path=safePath(req.query.path??'');return storage({id:p.id,op:req.query.read==='1'?'read':'list',path});});
- app.post('/api/projects/:id/files',async(req:any)=>{const p=await owned(req,'files');const b=z.object({op:z.enum(['write','mkdir','rename','extract']),path:z.string(),to:z.string().optional(),content:z.string().max(20*1024*1024).optional(),base64:z.string().max(28*1024*1024).optional()}).parse(req.body);safePath(b.path);if(b.to)safePath(b.to);return storage({id:p.id,...b});});
+ app.post('/api/projects/:id/files',{bodyLimit:29*1024*1024},async(req:any)=>{const p=await owned(req,'files');const b=z.object({op:z.enum(['write','mkdir','rename','extract']),path:z.string(),to:z.string().optional(),content:z.string().max(20*1024*1024).optional(),base64:z.string().max(28*1024*1024).optional()}).parse(req.body);safePath(b.path);if(b.to)safePath(b.to);return storage({id:p.id,...b});});
  app.delete('/api/projects/:id/files',async(req:any)=>{const p=await owned(req,'files');return storage({id:p.id,op:'delete',path:safePath(req.query.path)});});
  app.get('/api/projects/:id/database',async(req:any)=>{const p=await owned(req,'databases');requireProjectContainer(p);if(req.query?.summary==='1'){const [{count}]=await sql`select count(*)::int as count from databases where project_id=${p.id}`;return {count};}return (await db.select().from(databases).where(eq(databases.project_id,p.id))).map(d=>({id:d.id,db_name:d.db_name,db_user:d.db_user,password:decrypt(d.encrypted_password),host:'database',port:3306,phpmyadmin:`https://db.${config.BASE_DOMAIN}`}));});
  app.post('/api/projects/:id/database',async(req:any,reply)=>exclusive(async()=>{

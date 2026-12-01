@@ -25,7 +25,10 @@ export async function ensureAdminPostgres(){
  await sql`ALTER DEFAULT PRIVILEGES FOR ROLE zawertun IN SCHEMA public GRANT ALL PRIVILEGES ON TABLES TO zh_pgadmin`;
  await sql`ALTER DEFAULT PRIVILEGES FOR ROLE zawertun IN SCHEMA public GRANT ALL PRIVILEGES ON SEQUENCES TO zh_pgadmin`;
 }
-export async function migrate(){await sql.unsafe(`
+export async function migrate(){
+ await sql.begin(async tx=>{
+  await tx`select pg_advisory_xact_lock(1539869214)`;
+  await tx.unsafe(`
 CREATE TABLE IF NOT EXISTS users(id uuid PRIMARY KEY, username text UNIQUE NOT NULL,email text UNIQUE NOT NULL,password_hash text NOT NULL,email_verified boolean NOT NULL DEFAULT true,role text NOT NULL DEFAULT 'user',disabled boolean NOT NULL DEFAULT false,max_projects integer NOT NULL DEFAULT 3,created_at timestamptz DEFAULT now());
 ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified boolean NOT NULL DEFAULT true;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS school_email_verified_at timestamptz;
@@ -48,7 +51,6 @@ CREATE TABLE IF NOT EXISTS microsoft_login_attempts(
 ALTER TABLE users ADD COLUMN IF NOT EXISTS terms_version text NULL;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS terms_accepted_at timestamptz NULL;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_data text NULL;
-ALTER TABLE users ADD COLUMN IF NOT EXISTS messenger_last_seen_at timestamptz NULL;
 CREATE TABLE IF NOT EXISTS email_verification_tokens(id uuid PRIMARY KEY,user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,token_hash text UNIQUE NOT NULL,expires_at timestamptz NOT NULL,used_at timestamptz,created_at timestamptz NOT NULL DEFAULT now());
 CREATE INDEX IF NOT EXISTS email_verification_tokens_user_id_idx ON email_verification_tokens(user_id);
 CREATE INDEX IF NOT EXISTS email_verification_tokens_expiry_idx ON email_verification_tokens(expires_at);
@@ -67,27 +69,28 @@ CREATE TABLE IF NOT EXISTS project_members(project_id uuid NOT NULL REFERENCES p
 CREATE INDEX IF NOT EXISTS project_members_user_id_idx ON project_members(user_id);
 CREATE TABLE IF NOT EXISTS databases(id uuid PRIMARY KEY,project_id uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,db_name text UNIQUE NOT NULL,db_user text UNIQUE NOT NULL,encrypted_password text NOT NULL,created_at timestamptz DEFAULT now());
 CREATE TABLE IF NOT EXISTS domains(id uuid PRIMARY KEY,project_id uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,hostname text UNIQUE NOT NULL,verified boolean DEFAULT false);
+CREATE TABLE IF NOT EXISTS abuse_reports(
+ id uuid PRIMARY KEY,
+ project_id uuid REFERENCES projects(id) ON DELETE SET NULL,
+ url text NOT NULL,
+ category text NOT NULL CHECK(category IN ('phishing','malware','illegal','other')),
+ description text NOT NULL CHECK(length(description) BETWEEN 20 AND 4000),
+ reporter_email text,
+ status text NOT NULL DEFAULT 'new' CHECK(status IN ('new','reviewing','resolved','dismissed')),
+ admin_note text NOT NULL DEFAULT '',
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS abuse_reports_created_idx ON abuse_reports(created_at);
 CREATE TABLE IF NOT EXISTS audit_logs(id uuid PRIMARY KEY,user_id uuid REFERENCES users(id),action text NOT NULL,created_at timestamptz DEFAULT now());
+CREATE INDEX IF NOT EXISTS audit_logs_created_idx ON audit_logs(created_at);
+CREATE INDEX IF NOT EXISTS audit_logs_user_created_idx ON audit_logs(user_id,created_at);
 CREATE TABLE IF NOT EXISTS support_conversations(id uuid PRIMARY KEY,user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,status text NOT NULL DEFAULT 'open' CHECK(status IN ('open','closed')),created_at timestamptz NOT NULL DEFAULT now(),updated_at timestamptz NOT NULL DEFAULT now());
 CREATE UNIQUE INDEX IF NOT EXISTS support_conversations_one_open_per_user ON support_conversations(user_id) WHERE status='open';
 CREATE INDEX IF NOT EXISTS support_conversations_status_updated_idx ON support_conversations(status,updated_at);
 CREATE TABLE IF NOT EXISTS support_messages(id uuid PRIMARY KEY,conversation_id uuid NOT NULL REFERENCES support_conversations(id) ON DELETE CASCADE,sender text NOT NULL CHECK(sender IN ('user','admin')),body text NOT NULL CHECK(length(body)<=2000),telegram_notified_at timestamptz NULL,created_at timestamptz NOT NULL DEFAULT now());
 CREATE INDEX IF NOT EXISTS support_messages_conversation_created_idx ON support_messages(conversation_id,created_at);
 CREATE INDEX IF NOT EXISTS support_messages_pending_telegram_idx ON support_messages(created_at) WHERE sender='user' AND telegram_notified_at IS NULL;
-CREATE TABLE IF NOT EXISTS messenger_conversations(id uuid PRIMARY KEY,kind text NOT NULL CHECK(kind IN ('direct','group')),title text NULL,created_by uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,direct_key text UNIQUE NULL,last_message_at timestamptz NULL,created_at timestamptz NOT NULL DEFAULT now(),CHECK((kind='direct' AND direct_key IS NOT NULL AND title IS NULL) OR (kind='group' AND direct_key IS NULL AND title IS NOT NULL)));
-CREATE INDEX IF NOT EXISTS messenger_conversations_last_message_idx ON messenger_conversations(last_message_at DESC NULLS LAST);
-CREATE TABLE IF NOT EXISTS messenger_participants(conversation_id uuid NOT NULL REFERENCES messenger_conversations(id) ON DELETE CASCADE,user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,role text NOT NULL DEFAULT 'member' CHECK(role IN ('owner','member')),joined_at timestamptz NOT NULL DEFAULT now(),last_read_at timestamptz NULL,created_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(conversation_id,user_id));
-CREATE INDEX IF NOT EXISTS messenger_participants_user_idx ON messenger_participants(user_id,conversation_id);
-CREATE TABLE IF NOT EXISTS messenger_messages(id uuid PRIMARY KEY,conversation_id uuid NOT NULL REFERENCES messenger_conversations(id) ON DELETE CASCADE,sender_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,body text NOT NULL CHECK(length(body)<=4000),created_at timestamptz NOT NULL DEFAULT now());
-CREATE INDEX IF NOT EXISTS messenger_messages_conversation_created_idx ON messenger_messages(conversation_id,created_at);
-CREATE TABLE IF NOT EXISTS messenger_attachments(id uuid PRIMARY KEY,message_id uuid NOT NULL REFERENCES messenger_messages(id) ON DELETE CASCADE,filename text NOT NULL,media_type text NOT NULL,size_bytes integer NOT NULL,data bytea NOT NULL,created_at timestamptz NOT NULL DEFAULT now());
-CREATE INDEX IF NOT EXISTS messenger_attachments_message_idx ON messenger_attachments(message_id);
-CREATE TABLE IF NOT EXISTS messenger_push_subscriptions(id uuid PRIMARY KEY,user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,endpoint text NOT NULL UNIQUE,p256dh text NOT NULL,auth_key text NOT NULL,created_at timestamptz NOT NULL DEFAULT now(),updated_at timestamptz NOT NULL DEFAULT now());
-CREATE INDEX IF NOT EXISTS messenger_push_user_idx ON messenger_push_subscriptions(user_id);
-CREATE TABLE IF NOT EXISTS messenger_calls(id uuid PRIMARY KEY,conversation_id uuid NOT NULL REFERENCES messenger_conversations(id) ON DELETE CASCADE,caller_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,callee_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,status text NOT NULL CHECK(status IN ('ringing','active','ended','rejected')),created_at timestamptz NOT NULL DEFAULT now(),ended_at timestamptz NULL);
-CREATE INDEX IF NOT EXISTS messenger_calls_participants_idx ON messenger_calls(caller_id,callee_id,status,created_at DESC);
-CREATE TABLE IF NOT EXISTS messenger_call_events(id bigserial PRIMARY KEY,call_id uuid NOT NULL REFERENCES messenger_calls(id) ON DELETE CASCADE,sender_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,event_type text NOT NULL CHECK(event_type IN ('offer','answer','ice','accept','reject','end')),payload jsonb NULL,created_at timestamptz NOT NULL DEFAULT now());
-CREATE INDEX IF NOT EXISTS messenger_call_events_call_idx ON messenger_call_events(call_id,id);
 CREATE TABLE IF NOT EXISTS sessions(id text PRIMARY KEY,user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,expires_at timestamptz NOT NULL);
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS public_id uuid NOT NULL DEFAULT gen_random_uuid();
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS created_at timestamptz;
@@ -111,7 +114,9 @@ CREATE INDEX IF NOT EXISTS security_events_pending ON security_events(created_at
 CREATE TABLE IF NOT EXISTS bot_action_keys(idempotency_key text PRIMARY KEY,action text NOT NULL,result jsonb NULL,completed boolean NOT NULL DEFAULT false,created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS platform_settings(key text PRIMARY KEY,value text NOT NULL,updated_at timestamptz NOT NULL DEFAULT now());
 CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at);
-`);}
+`);
+ });
+}
 export async function audit(uid:string,action:string){await db.insert(schema.audit_logs).values({id:randomUUID(),user_id:uid,action});}
 export function encrypt(s:string){const iv=randomBytes(12),c=createCipheriv('aes-256-gcm',Buffer.from(config.ENCRYPTION_KEY,'hex'),iv);return Buffer.concat([iv,c.update(s),c.final(),c.getAuthTag()]).toString('base64');}
 export function decrypt(s:string){const b=Buffer.from(s,'base64'),c=createDecipheriv('aes-256-gcm',Buffer.from(config.ENCRYPTION_KEY,'hex'),b.subarray(0,12));c.setAuthTag(b.subarray(-16));return Buffer.concat([c.update(b.subarray(12,-16)),c.final()]).toString();}
