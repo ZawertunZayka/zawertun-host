@@ -12,6 +12,6 @@ for service in ("backend", "postgres", "mariadb", "docker", "storage"):
     if status.get(service) != "ok":
         sys.exit(f"Unhealthy or missing service: {service}")
 ' <<< "$status"
-if systemctl is-enabled --quiet zawertun-cloudflared.service; then
+if systemctl is-enabled --quiet zawertun-cloudflared.service 2>/dev/null; then
   curl --silent --show-error --fail --max-time 5 http://127.0.0.1:20241/ready >/dev/null
 fi

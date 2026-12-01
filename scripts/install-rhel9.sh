@@ -85,7 +85,7 @@ check_prepared() {
     [[ $(stat -c '%C' "$path") == *:zawertun_storage_run_t:* ]] ||
       die 'The storage socket SELinux context is incorrect. Review the installed policy and restorecon.'
   done
-  [[ $(docker network inspect zawertun-sftp --format '{{index .Options "com.docker.network.bridge.name"}} {{index .Options "com.docker.network.bridge.enable_icc"}} {{.Internal}}') == 'zh-sftp false true' ]] ||
+  [[ $(docker network inspect zawertun-sftp --format '{{index .Options "com.docker.network.bridge.name"}} {{index .Options "com.docker.network.bridge.enable_icc"}} {{.Internal}}') == 'zh-sftp false false' ]] ||
     die 'The dedicated SFTP bridge is missing or misconfigured.'
 }
 
@@ -266,7 +266,10 @@ prepare() {
   check_docker
   if ! docker network inspect zawertun-sftp >/dev/null 2>&1; then
     sftp_subnet=$(python3 -c 'import ipaddress,sys; print(next(ipaddress.ip_network(sys.argv[1]).subnets(new_prefix=24)))' "$address_pool")
-    docker network create --driver bridge --internal --subnet "$sftp_subnet" \
+    # Docker deliberately does not publish host ports for an internal bridge.
+    # Native SFTP therefore uses a normal dedicated bridge, while the nftables
+    # guard denies new container-to-host and container-to-external traffic.
+    docker network create --driver bridge --subnet "$sftp_subnet" \
       --opt com.docker.network.bridge.name=zh-sftp \
       --opt com.docker.network.bridge.enable_icc=false zawertun-sftp >/dev/null
   fi

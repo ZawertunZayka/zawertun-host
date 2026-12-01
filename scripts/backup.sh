@@ -92,6 +92,12 @@ paused=true
 if (("${#services[@]}")); then docker compose --profile '*' stop "${services[@]}" >/dev/null; fi
 printf '%s\n' "${services[@]}" > "$staging/active-services.txt"
 docker ps -a --filter label=zawertun.project --format '{{.Names}} {{.State}}' > "$staging/runtime-state.txt"
+while read -r name _state; do
+  if [[ "$name" =~ ^zh-sftp-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]]; then
+    docker inspect --format '{{json .Mounts}}' "$name" |
+      python3 "$script_dir/migration-verify.py" check-sftp-mounts "${name#zh-sftp-}"
+  fi
+done < "$staging/runtime-state.txt"
 docker compose exec -T postgres psql -X -A -t -v ON_ERROR_STOP=1 -U zawertun -d zawertun -c \
   "SELECT coalesce(json_agg(json_build_object('id',id,'storage_mb',storage_mb,'execution_mode',execution_mode,'status',status)),'[]') FROM projects" \
   > "$staging/project-state.json"
@@ -102,7 +108,11 @@ if (("${#running[@]}")); then docker stop -t 10 "${running[@]}" >/dev/null; fi
 pg_options=(--no-owner --no-acl)
 # The application recreates service-role grants after restore. The fresh target has no source roles.
 docker compose exec -T postgres pg_dump -U zawertun "${pg_options[@]}" zawertun | gzip | write_artifact "$staging/postgres.sql.gz"
-docker compose exec -T mariadb sh -c 'MYSQL_PWD="$MARIADB_ROOT_PASSWORD" exec mariadb-dump -uroot --all-databases --single-transaction --routines --events --triggers --flush-privileges' | gzip | write_artifact "$staging/mariadb.sql.gz"
+# An ext4 filesystem mounted directly at /var/lib/mysql contains lost+found.
+# MariaDB exposes that directory as the pseudo database #mysql50#lost+found;
+# dumping it produces SQL that cannot be restored. It is filesystem metadata,
+# never tenant data, so exclude it explicitly from the logical backup.
+docker compose exec -T mariadb sh -c 'MYSQL_PWD="$MARIADB_ROOT_PASSWORD" exec mariadb-dump -uroot --all-databases --ignore-database="#mysql50#lost+found" --single-transaction --routines --events --triggers --flush-privileges' | gzip | write_artifact "$staging/mariadb.sql.gz"
 shopt -s nullglob
 images=(data/images/*.img)
 for image in "${images[@]}"; do

@@ -21,6 +21,7 @@ install -d -m 700 /var/lib/zawertun-test-evidence
 fixture_dir=$(mktemp -d /var/lib/zawertun-test-evidence/migration-XXXXXXXX)
 printf '%s\n' "$fixture_dir" > /run/zsti-migration-roundtrip-directory
 ssh-keygen -q -t ed25519 -N '' -f "$fixture_dir/client-key"
+ssh-keygen -q -t ed25519 -N '' -f "$fixture_dir/client-key-b"
 install -d -m 700 data/platform-secrets
 head -c 32 /dev/urandom | base64 > data/platform-secrets/microsoft-client-secret
 chmod 600 data/platform-secrets/microsoft-client-secret
@@ -34,9 +35,11 @@ PYENV
 cp .env "$fixture_dir/source.env"
 export ZSTI_FIXTURE_PUBLIC_KEY
 ZSTI_FIXTURE_PUBLIC_KEY=$(cat "$fixture_dir/client-key.pub")
+export ZSTI_FIXTURE_PUBLIC_KEY_B
+ZSTI_FIXTURE_PUBLIC_KEY_B=$(cat "$fixture_dir/client-key-b.pub")
 export ZSTI_FIXTURE_PASSWORD
 ZSTI_FIXTURE_PASSWORD=$(head -c 24 /dev/urandom | base64)
-docker compose exec -T -e ZSTI_FIXTURE_PUBLIC_KEY -e ZSTI_FIXTURE_PASSWORD backend node --import tsx --input-type=module - <<'JS'
+docker compose exec -T -e ZSTI_FIXTURE_PUBLIC_KEY -e ZSTI_FIXTURE_PUBLIC_KEY_B -e ZSTI_FIXTURE_PASSWORD backend node --import tsx --input-type=module - <<'JS'
 import {randomUUID,randomBytes} from 'node:crypto';
 import argon2 from 'argon2';
 import {db,sql,maria,encrypt} from './src/db.ts';
@@ -53,21 +56,24 @@ const profile={password_hash,email_verified:true,terms_version:CURRENT_TERMS_VER
 const owner=randomUUID(),member=randomUUID(),project=randomUUID(),staticProject=randomUUID();
 const p={id:project,user_id:owner,name:'Synthetic PHP fixture',slug:'migration-fixture-php',runtime:'php',execution_mode:'docker',status:'running',memory_mb:64,storage_mb:64,packages:'[]'};
 const staticRow={...p,id:staticProject,name:'Synthetic static fixture',slug:'migration-fixture-static',runtime:'static',execution_mode:'static'};
+const dockerStatic={...p,id:randomUUID(),user_id:member,name:'Synthetic Docker static fixture',slug:'migration-fixture-docker-static',runtime:'static'};
 await db.insert(users).values([
  {id:owner,username:'migration_owner',email:'migration-owner@example.test',...profile},
  {id:member,username:'migration_member',email:'migration-member@example.test',...profile},
 ]);
-await db.insert(projects).values([p,staticRow]);
+await db.insert(projects).values([p,staticRow,dockerStatic]);
 await db.insert(project_members).values({project_id:project,user_id:member,permissions:{files:true,terminal:false}});
 await sql`insert into microsoft_identities(tenant_id,object_id,user_id) values(${randomUUID()},${randomUUID()},${owner})`;
 await sql`insert into platform_settings(key,value) values('migration-fixture','preserved') on conflict(key) do update set value=excluded.value`;
-for(const row of [p,staticRow]){
+for(const row of [p,staticRow,dockerStatic]){
  await storage({op:'allocate',id:row.id,size:64});
  await storage({op:'write',id:row.id,path:row.runtime==='php'?'index.php':'index.html',content:'synthetic-project-content-'+row.id});
  await db.insert(domains).values({id:randomUUID(),project_id:row.id,hostname:row.slug+'.zawertun.com',verified:true});
 }
 await createRuntime(p);
 await setupSftp(p,process.env.ZSTI_FIXTURE_PUBLIC_KEY);
+await createRuntime(dockerStatic);
+await setupSftp(dockerStatic,process.env.ZSTI_FIXTURE_PUBLIC_KEY_B);
 const dbName='p'+project.replaceAll('-','').slice(0,12)+'xfixture';
 const dbPassword=randomBytes(24).toString('hex');
 await maria.query('CREATE DATABASE ??',[dbName]);
@@ -91,15 +97,19 @@ p.write_text(json.dumps(data,sort_keys=True))
 PY
 find data/projects -type f ! -path '*/lost+found/*' -exec sha256sum {} + | sort > "$fixture_dir/source-files.sha256"
 volumes=$(docker volume ls --format '{{.Name}}' --filter name=zh-sshkeys-)
+[[ $(wc -w <<< "$volumes") == 2 ]]
+install -d -m 700 "$fixture_dir/source-hostkeys"
 for volume in $volumes; do
   directory=$(docker volume inspect --format '{{.Mountpoint}}' "$volume")
   for attempt in {1..30}; do
     [[ -s "$directory/ssh_host_ed25519_key" ]] && break
     sleep 1
   done
-  sha256sum "$directory/ssh_host_ed25519_key" | cut -d ' ' -f 1 >> "$fixture_dir/source-hostkeys.sha256"
-  cp "$directory/ssh_host_ed25519_key.pub" "$fixture_dir/source-hostkey.pub"
+  printf '%s %s\n' "$volume" "$(sha256sum "$directory/ssh_host_ed25519_key" | cut -d ' ' -f 1)" >> "$fixture_dir/source-hostkeys.sha256"
+  cp "$directory/ssh_host_ed25519_key.pub" "$fixture_dir/source-hostkeys/$volume.pub"
 done
+sort -o "$fixture_dir/source-hostkeys.sha256" "$fixture_dir/source-hostkeys.sha256"
+[[ $(cut -d ' ' -f 2 "$fixture_dir/source-hostkeys.sha256" | sort -u | wc -l) == 2 ]]
 # Interrupt immediately after the first real freeze. The EXIT trap must thaw and resume the source.
 install -d -m 700 "$fixture_dir/freeze-tools"
 cat > "$fixture_dir/freeze-tools/fsfreeze" <<'FREEZE'
@@ -117,7 +127,8 @@ else
 fi
 FREEZE
 chmod 700 "$fixture_dir/freeze-tools/fsfreeze"
-if PATH="$fixture_dir/freeze-tools:$PATH" ZSTI_REAL_FSFREEZE="$(command -v fsfreeze)" \
+real_fsfreeze=$(command -v fsfreeze)
+if PATH="$fixture_dir/freeze-tools:$PATH" ZSTI_REAL_FSFREEZE="$real_fsfreeze" \
   ZSTI_FREEZE_EVIDENCE="$fixture_dir" ZAWERTUN_MIGRATION_DIR="$fixture_dir/interrupted" \
   bash scripts/backup.sh --migration; then
   echo 'Interrupted backup unexpectedly succeeded.' >&2
@@ -126,7 +137,7 @@ fi
 [[ -f "$fixture_dir/frozen" && -f "$fixture_dir/thawed" ]]
 timeout 10 touch "$(find data/projects -mindepth 1 -maxdepth 1 -type d | head -1)/.unfreeze-check"
 find data/projects -name .unfreeze-check -delete
-[[ $(docker ps --filter label=zawertun.project --format '{{.ID}}' | wc -l) == 2 ]]
+[[ $(docker ps --filter label=zawertun.project --format '{{.ID}}' | wc -l) == 4 ]]
 curl --insecure --silent --show-error --fail --retry 20 --retry-all-errors --retry-delay 1 \
   https://localhost:8443/api/health >/dev/null
 printf '%s\n' 'PASS interrupted migration thaws filesystems and resumes source services'
@@ -146,7 +157,7 @@ printf '%s\n' 'PASS interrupted migration thaws filesystems and resumes source s
   fi
   grep -Fq 'preserve the host disk reserve' "$fixture_dir/disk-reserve.log"
   [[ -z $(find "$small_mount" -mindepth 1 -maxdepth 1 -name '.partial-*' -print -quit) ]]
-  [[ $(docker ps --filter label=zawertun.project --format '{{.ID}}' | wc -l) == 2 ]]
+  [[ $(docker ps --filter label=zawertun.project --format '{{.ID}}' | wc -l) == 4 ]]
   curl --insecure --silent --show-error --fail --retry 20 --retry-all-errors --retry-delay 1 \
     https://localhost:8443/api/health >/dev/null
 )
@@ -191,8 +202,9 @@ cmp "$fixture_dir/source-records.json" "$fixture_dir/restored-records.json"
 sha256sum -c "$fixture_dir/source-files.sha256"
 for volume in $volumes; do
   directory=$(docker volume inspect --format '{{.Mountpoint}}' "$volume")
-  sha256sum "$directory/ssh_host_ed25519_key" | cut -d ' ' -f 1 >> "$fixture_dir/restored-hostkeys.sha256"
+  printf '%s %s\n' "$volume" "$(sha256sum "$directory/ssh_host_ed25519_key" | cut -d ' ' -f 1)" >> "$fixture_dir/restored-hostkeys.sha256"
 done
+sort -o "$fixture_dir/restored-hostkeys.sha256" "$fixture_dir/restored-hostkeys.sha256"
 cmp "$fixture_dir/source-hostkeys.sha256" "$fixture_dir/restored-hostkeys.sha256"
 cmp "$fixture_dir/source-data/platform-secrets/microsoft-client-secret" data/platform-secrets/microsoft-client-secret
 cmp "$fixture_dir/source.env" .env
@@ -220,20 +232,48 @@ try{
 }
 JS
 docker compose up -d --wait --wait-timeout 180
-sftp_port=$(docker compose exec -T postgres psql -X -At -U zawertun -d zawertun -c "select sftp_port from projects where execution_mode='docker' limit 1")
-[[ "$sftp_port" =~ ^[0-9]+$ ]]
-printf '[127.0.0.1]:%s %s\n' "$sftp_port" "$(cat "$fixture_dir/source-hostkey.pub")" > "$fixture_dir/known_hosts"
-for attempt in {1..15}; do
-  if sftp -q -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$fixture_dir/known_hosts" \
-    -i "$fixture_dir/client-key" -P "$sftp_port" -b - project@127.0.0.1 > "$fixture_dir/sftp-restore.log" 2>&1 <<SFTP
-get /files/index.php $fixture_dir/restored-sftp.php
-SFTP
-  then break; fi
-  sleep 1
+for kind in php static docker-static; do
+  project_slug=migration-fixture-$kind
+  project_id=$(docker compose exec -T postgres psql -X -At -U zawertun -d zawertun \
+    -c "select id from projects where slug='$project_slug'")
+  if [[ $kind == php ]]; then entry=index.php; else entry=index.html; fi
+  curl --silent --show-error --fail --max-time 10 --retry 20 --retry-all-errors --retry-delay 1 \
+    -H "Host: $project_slug.zawertun.com" http://127.0.0.1/ > "$fixture_dir/restored-http-$kind"
+  cmp "$fixture_dir/restored-http-$kind" "data/projects/$project_id/$entry"
+  printf 'PASS restored %s HTTP routing serves the original project content\n' "$kind"
 done
-[[ -f "$fixture_dir/restored-sftp.php" ]]
-cmp "$fixture_dir/restored-sftp.php" data/projects/*/index.php
-printf '%s\n' 'PASS restored SFTP authenticates with the original user and host keys'
+for kind in php docker-static; do
+  project_slug=migration-fixture-$kind
+  read -r project_id sftp_port < <(docker compose exec -T postgres psql -X -At -F ' ' -U zawertun -d zawertun \
+    -c "select id,sftp_port from projects where slug='$project_slug'")
+  [[ "$sftp_port" =~ ^[0-9]+$ ]]
+  if [[ $kind == php ]]; then
+    key="$fixture_dir/client-key"; wrong_key="$fixture_dir/client-key-b"; entry=index.php
+  else
+    key="$fixture_dir/client-key-b"; wrong_key="$fixture_dir/client-key"; entry=index.html
+  fi
+  hostkey="$fixture_dir/source-hostkeys/zh-sshkeys-$project_id.pub"
+  printf '[127.0.0.1]:%s %s\n' "$sftp_port" "$(cat "$hostkey")" > "$fixture_dir/known_hosts"
+  sftp_args=(-q -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes
+    -o "UserKnownHostsFile=$fixture_dir/known_hosts" -P "$sftp_port" -b - project@127.0.0.1)
+  for attempt in {1..15}; do
+    if sftp -i "$key" "${sftp_args[@]}" > "$fixture_dir/sftp-$kind.log" 2>&1 <<SFTP
+get /files/$entry $fixture_dir/restored-sftp-$kind
+SFTP
+    then break; fi
+    sleep 1
+  done
+  [[ -f "$fixture_dir/restored-sftp-$kind" ]]
+  cmp "$fixture_dir/restored-sftp-$kind" "data/projects/$project_id/$entry"
+  if sftp -i "$wrong_key" "${sftp_args[@]}" > "$fixture_dir/foreign-key-$kind.log" 2>&1 <<'SFTP'
+pwd
+SFTP
+  then
+    echo 'SFTP accepted the other account client key.' >&2
+    exit 1
+  fi
+  printf 'PASS restored %s SFTP preserves user/host keys and denies the other account key\n' "$kind"
+done
 for username in migration_owner migration_member; do
   ZSTI_FIXTURE_USERNAME="$username" python3 - "$fixture_dir/login.json" <<'PYLOGIN'
 import json,os,pathlib,sys

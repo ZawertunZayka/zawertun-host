@@ -189,7 +189,16 @@ def check_entries(archive_path, top, predicate):
                 continue
             if not name.startswith(top + '/') or not member.isreg() or member.linkname:
                 raise ValueError(f'Unexpected member type in {archive_path.name}')
-            if not predicate(name[len(top) + 1:], member.size):
+            relative = name[len(top) + 1:]
+            if predicate is is_archived and ARCHIVE_MARKER.fullmatch(relative) and member.size:
+                if member.size > 512:
+                    raise ValueError(f'Unexpected member name or size in {archive_path.name}')
+                handle = archive.extractfile(member)
+                data = handle.read(513) if handle else b''
+                accepted = is_archived(relative, member.size, data)
+            else:
+                accepted = predicate(relative, member.size)
+            if not accepted:
                 raise ValueError(f'Unexpected member name or size in {archive_path.name}')
     if top not in seen:
         raise ValueError(f'Missing top directory in {archive_path.name}')
@@ -203,12 +212,42 @@ def is_image(name, size):
     return bool(IMAGE.fullmatch(name) and image_size(size))
 
 
-def is_archived(name, size):
-    return is_image(name, size) or bool(ARCHIVE_MARKER.fullmatch(name) and size == 0)
+def is_archived(name, size, data=None):
+    if is_image(name, size):
+        return True
+    if not ARCHIVE_MARKER.fullmatch(name):
+        return False
+    if size == 0:
+        return True  # Legacy marker created before owner archive accounting.
+    if data is None or len(data) != size or size > 512:
+        return False
+    try:
+        value = json.loads(data)
+        owner = value['owner']
+        allocated = value['bytes']
+        return (set(value) == {'owner', 'bytes'} and isinstance(owner, str)
+                and re.fullmatch(UUID, owner) is not None
+                and isinstance(allocated, int) and not isinstance(allocated, bool)
+                and allocated >= 0)
+    except (UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError):
+        return False
 
 
 def is_key(name, size):
     return name in KEY_FILES and 0 < size <= 65536
+
+
+def check_sftp_mounts(identifier, mounts):
+    if not re.fullmatch(UUID, identifier) or not isinstance(mounts, list):
+        raise ValueError('Invalid source SFTP mount inventory')
+    if len(mounts) != 2 or not all(isinstance(mount, dict) for mount in mounts):
+        raise ValueError('Source SFTP has unexpected mounts requiring operator review')
+    keys = [mount for mount in mounts if mount.get('Destination') == '/keys']
+    files = [mount for mount in mounts if mount.get('Destination') == '/srv/files']
+    if len(keys) != 1 or keys[0].get('Type') != 'volume' or keys[0].get('Name') != 'zh-sshkeys-' + identifier:
+        raise ValueError('Source SFTP uses unexpected host-key storage; repair per-project keys before migration')
+    if len(files) != 1 or files[0].get('Type') != 'bind' or files[0].get('RW') is not True or files[0].get('Source') != '/opt/zawertun-host/data/projects/' + identifier:
+        raise ValueError('Source SFTP file mount does not match its saved project')
 
 
 def configured_secret(root):
@@ -456,14 +495,16 @@ def runtime_manifest(root, images_dir):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('verify', 'check-content', 'check-capacity', 'write-artifact', 'manifest', 'running', 'capture-secrets', 'restore-secrets'))
+    parser.add_argument('action', choices=('verify', 'check-content', 'check-capacity', 'check-sftp-mounts', 'write-artifact', 'manifest', 'running', 'capture-secrets', 'restore-secrets'))
     parser.add_argument('snapshot', type=pathlib.Path)
     parser.add_argument('--images', type=pathlib.Path)
     parser.add_argument('--installation', type=pathlib.Path)
     parser.add_argument('--system-root', type=pathlib.Path, default=pathlib.Path('/'))
     args = parser.parse_args()
     try:
-        if args.action == 'write-artifact':
+        if args.action == 'check-sftp-mounts':
+            check_sftp_mounts(str(args.snapshot), json.loads(sys.stdin.buffer.read(MIB)))
+        elif args.action == 'write-artifact':
             write_backup_artifact(args.snapshot, sys.stdin.buffer)
         elif args.action == 'verify':
             verify(args.snapshot)

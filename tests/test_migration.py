@@ -116,6 +116,32 @@ class MigrationSnapshotTest(unittest.TestCase):
         with patch.object(migration.shutil, 'disk_usage', return_value=usage):
             migration.check_restore_capacity(self.snapshot, self.images.parent)
 
+    def test_owner_archive_marker_has_a_bounded_exact_json_schema(self):
+        archived = self.images.parent / 'archived'
+        archived.mkdir()
+        marker = archived / (PROJECT + '.retired')
+        marker.write_text(json.dumps({'owner': PROJECT, 'bytes': 64 * migration.MIB}))
+        subprocess.run(['tar', '-czf', str(self.snapshot / 'archived.tar.gz'),
+                        '-C', str(archived.parent), 'archived'], check=True)
+        self.checksum()
+        migration.verify(self.snapshot)
+        marker.write_text(json.dumps({'owner': PROJECT, 'bytes': 64 * migration.MIB, 'extra': True}))
+        subprocess.run(['tar', '-czf', str(self.snapshot / 'archived.tar.gz'),
+                        '-C', str(archived.parent), 'archived'], check=True)
+        self.checksum()
+        with self.assertRaisesRegex(ValueError, 'Unexpected member name or size'):
+            migration.verify(self.snapshot)
+
+    def test_oversized_owner_archive_marker_is_rejected(self):
+        archived = self.images.parent / 'archived'
+        archived.mkdir()
+        (archived / (PROJECT + '.retired')).write_bytes(b'{' + b' ' * 600 + b'}')
+        subprocess.run(['tar', '-czf', str(self.snapshot / 'archived.tar.gz'),
+                        '-C', str(archived.parent), 'archived'], check=True)
+        self.checksum()
+        with self.assertRaisesRegex(ValueError, 'Unexpected member name or size'):
+            migration.verify(self.snapshot)
+
     def test_backup_writer_preserves_the_disk_reserve_between_chunks(self):
         target = self.images.parent / 'bounded-output.gz'
         first = b'a' * migration.MIB
@@ -156,6 +182,24 @@ class MigrationSnapshotTest(unittest.TestCase):
         self.checksum()
         with self.assertRaisesRegex(ValueError, 'Existing SFTP host keys'):
             migration.verify(self.snapshot)
+
+    def test_sftp_mounts_require_the_actual_project_key_volume(self):
+        mounts = [
+            {'Type': 'volume', 'Name': 'zh-sshkeys-' + PROJECT, 'Destination': '/keys'},
+            {'Type': 'bind', 'Source': '/opt/zawertun-host/data/projects/' + PROJECT, 'Destination': '/srv/files', 'RW': True},
+        ]
+        migration.check_sftp_mounts(PROJECT, mounts)
+        mounts[0]['Name'] = 'undefined'
+        with self.assertRaisesRegex(ValueError, 'unexpected host-key storage'):
+            migration.check_sftp_mounts(PROJECT, mounts)
+
+    def test_sftp_mounts_reject_another_project_image(self):
+        mounts = [
+            {'Type': 'volume', 'Name': 'zh-sshkeys-' + PROJECT, 'Destination': '/keys'},
+            {'Type': 'bind', 'Source': '/opt/zawertun-host/data/projects/foreign', 'Destination': '/srv/files', 'RW': True},
+        ]
+        with self.assertRaisesRegex(ValueError, 'does not match its saved project'):
+            migration.check_sftp_mounts(PROJECT, mounts)
 
     def test_empty_sftp_keys_block_migration(self):
         (self.keys / 'ssh_host_ed25519_key').write_bytes(b'')
