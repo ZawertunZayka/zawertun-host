@@ -19,6 +19,24 @@ const requestSchema=z.object({
 });
 
 type LinkProof={userId:string;passwordDigest:string};
+function safeMicrosoftFailure(error:unknown){
+ const value=error&&typeof error==='object'?error as Record<string,unknown>:{};
+ const message=typeof value.message==='string'?value.message:'';
+ const stages:Record<string,string>={
+  'School membership required':'school_member_claim_rejected',
+  'School tenant required':'school_tenant_claim_rejected',
+  'External identities are unavailable':'guest_identity_rejected',
+  'Student group membership required':'student_group_rejected',
+ };
+ const safeCode=(entry:unknown)=>typeof entry==='string'&&/^[A-Za-z0-9._-]{1,64}$/.test(entry)?entry:undefined;
+ return {
+  stage:stages[message]??'oidc_exchange_or_token_verification',
+  errorType:safeCode(value.name),
+  code:safeCode(value.code),
+  providerError:safeCode(value.error),
+  httpStatus:typeof value.status==='number'&&Number.isInteger(value.status)?value.status:undefined,
+ };
+}
 export type IdentityProvider={
  authorize(flow:OidcFlow):Promise<URL>;
  identify(callback:URL,flow:OidcFlow):Promise<SchoolIdentity>;
@@ -113,8 +131,8 @@ export function registerMicrosoftAuth(app:FastifyInstance,settings:MicrosoftConf
   let identity:SchoolIdentity;
   try{
    identity=await provider.identify(callback,{state,verifier:attempt.verifier,nonce:attempt.nonce});
-  }catch{
-   req.log.warn('Microsoft authorization could not be verified');
+  }catch(error){
+   req.log.warn(safeMicrosoftFailure(error),'Microsoft authorization could not be verified');
    return redirect('denied');
   }
   const token=randomBytes(32).toString('hex');
