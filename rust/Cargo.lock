@@ -1075,6 +1075,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "zawertun-project-lifecycle"
+version = "0.1.0"
+dependencies = [
+ "uuid",
+]
+
+[[package]]
 name = "zawertun-resource-policy"
 version = "0.1.0"
 
