@@ -1,7 +1,7 @@
 [Unit]
 Description=Daily Zawertun Host backup
-After=docker.service
-Wants=docker.service
+After=docker.service zawertun-host.service
+Wants=docker.service zawertun-host.service
 
 [Service]
 Type=oneshot

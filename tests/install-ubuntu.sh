@@ -6,6 +6,8 @@ guard=$root/infra/ubuntu/network-guard.sh
 compose_override=$root/infra/ubuntu/compose.override.yaml
 storage_unit=$root/infra/ubuntu/zawertun-storage.service
 host_guard_unit=$root/infra/ubuntu/zawertun-host-guard.service
+host_unit=$root/infra/ubuntu/zawertun-host.service
+backup_unit=$root/infra/systemd/zawertun-backup.service
 temporary=$(mktemp -d)
 trap 'python3 -c "import shutil,sys;shutil.rmtree(sys.argv[1],ignore_errors=True)" "$temporary"' EXIT
 
@@ -16,6 +18,8 @@ grep -Fq -- '--resolve localhost:8443:127.0.0.1 --insecure https://localhost:844
 ! grep -Fq 'ExecStartPre=' "$storage_unit"
 grep -Fq 'CapabilityBoundingSet=CAP_NET_ADMIN' "$host_guard_unit"
 grep -Fq 'AmbientCapabilities=CAP_NET_ADMIN' "$host_guard_unit"
+grep -Fq 'ExecStart=/usr/bin/docker compose up -d --wait --wait-timeout 180' "$host_unit"
+grep -Fq 'After=docker.service zawertun-host.service' "$backup_unit"
 grep -Fq 'apparmor=docker-default' "$compose_override"
 ! grep -Fq 'no-new-privileges:true' "$compose_override"
 python3 - "$installer" <<'PY'
