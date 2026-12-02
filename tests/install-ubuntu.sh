@@ -31,6 +31,9 @@ assert prepare.index('install -d -m 700 backups/system') < prepare.index('mktemp
 PY
 grep -Fq '"tunnel", "--metrics", "0.0.0.0:20241"' "$root/docker-compose.yml"
 grep -Fq '"127.0.0.1:20241:20241"' "$root/docker-compose.yml"
+grep -Fq 'POSTGRES_HOST_AUTH_METHOD: scram-sha-256' "$root/docker-compose.yml"
+grep -Fq 'MARIADB_ROOT_PASSWORD' "$root/docker-compose.yml"
+grep -Fq 'information_schema.ENGINES' "$root/docker-compose.yml"
 if grep -Eq '"(0\.0\.0\.0|\[::\]):20241:20241"' "$root/docker-compose.yml"; then
   echo 'Cloudflare metrics must not be published on a public interface.' >&2
   exit 1

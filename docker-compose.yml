@@ -15,6 +15,7 @@ services:
       POSTGRES_DB: zawertun
       POSTGRES_USER: zawertun
       POSTGRES_PASSWORD: ${PG_PASSWORD:?generate .env}
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
     volumes: ["postgres:/var/lib/postgresql/data"]
     networks: [control]
     mem_limit: 256m
@@ -52,7 +53,7 @@ services:
     pids_limit: 100
     command: ["--innodb-buffer-pool-size=96M", "--max-connections=50", "--performance-schema=OFF", "--skip-name-resolve", "--local-infile=0", "--max-allowed-packet=20M"]
     healthcheck:
-      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MARIADB_ROOT_PASSWORD\" mariadb --protocol=socket -uroot --batch --skip-column-names -e \"SELECT 1 FROM information_schema.ENGINES WHERE engine='innodb' AND support IN ('YES','DEFAULT','ENABLED')\" >/dev/null"]
       interval: 10s
       timeout: 5s
       retries: 15
