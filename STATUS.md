@@ -2,6 +2,15 @@
 
 Stan prac na 2 grudnia 2026, gałąź `production-ready`.
 
+## Aktualizacja Entra i konta administratora — 2 grudnia 2026
+
+- Na działającym `host.zawertun.com` aktywna jest rejestracja Microsoft Entra, a publiczny panel zwraca HTTP 200. Sekret aplikacji został zastąpiony i test token endpointu Entra zwrócił HTTP 200. Jego aktualną wartość należy później ponownie obrócić, ponieważ została przesłana w rozmowie.
+- Właściciel potwierdził konto `szk_1b1091c892bd9c32f2a3`; przypisano mu rolę `admin` i zapisano zmianę w dzienniku audytu. TOTP nie jest jeszcze skonfigurowane.
+- Administrator logujący się przez Microsoft najpierw trafia do 10-minutowej sesji oczekującej. Backend nie udostępnia panelu przed poprawnym kodem TOTP. Pierwsze wejście wyświetla klucz rejestracyjny, zapisany szyfrowany w bazie; następne wejścia wymagają kodu z aplikacji.
+- Nowy przepływ został wdrożony po przejściu TypeScript check, builda frontendu, testów OIDC/TOTP (22/22), testów frontendu (14/14) i integracji callbacku + administratora + MFA na odizolowanym PostgreSQL (1/1). Tymczasowy kontener i sieć testowa zostały usunięte.
+- Backend i Caddy działają; backend jest healthy, strona publiczna zwraca HTTP 200, a tryb rejestracji publicznej pozostaje wyłączony. Nadal trzeba potwierdzić rzeczywiste logowanie szkolnym kontem. Ostatnie wcześniej zebrane próby callbacku kończyły się odmową; po włączeniu bezpiecznej diagnostyki nowej próby jeszcze nie było.
+- Wdrożenie znajduje się w commicie `52bf483` (gałąź `production-ready`). Kopia poprzednich źródeł i tagi obrazów sprzed aktualizacji zapisane są w katalogu `/root` z prawami root-only.
+
 ## Odbiór na serwerze Ubuntu 26.04 — 2 grudnia 2026
 
 - Po zgodzie operatora zatrzymano i usunięto poprzednią instalację Zawertun Host oraz Telegram Content Manager wraz z aktywnymi danymi. System operacyjny, SSH, reguły sieciowe administratora, DNS i domena pozostały nietknięte. Przed usunięciem zapisano kopie w `/root/zawertun-predeploy-20261202T1425Z`; pozostają one wyłącznie do awaryjnego rollbacku.
