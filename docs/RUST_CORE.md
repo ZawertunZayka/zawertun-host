@@ -49,4 +49,4 @@ cd apps/backend
 ZAWERTUN_RUST_STATIC_TEST_BIN="$(pwd)/../../rust/target/debug/zawertun-static-service" node --import tsx --test test/staticRust.integration.ts
 ```
 
-Serwer ogranicza cztery aktywne strumienie i 32 oczekujące operacje z limitem jednej sekundy. Liczba połączeń przed pełnym odczytaniem HTTP headers oraz ograniczenie czasu wolnych strumieni wymagają dodatkowej ochrony i testów DoS przed użyciem produkcyjnym. Nie podłączono runtime inspector ani ledger do zarządzania kontenerami; wszystkie zmiany uruchamiania i usypiania PHP pozostają w toku.
+Serwer ogranicza cztery aktywne strumienie i 32 oczekujące operacje z limitem jednej sekundy, 384 przyjęte połączenia, nagłówki do 16 KiB oraz całkowity czas połączenia do 15 sekund. Testy na prywatnych socketach obejmują powolne nagłówki, nieczytane pliki oraz anulowanie zawieszonego handlera. Testy długotrwałego DoS i współpracy z rzeczywistym proxy nadal są wymagane. Nie podłączono runtime inspector ani ledger do zarządzania kontenerami; wszystkie zmiany uruchamiania i usypiania PHP pozostają w toku.

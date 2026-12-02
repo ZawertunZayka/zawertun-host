@@ -4,9 +4,11 @@
 
 - Dodano domyślnie wyłączony wybór Rust static reader przez prywatny Unix socket, zachowując istniejące kontrole dostępu i tryb rollbacku do Python.
 - Dodano bounded kolejkę odczytu, kontrolę zamontowanego ext4, test odmowy niezamontowanych katalogów, healthcheck oraz fixture test rzeczywistego procesu Rust z backendem.
+- Ograniczono liczbę połączeń Unix, wielkość nagłówków i całkowity czas sesji statycznej; testy obejmują powolne i nieczytane połączenia.
 - Dodano eksperymentalny read-only Rust/Bollard runtime inspector i testy etykiet/właściciela, a także atomowy ledger dla RAM/CPU i cgroups v2/PSI. Komponenty nie sterują produkcyjnym Dockerem.
 - Dodano eksperymentalną maszynę stanów dla ręcznego zatrzymania, uśpienia i sesji HTTP/terminal/SFTP; integracja z rzeczywistym Dockerem i trwałym stanem pozostaje niewykonana.
 - Wykonano dwa syntetyczne porównania 300 klientów w scope 4 CPU/13 GiB. Rust nadal odrzucał część szczytowej fali; wyniki i ograniczenia są w `docs/test-results/static-scope-300-2026-12-02.md`.
+- Wykonano krótki 60 000-request soak Rust static; wykryto oraz zaktualizowano `url` 2.5.8 do 2.5.9 po zgłoszeniu RUSTSEC-2026-0592.
 
 ## Rust core — eksperyment, 2 grudnia 2026
 
