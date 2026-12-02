@@ -150,10 +150,11 @@ export async function routes(app:FastifyInstance){
   if(await applyStaticProjectAction(p,action,{updateStatus:async status=>{await db.update(projects).set({status}).where(eq(projects.id,p.id));},reloadProxy})){await audit(req.user.id,`project.${action}:${p.id}`);return {ok:true};}
   const c=docker.getContainer(cname(p.id));const state=await inspect(p.id);
   if(action!=='stop'&&!state?.State.Running)await runningSlot();
-  if(action==='stop'){await stopNet2Ftp(p.id);if(state?.State.Running)await c.stop({t:5});await stopSftp(p.id);}
+  let proxyChanged=false;
+  if(action==='stop'){proxyChanged=await stopNet2Ftp(p.id);if(state?.State.Running)await c.stop({t:5});await stopSftp(p.id);}
   else if(action==='start'){if(!state?.State.Running)await c.start();await docker.getContainer('zh-sftp-'+p.id).start().catch((e:any)=>{if(![304,404].includes(e.statusCode))throw e});}
   else {await c.restart({t:5});await docker.getContainer('zh-sftp-'+p.id).start().catch((e:any)=>{if(![304,404].includes(e.statusCode))throw e});}
-  await db.update(projects).set({status:action==='stop'?'stopped':'running'}).where(eq(projects.id,p.id));if(action==='stop')await reloadProxy();await audit(req.user.id,`project.${action}:${p.id}`);return {ok:true};
+  await db.update(projects).set({status:action==='stop'?'stopped':'running'}).where(eq(projects.id,p.id));if(proxyChanged)await reloadProxy();await audit(req.user.id,`project.${action}:${p.id}`);return {ok:true};
  }));
  app.delete('/api/projects/:id',async(req:any)=>exclusive(async()=>{
   const p=await ownedForManagement(req);await db.update(projects).set({status:'deleting'}).where(eq(projects.id,p.id));await reloadProxy();

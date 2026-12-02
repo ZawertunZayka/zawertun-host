@@ -72,8 +72,12 @@ async function removeSecret(id:string){
  await unlink(file).catch(()=>{});await rmdir(`${secretRoot}/${id}`).catch(()=>{});
 }
 
-export async function stopNet2Ftp(projectId:string):Promise<void>{
+export async function stopNet2Ftp(projectId:string):Promise<boolean>{
  const id=projectId,n=names(id);
+ const [app,gateway]=await Promise.all([containerIfPresent(n.app),containerIfPresent(n.gateway)]);
+ const proxyChanged=app?.State?.Running===true&&gateway?.State?.Running===true&&
+  app.Config?.Labels?.['zawertun.project']===id&&app.Config?.Labels?.['zawertun.net2ftp']==='app'&&
+  gateway.Config?.Labels?.['zawertun.project']===id&&gateway.Config?.Labels?.['zawertun.net2ftp']==='gateway';
  await disconnectCaddyFromNetwork(`zh-n2f-in-${id}`);
  await removeContainer(n.gateway,id,'gateway');await removeContainer(n.app,id,'app');await removeContainer(n.sftp,id,'sftp');
  for(const networkName of [`zh-n2f-${id}`,`zh-n2f-in-${id}`]){
@@ -85,6 +89,7 @@ export async function stopNet2Ftp(projectId:string):Promise<void>{
   if(info&&info.Labels?.['zawertun.project']===id)await volume.remove();
  }
  await removeSecret(id);
+ return proxyChanged;
 }
 
 export function net2FtpAvailable(project:any):boolean{return project?.runtime==='php'&&project?.execution_mode==='docker'&&project?.status==='running';}
