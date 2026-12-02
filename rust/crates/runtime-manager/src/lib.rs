@@ -4,6 +4,8 @@
 //! never be exposed to tenants. The caller must enforce project access and
 //! provide the owner's independently verified UUID. Docker state is advisory;
 //! it must not be used by itself as authorization or a resource reservation.
+pub mod writer_lock;
+
 use std::{sync::Arc, time::Duration};
 
 use axum::{
