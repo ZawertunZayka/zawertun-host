@@ -85,6 +85,7 @@ export PATH="$temporary/bin:$PATH"
 export ZAWERTUN_FIREWALL_TRACE="$temporary/firewall.log"
 "$guard" install-pre-docker
 grep -Fq 'iptables -w -I INPUT 1 -i zh+ -m comment --comment zawertun-project-host-deny -j DROP' "$ZAWERTUN_FIREWALL_TRACE"
+grep -Fq 'iptables -w -I INPUT 1 -i zh+ -m conntrack --ctstate ESTABLISHED,RELATED -m comment --comment zawertun-project-host-established -j ACCEPT' "$ZAWERTUN_FIREWALL_TRACE"
 if grep -Fq 'DOCKER-USER' "$ZAWERTUN_FIREWALL_TRACE"; then
   echo 'Pre-Docker guard must not depend on chains Docker has not created.' >&2
   exit 1
@@ -100,6 +101,12 @@ while IFS= read -r rule; do
 done < "$ZAWERTUN_FIREWALL_TRACE"
 for protocol in iptables ip6tables; do
   grep -Fq "$protocol -w -I INPUT 1 -i zh+" "$ZAWERTUN_FIREWALL_TRACE"
+  drop_line=$(grep -nF "$protocol -w -I INPUT 1 -i zh+ -m comment --comment zawertun-project-host-deny -j DROP" "$ZAWERTUN_FIREWALL_TRACE" | cut -d: -f1)
+  established_line=$(grep -nF "$protocol -w -I INPUT 1 -i zh+ -m conntrack --ctstate ESTABLISHED,RELATED -m comment --comment zawertun-project-host-established -j ACCEPT" "$ZAWERTUN_FIREWALL_TRACE" | cut -d: -f1)
+  if (( established_line <= drop_line )); then
+    echo "Established host replies must be inserted after the container-to-host deny for $protocol." >&2
+    exit 1
+  fi
   grep -Fq "$protocol -w -I DOCKER-USER 1 -j ZAWERTUN-ISOLATION" "$ZAWERTUN_FIREWALL_TRACE"
 done
 echo 'PASS Ubuntu clean-host installer plan, release gates, and firewall ordering without host mutation.'
