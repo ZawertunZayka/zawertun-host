@@ -106,7 +106,7 @@ jobs:
             export AUTH_MODE=microsoft
             export MICROSOFT_CLIENT_ID=11111111-2222-4333-8444-555555555555
             export MICROSOFT_TENANT_ID=22222222-3333-4444-8555-666666666666
-            export MICROSOFT_REDIRECT_URI=https://host.zawertun.com/api/auth/microsoft/callback
+            export MICROSOFT_REDIRECT_URI=https://www.zawertun.com/api/auth/microsoft/callback
             export MICROSOFT_CLIENT_SECRET=local-test-provider-secret-only
           fi
           if [ "$FIXTURE" = schoolEmail ]; then

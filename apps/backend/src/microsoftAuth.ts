@@ -7,7 +7,7 @@ import {config} from './config.js';
 import {fail,hashToken,sessionCookie,sessionCookieOptions} from './authTokens.js';
 import {loginIdentifier} from './security.js';
 import {microsoftOidc,type OidcFlow,type SchoolIdentity} from './microsoftOidc.js';
-import {microsoftCallbackPath,type MicrosoftConfig} from './schoolAuthConfig.js';
+import {microsoftCallbackPath,schoolUsernameFromEmail,type MicrosoftConfig} from './schoolAuthConfig.js';
 import {base32,matchingStep} from './totp.js';
 
 const browserCookie='__Host-zh-oidc';
@@ -81,7 +81,12 @@ async function provisionSchoolSession(identity:SchoolIdentity,link:LinkProof|nul
    const [{count}]=await tx`select count(*)::int as count from users`;
    if(count>=config.MAX_USERS)throw fail(409,'SCHOOL_CAPACITY_REACHED');
    userId=randomUUID();
-   const username='szk_'+hashToken(tenantId+':'+objectId).slice(0,20);
+   const baseUsername=schoolUsernameFromEmail(identity.preferredUsername)??('Szk_'+hashToken(tenantId+':'+objectId).slice(0,20));
+   await tx`select pg_advisory_xact_lock(hashtextextended(${'school-username:'+baseUsername},0))`;
+   const [nameTaken]=await tx`select id from users where username=${baseUsername}`;
+   const username=nameTaken
+    ?`${baseUsername.slice(0,17)}_${hashToken(tenantId+':'+objectId).slice(0,6)}`
+    :baseUsername;
    // Reserve a non-deliverable local identifier. Entra claims never assert email ownership.
    const email=`${objectId}@${tenantId}.entra.invalid`;
    await tx`insert into users(id,username,email,password_hash,email_verified,max_projects)

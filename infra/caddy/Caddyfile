@@ -2,10 +2,28 @@
  admin off
  auto_https disable_redirects
 }
-http://zawertun.com {
- redir https://help.zawertun.com{uri} permanent
+http://host.zawertun.com {
+ redir https://www.zawertun.com{uri} permanent
 }
-https://localhost:8443 {
+http://panel-internal {
+ redir https://www.zawertun.com{uri} permanent
+}
+http://zawertun.com {
+ redir https://www.zawertun.com{uri} permanent
+}
+http://www.zawertun.com {
+ @insecure header X-Forwarded-Proto http
+ redir @insecure https://www.zawertun.com{uri} permanent
+ handle /api/* {
+  reverse_proxy backend:3000
+ }
+ handle {
+  root * /srv/frontend
+  try_files {path} /index.html
+  file_server
+ }
+}
+https://localhost:8443, https://www.zawertun.com:8443 {
  tls internal
  handle /api/* {
   reverse_proxy backend:3000

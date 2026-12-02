@@ -3,7 +3,7 @@ import {z} from 'zod';
 import {isSchoolEmail,type MicrosoftConfig} from './schoolAuthConfig.js';
 
 export const microsoftIssuer=(tenantId:string)=>`https://login.microsoftonline.com/${tenantId}/v2.0`;
-export type SchoolIdentity={tenantId:string;objectId:string};
+export type SchoolIdentity={tenantId:string;objectId:string;preferredUsername:string};
 export type OidcFlow={state:string;verifier:string;nonce:string};
 const guid=z.guid().transform(value=>value.toLowerCase());
 const claimsSchema=z.object({
@@ -19,11 +19,11 @@ const claimsSchema=z.object({
 export function schoolIdentity(claims:unknown,settings:Pick<MicrosoftConfig,'tenantId'|'groupId'>):SchoolIdentity{
  const subject=claimsSchema.safeParse(claims);
  if(!subject.success)throw new Error('School membership required');
- const {tid,oid,idp,groups}=subject.data;
+ const {tid,oid,idp,groups,preferred_username}=subject.data;
  if(tid!==settings.tenantId)throw new Error('School tenant required');
  if(idp&&idp!==microsoftIssuer(tid)&&idp!==`https://sts.windows.net/${tid}/`)throw new Error('External identities are unavailable');
  if(settings.groupId&&!groups?.includes(settings.groupId))throw new Error('Student group membership required');
- return {tenantId:tid,objectId:oid};
+ return {tenantId:tid,objectId:oid,preferredUsername:preferred_username};
 }
 
 export async function exchangeMicrosoftCode(client:oidc.Configuration,callback:URL,flow:OidcFlow,settings:Pick<MicrosoftConfig,'tenantId'|'groupId'>){

@@ -76,7 +76,7 @@ test('Entra callback links accounts transactionally and isolates emergency login
     assert.equal(url.searchParams.get('state'),flow.state);
     const code=url.searchParams.get('code');
     if(!code||!identities.has(code))throw new Error('Rejected');
-    return {tenantId:settings.tenantId,objectId:code};
+    return {tenantId:settings.tenantId,objectId:code,preferredUsername:`student${code.replaceAll('-','').slice(0,8)}@zstigliwicepl.onmicrosoft.com`};
    },
   });
   assert.equal((await post('register',{})).statusCode,403);
@@ -93,6 +93,7 @@ test('Entra callback links accounts transactionally and isolates emergency login
   result(accepted,'ok');
   assert.equal(accepted.statusCode,303);
   const firstUser=(await me(cookies(accepted,'__Host-zh'))).json();
+  assert.match(firstUser.username,/^S\.Tudent[a-f0-9]{8}$/,'new school account names come from the verified email local part');
   assert.equal(firstUser.email,null);
   assert.equal(firstUser.terms_version,null);
   assert.equal(requests,1);

@@ -1,5 +1,11 @@
 # Historia zmian
 
+## Panel www, limity uczniowskie i nazwy kont, 2 grudnia 2026
+
+- Ustawiono `www.zawertun.com` jako kanoniczny adres panelu. Caddy kieruje do niego ruch z domeny głównej i starego `host.zawertun.com`; callback Entra wskazuje nowy adres.
+- Domyślne limity konfiguracji zmieniono na 5 projektów oraz 1200 MiB wspólnej przestrzeni konta i limitu pojedynczego projektu.
+- Nowe konta Entra otrzymują login wyliczony z podpisanego szkolnego adresu użytkownika; w razie zajętej nazwy używany jest sufiks pochodzący z `tid` i `oid`.
+
 ## Administracyjne logowanie szkolne, 2 grudnia 2026
 
 - Dodano oddzielny krok TOTP po potwierdzonym logowaniu Entra dla kont administratorów. Sama odpowiedź Microsoft nie nadaje uprawnień administracyjnych; sesja oczekuje na poprawny kod.

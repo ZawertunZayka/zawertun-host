@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {test} from 'node:test';
 import * as oidc from 'openid-client';
 import {exchangeMicrosoftCode,microsoftIssuer,microsoftOidc,type OidcFlow} from '../src/microsoftOidc.js';
-import {isSchoolEmail,microsoftCallbackPath,readMicrosoftConfig,schoolDomain} from '../src/schoolAuthConfig.js';
+import {isSchoolEmail,microsoftCallbackPath,readMicrosoftConfig,schoolDomain,schoolUsernameFromEmail} from '../src/schoolAuthConfig.js';
 
 const tenantId='11aaaa11-aaaa-4111-8111-111111111111';
 const clientId='22bbbb22-bbbb-4222-8222-222222222222';
@@ -83,7 +83,7 @@ test('creates a tenant-specific authorization URL using only OIDC scopes and an 
 
 test('exchanges the code using the original PKCE verifier and verifies the ID token against provider JWKS',async()=>{
  const fixture=signedResponse();
- assert.deepEqual(await fixture.exchange(),{tenantId,objectId});
+ assert.deepEqual(await fixture.exchange(),{tenantId,objectId,preferredUsername:`uczen@${schoolDomain}`});
  assert.deepEqual(fixture.requests.map(({method,url})=>[method,url]),[
   ['POST',metadata.token_endpoint],['GET',metadata.jwks_uri],
  ]);
@@ -136,7 +136,7 @@ for(const [name,claims,error] of [
 
 test('accepts the tenant-specific v1 identity provider identifier with a v2 token',async()=>{
  const fixture=signedResponse({acct:'0',idp:`https://sts.windows.net/${tenantId}/`});
- assert.deepEqual(await fixture.exchange(),{tenantId,objectId});
+ assert.deepEqual(await fixture.exchange(),{tenantId,objectId,preferredUsername:`uczen@${schoolDomain}`});
 });
 
 const testEnvironment={
@@ -179,4 +179,10 @@ test('school email validation accepts exactly the institutional domain',()=>{
  assert.equal(isSchoolEmail(`student@${schoolDomain}.example.test`),false);
  assert.equal(isSchoolEmail(`student@other${schoolDomain}`),false);
  assert.equal(isSchoolEmail(`student@${schoolDomain} `),false);
+});
+
+test('school username is derived from the verified institutional email local part',()=>{
+ assert.equal(schoolUsernameFromEmail(`oklufinskyi@${schoolDomain}`),'O.Klufinskyi');
+ assert.equal(schoolUsernameFromEmail(`ab@${schoolDomain}`),null);
+ assert.equal(schoolUsernameFromEmail('not-an-email'),null);
 });

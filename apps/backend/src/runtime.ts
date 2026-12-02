@@ -53,12 +53,12 @@ async function applyProxyConfig(){
  const panel=` handle /api/* {\n  header {\n   X-Frame-Options DENY\n   ${strictCsp}\n  }\n  reverse_proxy backend:3000\n }\n${net2ftpSites} handle {\n  header {\n   X-Frame-Options DENY\n   ${strictCsp}\n  }\n  @hashedAssets path /assets/*\n  header @hashedAssets Cache-Control "public, max-age=31536000, immutable"\n  @appShell not path /assets/*\n  header @appShell Cache-Control "no-cache"\n  root * /srv/frontend\n  try_files {path} /index.html\n  file_server\n }`;
  const headers=` header {\n  Permissions-Policy "camera=(), microphone=(), geolocation=()"\n  X-Content-Type-Options nosniff\n  Referrer-Policy same-origin\n  Strict-Transport-Security "max-age=31536000"\n }`;
  const text=`{\n admin off\n auto_https disable_redirects\n}\n`+
- site(`http://${config.PANEL_HOST}`,` redir https://${config.PANEL_HOST}{uri} permanent`)+
+ site(`http://${config.PANEL_HOST}`,` @insecure header X-Forwarded-Proto http\n redir @insecure https://${config.PANEL_HOST}{uri} permanent\n${headers}\n${panel}`)+
  site(`https://localhost:8443, https://${config.PANEL_HOST}:8443`,` tls internal\n${headers}\n${panel}`)+
- site('http://panel-internal',` @insecure header X-Forwarded-Proto http\n redir @insecure https://${config.PANEL_HOST}{uri} permanent\n${headers}\n${panel}`)+
+ site('http://panel-internal',` redir https://${config.PANEL_HOST}{uri} permanent`)+
  site(`http://db.${config.BASE_DOMAIN}`,' reverse_proxy phpmyadmin:80')+
  site(`http://pgadmin.${config.BASE_DOMAIN}`,' reverse_proxy adminer:8080')+
- site(`http://${config.BASE_DOMAIN}`,` redir https://help.${config.BASE_DOMAIN}{uri} permanent`)+
+ site(`http://${config.BASE_DOMAIN}`,` redir https://${config.PANEL_HOST}{uri} permanent`)+
  rows.map(p=>projectProxySite(p,config.BASE_DOMAIN)??'').join('')+
  site(':80',' respond "Unknown project" 404');
  await writeFile('/caddy/Caddyfile.next',text);

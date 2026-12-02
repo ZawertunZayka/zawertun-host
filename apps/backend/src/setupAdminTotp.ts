@@ -1,10 +1,10 @@
 import {randomBytes} from 'node:crypto';
-import {z} from 'zod';
 import {encrypt,migrate,sql} from './db.js';
 import {base32} from './totp.js';
+import {accountUsername} from './security.js';
 
 if(!process.stdout.isTTY)throw new Error('Interactive terminal required');
-const username=z.string().regex(/^[A-Za-z0-9_]{3,24}$/).parse(process.argv[2]);
+const username=accountUsername.parse(process.argv[2]);
 const key=randomBytes(20);
 try{
  await migrate();

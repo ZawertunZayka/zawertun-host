@@ -6,15 +6,16 @@ Tunnel `zawertun-host` is configured as an outbound connector. No router port fo
 
 | Hostname | Destination | Origin Host behavior |
 |---|---|---|
-| `zawertun.com` | Caddy, then the configured main project (`zawe`) | Preserved |
-| `host.zawertun.com` | Caddy panel on `127.0.0.1:80` | Rewritten to `panel-internal` |
+| `zawertun.com` | Caddy redirect to `https://www.zawertun.com` | Preserved |
+| `www.zawertun.com` | Caddy panel on `127.0.0.1:80` via wildcard Tunnel route | Preserved |
+| `host.zawertun.com` | Caddy redirect to `https://www.zawertun.com` | Rewritten to `panel-internal` |
 | `db.zawertun.com` | Caddy, then shared phpMyAdmin | Preserved |
 | `pgadmin.zawertun.com` | Caddy, then internal Adminer for PostgreSQL | Preserved |
 | `*.zawertun.com` | Caddy, then the matching project container | Preserved |
 
-The exact `host`, `db`, apex, and `pgadmin` rules are ordered before project routes. `pgadmin` is a reserved service hostname; projects use other `projectname.zawertun.com` names. The old `*.host.zawertun.com` scheme is retired. Set `APEX_PROJECT_SLUG` in `.env` to the project served at `zawertun.com`.
+The exact `host`, `db`, apex, and `pgadmin` rules are ordered before project routes. `www` uses the wildcard DNS and Tunnel rule, with an explicit Caddy panel route. `pgadmin` is a reserved service hostname; projects use other `projectname.zawertun.com` names. The old `*.host.zawertun.com` scheme is retired.
 
-The DNS zone uses proxied CNAME records for the apex, `host`, `db`, and `*`, each pointing to the `zawertun-host` tunnel. No A record points at the mobile network address. Cloudflare Full zone Universal SSL covers the apex and first-level hostnames used here; this setup does not require Advanced Certificate Manager or another paid certificate feature.
+The DNS zone uses proxied CNAME records for the apex, `host`, `db`, and `*`, each pointing to the `zawertun-host` tunnel. `www` is covered by the wildcard record unless an exact record is present. No A record points at the mobile network address. Cloudflare Full zone Universal SSL covers the apex and first-level hostnames used here; this setup does not require Advanced Certificate Manager or another paid certificate feature.
 
 ## Connector service
 

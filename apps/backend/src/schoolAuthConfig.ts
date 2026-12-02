@@ -1,5 +1,6 @@
 import {readFileSync} from 'node:fs';
 import {z} from 'zod';
+import {accountUsername} from './security.js';
 
 export const schoolDomain='zstigliwicepl.onmicrosoft.com';
 export const microsoftCallbackPath='/api/auth/microsoft/callback';
@@ -7,6 +8,14 @@ export type AuthMode='legacy'|'microsoft'|'school_email';
 
 export function isSchoolEmail(address:string):boolean{
  return z.email().safeParse(address).success && address.toLowerCase().endsWith('@'+schoolDomain);
+}
+
+export function schoolUsernameFromEmail(address:string):string|null{
+ if(!isSchoolEmail(address))return null;
+ const local=address.slice(0,address.lastIndexOf('@')).normalize('NFKC').replace(/[^A-Za-z0-9]/g,'');
+ if(local.length<3)return null;
+ const candidate=`${local[0].toUpperCase()}.${local[1].toUpperCase()}${local.slice(2).toLowerCase()}`.slice(0,24);
+ return accountUsername.safeParse(candidate).success?candidate:null;
 }
 
 export function readMicrosoftConfig(env:NodeJS.ProcessEnv,panelOrigin:string){

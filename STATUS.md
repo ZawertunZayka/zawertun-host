@@ -2,6 +2,13 @@
 
 Stan prac na 2 grudnia 2026, gałąź `production-ready`.
 
+## Zmiana adresu panelu i limitów — 2 grudnia 2026
+
+- `www.zawertun.com` jest nowym adresem panelu, a domena główna oraz `host.zawertun.com` mają przekierowywać do niego. Właściciel potwierdził dodanie callback URI `https://www.zawertun.com/api/auth/microsoft/callback` w Microsoft Entra.
+- Limit konta to 5 projektów i wspólna pula 1200 MiB. Obecny projekt ma alokację 4096 MiB, choć system plików zawiera około 1 MiB danych; jego obraz wymaga kopii i bezpiecznego shrink ext4 przed zmianą alokacji.
+- Nowe konta Entra dostają login z podpisanego `preferred_username` szkolnego konta (np. `oklufinskyi` → `O.Klufinskyi`); kolizja otrzyma sufiks oparty na `tid` i `oid`. Bieżące konto administratora zachowuje UUID i rolę.
+- Lokalny typecheck backendu, 136 testów jednostkowych/integracyjnych oraz produkcyjna kompilacja i typecheck frontendu zakończyły się powodzeniem. Wdrożenie i zewnętrzne testy smoke pozostają do wykonania.
+
 ## Aktualizacja Entra i konta administratora — 2 grudnia 2026
 
 - Na działającym `host.zawertun.com` aktywna jest rejestracja Microsoft Entra, a publiczny panel zwraca HTTP 200. Sekret aplikacji został zastąpiony i test token endpointu Entra zwrócił HTTP 200. Jego aktualną wartość należy później ponownie obrócić, ponieważ została przesłana w rozmowie.

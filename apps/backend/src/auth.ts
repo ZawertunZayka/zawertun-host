@@ -8,7 +8,7 @@ import {z} from 'zod';
 import {config,microsoftConfig} from './config.js';
 import {isSchoolEmail,schoolDomain,microsoftCallbackPath} from './schoolAuthConfig.js';
 import {registerMicrosoftAuth,type IdentityProvider} from './microsoftAuth.js';
-import {allowedOrigin,loginIdentifier} from './security.js';
+import {accountUsername,allowedOrigin,loginIdentifier} from './security.js';
 import {exclusive} from './runtime.js';
 import {isUserBlocked} from './accountAccess.js';
 import {recordFailedLogin} from './securityEventStore.js';
@@ -83,7 +83,7 @@ export async function auth(app:FastifyInstance,microsoftProvider?:IdentityProvid
  const loginCredentials=z.object({identifier:loginIdentifier.optional(),email:loginIdentifier.optional(),password:z.string().min(12).max(128),otp:z.string().regex(/^\d{6}$/).optional()}).refine(x=>!!(x.identifier||x.email),{path:['identifier'],message:'Login or email is required'}).transform(x=>({identifier:x.identifier??x.email!,password:x.password,otp:x.otp}));
  app.post('/api/auth/register',{config:{rateLimit:{max:5,timeWindow:'1 hour'}}},async(req:any,reply)=>{
   if(config.AUTH_MODE!=='school_email'||config.REGISTRATION_OPEN!=='true')throw fail(403,'Registration closed');
-  const body=credentials.extend({username:z.string().regex(/^[a-zA-Z0-9_]{3,24}$/),termsAccepted:z.unknown().optional(),termsVersion:z.unknown().optional()}).parse(req.body);
+  const body=credentials.extend({username:accountUsername,termsAccepted:z.unknown().optional(),termsVersion:z.unknown().optional()}).parse(req.body);
   if(!acceptedCurrentTerms(body.termsAccepted,body.termsVersion))throw fail(400,'TERMS_ACCEPTANCE_REQUIRED');
   if(!isSchoolEmail(body.email))throw fail(400,'SCHOOL_EMAIL_REQUIRED');
   if(!verificationEmailConfigured())throw fail(503,'EMAIL_VERIFICATION_UNAVAILABLE');

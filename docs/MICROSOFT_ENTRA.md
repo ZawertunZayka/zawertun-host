@@ -5,7 +5,7 @@ ZSTI Host przyjmuje konta organizacji ZSTI Gliwice w domenie `zstigliwicepl.onmi
 ## Rejestracja aplikacji
 
 1. W Microsoft Entra admin center wybierz **App registrations → New registration**. Ustaw aplikację pojedynczej organizacji, przeznaczoną dla kont tego katalogu.
-2. Dodaj platformę **Web** i dokładny adres zwrotny `https://host.zawertun.com/api/auth/microsoft/callback`. Dla staging zarejestruj oddzielną aplikację i adres w domenie staging.
+2. Dodaj platformę **Web** i dokładny adres zwrotny `https://www.zawertun.com/api/auth/microsoft/callback`. Dla staging zarejestruj oddzielną aplikację i adres w domenie staging.
 3. Zanotuj Application ID i Directory ID. Domena szkolna służy kontroli nazwy konta, a identyfikator GUID katalogu służy kontroli wystawcy.
 4. W **Token configuration** dodaj opcjonalne claimy ID tokena `acct` i `idp`. Aplikacja wymaga `acct=0`. Brak tej informacji blokuje logowanie.
 5. Jeżeli dostęp ma obejmować wyłącznie uczniów, utwórz lub wybierz szkolną grupę bezpieczeństwa uczniów. Dodaj claim grup do ID tokena, najlepiej grup przypisanych aplikacji. Wpisz Object ID grupy do `MICROSOFT_ALLOWED_GROUP_ID`. Włącz wymaganie przypisania użytkownika/grupy w Enterprise application, jeśli szkolna licencja i polityka to umożliwiają.
@@ -20,7 +20,7 @@ Identyfikatory podane do tej integracji są następujące.
 ```dotenv
 MICROSOFT_CLIENT_ID=43e30b63-4e29-4cd2-90b0-ca56f17e03da
 MICROSOFT_TENANT_ID=2d93c012-cdec-4bab-a93f-7c98950e043f
-MICROSOFT_REDIRECT_URI=https://host.zawertun.com/api/auth/microsoft/callback
+MICROSOFT_REDIRECT_URI=https://www.zawertun.com/api/auth/microsoft/callback
 MICROSOFT_ALLOWED_DOMAIN=zstigliwicepl.onmicrosoft.com
 MICROSOFT_ALLOWED_GROUP_ID=
 MICROSOFT_CLIENT_SECRET=
