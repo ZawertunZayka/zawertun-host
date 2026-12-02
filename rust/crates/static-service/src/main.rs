@@ -2,7 +2,7 @@
 use std::{
     env,
     fs::{File, OpenOptions},
-    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+    os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     path::PathBuf,
 };
 use tokio::net::UnixListener;
@@ -31,16 +31,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .read(true)
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(&args[1])?;
-    let root = StaticRoot::from_directory(root)?;
+    let root = match env::var("ZAWERTUN_STATIC_ALLOW_UNMOUNTED").as_deref() {
+        Err(env::VarError::NotPresent) => StaticRoot::from_mounted_directory(root)?,
+        Ok("1") => StaticRoot::from_directory(root)?,
+        _ => return Err("invalid ZAWERTUN_STATIC_ALLOW_UNMOUNTED".into()),
+    };
     let listener = UnixListener::bind(&socket)?; // refuses to replace an existing socket or file
     std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))?;
+    let original = std::fs::symlink_metadata(&socket)?;
     tracing::info!("experimental static server started");
     let result = axum::serve(listener, router(root))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })
         .await;
-    let _ = std::fs::remove_file(&socket);
+    if let Ok(now) = std::fs::symlink_metadata(&socket) {
+        if now.file_type().is_socket() && now.dev() == original.dev() && now.ino() == original.ino()
+        {
+            let _ = std::fs::remove_file(&socket);
+        }
+    }
     result?;
     Ok(())
 }

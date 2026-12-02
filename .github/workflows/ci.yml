@@ -19,6 +19,17 @@ jobs:
           cargo +1.99.1 fmt --manifest-path rust/Cargo.toml --all -- --check
           cargo +1.99.1 clippy --locked --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings
           cargo +1.99.1 test --locked --manifest-path rust/Cargo.toml --workspace
+          cargo +1.99.1 build --locked --manifest-path rust/Cargo.toml -p zawertun-static-service
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/backend/package-lock.json
+      - name: Backend to Rust Unix socket integration
+        working-directory: apps/backend
+        run: |
+          npm ci
+          ZAWERTUN_RUST_STATIC_TEST_BIN="$GITHUB_WORKSPACE/rust/target/debug/zawertun-static-service" node --import tsx --test test/staticRust.integration.ts
   checks:
     runs-on: ubuntu-latest
     timeout-minutes: 15

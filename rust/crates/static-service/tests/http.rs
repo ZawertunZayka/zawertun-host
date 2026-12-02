@@ -121,6 +121,57 @@ async fn slow_streams_hold_their_slots_until_the_response_is_dropped() {
         assert_eq!(response.status(), StatusCode::OK);
         held.push(response);
     }
+    let mut queued = tokio::spawn(
+        app.clone().oneshot(
+            Request::builder()
+                .uri(format!("/public/{ID}/"))
+                .body(Body::empty())
+                .unwrap(),
+        ),
+    );
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(25), &mut queued)
+            .await
+            .is_err()
+    );
+    drop(held.pop());
+    let admitted = queued.await.unwrap().unwrap();
+    assert_eq!(admitted.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn bounded_queue_rejects_excess_and_timed_out_waiters_do_not_open_files() {
+    let temp = tempdir().unwrap();
+    let project = temp.path().join(ID);
+    fs::create_dir(&project).unwrap();
+    fs::write(project.join("index.html"), b"safe").unwrap();
+    let app = router(StaticRoot::from_directory(File::open(temp.path()).unwrap()).unwrap());
+    let mut held = Vec::new();
+    for _ in 0..4 {
+        held.push(
+            app.clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(format!("/public/{ID}/"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap(),
+        );
+    }
+    let mut waiting = Vec::new();
+    for _ in 0..32 {
+        waiting.push(tokio::spawn(
+            app.clone().oneshot(
+                Request::builder()
+                    .uri(format!("/public/{ID}/"))
+                    .body(Body::empty())
+                    .unwrap(),
+            ),
+        ));
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(25)).await;
     let rejected = app
         .clone()
         .oneshot(
@@ -132,7 +183,13 @@ async fn slow_streams_hold_their_slots_until_the_response_is_dropped() {
         .await
         .unwrap();
     assert_eq!(rejected.status(), StatusCode::SERVICE_UNAVAILABLE);
-    drop(held.pop());
+    for task in waiting {
+        assert_eq!(
+            task.await.unwrap().unwrap().status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+    }
+    drop(held);
     let admitted = app
         .oneshot(
             Request::builder()
@@ -143,4 +200,23 @@ async fn slow_streams_hold_their_slots_until_the_response_is_dropped() {
         .await
         .unwrap();
     assert_eq!(admitted.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn mounted_mode_never_serves_underlying_unmounted_project_directory() {
+    let temp = tempdir().unwrap();
+    let project = temp.path().join(ID);
+    fs::create_dir(&project).unwrap();
+    fs::write(project.join("index.html"), b"underlying host data").unwrap();
+    let app = router(StaticRoot::from_mounted_directory(File::open(temp.path()).unwrap()).unwrap());
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri(format!("/public/{ID}/"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }

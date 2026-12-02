@@ -14,10 +14,10 @@ import {config,net2FtpEnabled} from './config.js';
 import {docker,cname,inspect,exclusive,createRuntime,removeRuntime,reloadProxy,runningSlot,setupSftp,stopSftp} from './runtime.js';
 import {removeProjectRuntime,rollbackProvision} from './projectProvisioning.js';
 import {PassThrough} from 'node:stream';
-import http from 'node:http';
 import {normalizeExecutionMode} from './executionMode.js';
 import {applyStaticProjectAction,hasProjectContainer,projectStatus,requireProjectContainer,withProjectContainer} from './projectLifecycle.js';
-import {serveStaticProjectFile,StaticFileResponse} from './staticDelivery.js';
+import {serveStaticProjectFile} from './staticDelivery.js';
+import {createStaticFileTransport,readStaticDeliveryMode} from './staticTransport.js';
 import {registerProjectMembersApi,type ProjectMemberStore} from './projectMembersApi.js';
 import {registerSupportWebApi} from './supportWebApi.js';
 import {visibleProjectAccess} from './projectAccessPolicy.js';
@@ -27,13 +27,8 @@ import {applyBan,liftBan} from './accountAdminRuntime.js';
 import {presentActivity} from './activityFeed.js';
 import {adminProjectSnapshots} from './adminProjectSnapshot.js';
 const params=(req:any)=>req.params as {id:string};
-const staticFileTransport=(id:string,path:string,method:'GET'|'HEAD')=>new Promise<StaticFileResponse>((resolve,reject)=>{
- const request=http.request({socketPath:'/run/zawertun-storage/storage.sock',path,method,timeout:30000},response=>{
-  if(!response.statusCode){response.destroy();reject(new Error('Storage response missing status'));return;}
-  resolve({statusCode:response.statusCode,headers:response.headers,body:response});
- });
- request.on('error',reject);request.on('timeout',()=>request.destroy(new Error('Storage timeout')));request.end();
-});
+const staticDeliveryMode=readStaticDeliveryMode(process.env);
+const staticFileTransport=createStaticFileTransport(staticDeliveryMode);
 async function removeProjectData(p:any){
  await withProjectContainer(p,async()=>{
   await removeProjectRuntime(p.id);

@@ -14,7 +14,9 @@ use std::{
     fs::File,
     io,
     os::fd::{AsFd, AsRawFd, FromRawFd},
+    os::unix::fs::MetadataExt,
     sync::Arc,
+    time::Duration,
 };
 use tokio::io::AsyncReadExt;
 use tokio_util::io::ReaderStream;
@@ -22,8 +24,14 @@ use uuid::Uuid;
 use zawertun_storage_read::open_static;
 
 #[derive(Clone)]
-pub struct StaticRoot(Arc<File>, Arc<tokio::sync::Semaphore>);
+pub struct StaticRoot(
+    Arc<File>,
+    Arc<tokio::sync::Semaphore>,
+    bool,
+    Arc<tokio::sync::Semaphore>,
+);
 impl StaticRoot {
+    /// Fixture-only: files need not be mounted project images.
     pub fn from_directory(directory: File) -> io::Result<Self> {
         if !directory.metadata()?.is_dir() {
             return Err(io::Error::new(
@@ -34,7 +42,16 @@ impl StaticRoot {
         Ok(Self(
             Arc::new(directory),
             Arc::new(tokio::sync::Semaphore::new(4)),
+            false,
+            Arc::new(tokio::sync::Semaphore::new(36)),
         ))
+    }
+
+    /// Require every project directory to be a distinct mounted ext4 image.
+    pub fn from_mounted_directory(directory: File) -> io::Result<Self> {
+        let mut root = Self::from_directory(directory)?;
+        root.2 = true;
+        Ok(root)
     }
 }
 
@@ -98,6 +115,19 @@ async fn serve(
         return empty(StatusCode::METHOD_NOT_ALLOWED);
     }
     let path = uri.path();
+    if path == "/_health" {
+        let body = if method == Method::HEAD {
+            Body::empty()
+        } else {
+            Body::from("{\"status\":\"ok\"}")
+        };
+        return Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::CACHE_CONTROL, "no-store")
+            .body(body)
+            .unwrap();
+    }
     let Some(rest) = path.strip_prefix("/public/") else {
         return empty(StatusCode::NOT_FOUND);
     };
@@ -118,27 +148,52 @@ async fn serve(
         mime(&relative)
     };
     let project = project.to_owned();
-    let Ok(permit) = root.1.clone().try_acquire_owned() else {
+    let Ok(admitted) = root.3.clone().try_acquire_owned() else {
+        return empty(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    let Ok(Ok(permit)) =
+        tokio::time::timeout(Duration::from_secs(1), root.1.clone().acquire_owned()).await
+    else {
         return empty(StatusCode::SERVICE_UNAVAILABLE);
     };
     let opened = tokio::task::spawn_blocking(move || {
-        let name = CString::new(project).map_err(|_| io::ErrorKind::InvalidInput)?;
-        // SAFETY: name is NUL terminated, root is open, and ownership of a successful fd transfers to File.
-        let fd = unsafe {
-            libc::openat(
-                root.0.as_raw_fd(),
-                name.as_ptr(),
-                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-            )
-        };
-        if fd < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let directory = unsafe { File::from_raw_fd(fd) };
-        open_static(directory.as_fd(), &relative)
+        // Keep both slots until openat has finished even when the caller disconnects.
+        let opened = (|| -> io::Result<_> {
+            let name = CString::new(project).map_err(|_| io::ErrorKind::InvalidInput)?;
+            // SAFETY: name is NUL terminated, root is open, and ownership of a successful fd transfers to File.
+            let fd = unsafe {
+                libc::openat(
+                    root.0.as_raw_fd(),
+                    name.as_ptr(),
+                    libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                )
+            };
+            if fd < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let directory = unsafe { File::from_raw_fd(fd) };
+            if root.2 {
+                // An unmounted project directory must never expose the underlying
+                // host directory. The existing broker allocates each project on a
+                // distinct ext4 loop device; refuse unmounted and other filesystems.
+                let metadata = directory.metadata()?;
+                if metadata.dev() == root.0.metadata()?.dev() {
+                    return Err(io::Error::other("project image is not mounted"));
+                }
+                let mut stat: libc::statfs = unsafe { std::mem::zeroed() };
+                if unsafe { libc::fstatfs(directory.as_raw_fd(), &mut stat) } != 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                if stat.f_type as u64 != 0xEF53 {
+                    return Err(io::Error::other("project filesystem is not ext4"));
+                }
+            }
+            open_static(directory.as_fd(), &relative)
+        })();
+        (opened, permit, admitted)
     })
     .await;
-    let Ok(Ok(file)) = opened else {
+    let Ok((Ok(file), permit, admitted)) = opened else {
         return empty(StatusCode::NOT_FOUND);
     };
     let body = if method == Method::HEAD {
@@ -150,7 +205,7 @@ async fn serve(
             64 * 1024,
         )
         .map(move |chunk| {
-            let _held = &permit;
+            let _held = (&permit, &admitted);
             chunk
         });
         Body::from_stream(stream)

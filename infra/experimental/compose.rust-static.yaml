@@ -1,0 +1,7 @@
+# Explicit staging override. Run only after preparing the separate service.
+services:
+  backend:
+    environment:
+      STATIC_DELIVERY_BACKEND: rust
+    volumes:
+      - /run/zawertun-static:/run/zawertun-static:ro
