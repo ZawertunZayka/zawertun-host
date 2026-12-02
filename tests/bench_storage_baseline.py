@@ -18,6 +18,7 @@ import pathlib
 import socket
 import subprocess
 import tempfile
+import threading
 import time
 import uuid
 
@@ -67,16 +68,45 @@ def percentile(values, fraction):
     return round(values[int((len(values) - 1) * fraction)], 3) if values else None
 
 
+def cgroup_metrics():
+    # Read the benchmark's own v2 scope, never any unrelated cgroup.
+    entry = next((line[3:] for line in pathlib.Path('/proc/self/cgroup').read_text().splitlines()
+                  if line.startswith('0::')), None)
+    if entry is None:
+        return None
+    root = pathlib.Path('/sys/fs/cgroup') / entry.lstrip('/')
+    result = {}
+    for name in ('cpu.max', 'cpu.stat', 'memory.max', 'memory.swap.max', 'memory.current',
+                 'memory.peak', 'memory.events', 'io.stat'):
+        try:
+            result[name] = (root / name).read_text().strip()
+        except OSError:
+            result[name] = None
+    result['cpu_affinity'] = sorted(os.sched_getaffinity(0))
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--requests', type=int, default=3000)
     parser.add_argument('--concurrency', type=int, nargs='+', default=[1, 4, 16])
+    parser.add_argument('--verify-target-limits', action='store_true',
+                        help='Require 4 logical CPUs and an enclosing v2 scope with 13 GiB memory, no swap and 400%% CPU quota')
+    parser.add_argument('--synchronize-first-wave', action='store_true',
+                        help='Synchronize the first wave of simulated clients before connecting')
     parser.add_argument('--server-command', nargs=argparse.REMAINDER, help='Last option: experimental server argv with {socket} and {base} placeholders')
     args = parser.parse_args()
-    if not 1 <= args.requests <= 100000 or any(not 1 <= n <= 256 for n in args.concurrency):
-        parser.error('requests must be 1..100000 and concurrency 1..256')
+    if not 1 <= args.requests <= 100000 or any(not 1 <= n <= 512 for n in args.concurrency):
+        parser.error('requests must be 1..100000 and concurrency 1..512')
     if args.server_command is not None and (not args.server_command or not any('{socket}' in item for item in args.server_command)):
         parser.error('--server-command must reference {socket}')
+    initial_cgroup = cgroup_metrics()
+    if args.verify_target_limits:
+        if (initial_cgroup is None or len(initial_cgroup['cpu_affinity']) != 4
+                or initial_cgroup['memory.max'] != str(13 * 1024**3)
+                or initial_cgroup['memory.swap.max'] != '0'
+                or initial_cgroup['cpu.max'] != '400000 100000'):
+            parser.error('target limits absent: expected four logical CPUs, memory.max=13 GiB, memory.swap.max=0 and cpu.max=400000 100000')
 
     with tempfile.TemporaryDirectory(prefix='zh-storage-bench-') as tmp:
         base = pathlib.Path(tmp)
@@ -84,7 +114,14 @@ def main():
         for project_id in identifiers:
             root = base / 'projects' / project_id
             root.mkdir(parents=True)
-            (root / 'index.html').write_bytes(b'x' * 1024)
+            (root / 'index.html').write_bytes((project_id.encode() + b':' + b'x' * 1024)[:1024])
+        # A hardlink to an unrelated fixture intentionally probes differences
+        # in policy. It is not representative of separate ext4 loop mounts.
+        outside = base / 'external-sentinel'
+        outside.write_bytes(b'isolated-security-sentinel')
+        first_root = base / 'projects' / identifiers[0]
+        os.symlink(outside, first_root / 'symlink-probe')
+        os.link(outside, first_root / 'hardlink-probe')
         socket_path = str(base / 'storage.sock')
         if args.server_command:
             command = [item.replace('{socket}', socket_path).replace('{base}', str(base)) for item in args.server_command]
@@ -113,7 +150,8 @@ def main():
                     connection.request('GET', f'/public/{identifiers[index % len(identifiers)]}/index.html')
                     response = connection.getresponse()
                     body = response.read()
-                    status = str(response.status) if response.status != 200 or body == b'x' * 1024 else 'incorrect-body'
+                    expected = (identifiers[index % len(identifiers)].encode() + b':' + b'x' * 1024)[:1024]
+                    status = str(response.status) if response.status != 200 or body == expected else 'incorrect-body'
                 except Exception as error:
                     status = f'client-{type(error).__name__}'
                 finally:
@@ -124,30 +162,63 @@ def main():
                 status, _ = request(index)
                 if status != '200':
                     raise RuntimeError(f'warmup failed: {status}')
+
+            def security_request(path, method='GET'):
+                connection = UnixHTTP(socket_path)
+                try:
+                    connection.request(method, path)
+                    response = connection.getresponse()
+                    body = response.read()
+                    return {'status': response.status, 'sentinel_exposed': b'isolated-security-sentinel' in body}
+                finally:
+                    connection.close()
+            project = identifiers[0]
+            isolation = {
+                'encoded_traversal': security_request(f'/public/{project}/%2e%2e/%2e%2e/external-sentinel'),
+                'symlink': security_request(f'/public/{project}/symlink-probe'),
+                'hardlink_same_filesystem': security_request(f'/public/{project}/hardlink-probe'),
+                'unknown_project': security_request(f'/public/{uuid.uuid4()}/index.html'),
+                'head': security_request(f'/public/{project}/index.html', 'HEAD'),
+            }
+            if any(isolation[name]['status'] != 404 or isolation[name]['sentinel_exposed']
+                   for name in ('encoded_traversal', 'symlink', 'unknown_project')):
+                raise RuntimeError(f'path isolation failed: {isolation}')
+            if isolation['head'] != {'status': 200, 'sentinel_exposed': False}:
+                raise RuntimeError(f'HEAD check failed: {isolation["head"]}')
             result = {
                 'implementation': implementation,
                 'fixture': '300 temporary directories, 1 KiB file each, warm page cache, Unix HTTP socket; simulated mount status',
-                'limitations': ['microbenchmark only', 'client and server share one machine', 'no Caddy, database, Docker, ext4 loop mounts or real disk workload'],
+                'limitations': ['microbenchmark only', '300 synthetic project directories, not authenticated users', 'client and server share one machine', 'no Caddy, database, Docker, ext4 loop mounts or real disk workload', 'cgroup memory.peak includes fixture setup and client', 'same-filesystem hardlink probe differs from separate production ext4 project mounts'],
                 'python': os.sys.version,
                 'os': os.uname().sysname + ' ' + os.uname().release,
                 'cpu_model': next((line.split(':', 1)[1].strip() for line in pathlib.Path('/proc/cpuinfo').read_text().splitlines() if line.startswith('model name')), 'unknown'),
                 'clock_ticks_per_second': os.sysconf('SC_CLK_TCK'),
+                'cgroup_initial': initial_cgroup,
+                'path_isolation': isolation,
                 'runs': [],
             }
             for concurrency in args.concurrency:
                 before = proc_metrics(pid)
+                cgroup_before = cgroup_metrics()
+                gate = threading.Barrier(min(args.requests, concurrency), timeout=30) if args.synchronize_first_wave else None
+                def measured(index):
+                    if gate is not None and index < gate.parties:
+                        gate.wait()
+                    return request(index)
                 start = time.perf_counter()
                 with concurrent.futures.ThreadPoolExecutor(max_workers=concurrency) as executor:
-                    outcomes = list(executor.map(request, range(args.requests)))
+                    outcomes = list(executor.map(measured, range(args.requests)))
                 elapsed = time.perf_counter() - start
                 after = proc_metrics(pid)
                 statuses = dict(collections.Counter(status for status, _ in outcomes))
                 successful = sorted(duration for status, duration in outcomes if status == '200')
                 result['runs'].append({
                     'concurrency': concurrency, 'requests': args.requests, 'duration_seconds': round(elapsed, 3),
+                    'synchronized_first_wave': args.synchronize_first_wave,
                     'statuses': statuses, 'successful_requests_per_second': round(len(successful) / elapsed, 1),
                     'successful_p50_ms': percentile(successful, .50), 'successful_p95_ms': percentile(successful, .95),
                     'successful_p99_ms': percentile(successful, .99), 'server_before': before, 'server_after': after,
+                    'cgroup_before': cgroup_before, 'cgroup_after': cgroup_metrics(),
                 })
             print(json.dumps(result, indent=2))
         finally:

@@ -18,5 +18,5 @@ Jest to pojedynczy przebieg syntetyczny, a nie wynik całej platformy, doceloweg
 ```sh
 python3 tests/bench_storage_baseline.py
 cargo build --release --locked --manifest-path rust/Cargo.toml -p zawertun-static-service
-python3 tests/bench_storage_baseline.py --server-command env ZAWERTUN_EXPERIMENTAL_STATIC=1 "$PWD/rust/target/release/zawertun-static-service" '{base}/projects' '{socket}'
+python3 tests/bench_storage_baseline.py --server-command env ZAWERTUN_EXPERIMENTAL_STATIC=1 ZAWERTUN_STATIC_ALLOW_UNMOUNTED=1 "$PWD/rust/target/release/zawertun-static-service" '{base}/projects' '{socket}'
 ```
