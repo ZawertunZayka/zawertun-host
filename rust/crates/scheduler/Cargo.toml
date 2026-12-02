@@ -1,0 +1,12 @@
+[package]
+name = "zawertun-scheduler"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tokio = { version = "1.52", features = ["rt", "sync", "time"] }
+uuid = "1.28"
+
+[dev-dependencies]
+tokio = { version = "1.52", features = ["macros", "rt-multi-thread", "sync", "time"] }

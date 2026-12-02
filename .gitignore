@@ -23,3 +23,6 @@ docs/host-audit.txt
 
 # Link to the RHEL 9 Compose override installed on purpose-built hosts.
 /compose.override.yaml
+
+# Rust build artifacts (the workspace lockfile remains tracked).
+/rust/target/

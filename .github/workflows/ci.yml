@@ -7,6 +7,18 @@ permissions:
   contents: read
 
 jobs:
+  rust-experiments:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tested Rust toolchain
+        run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy
+      - name: Check experimental Rust workspace
+        run: |
+          cargo +1.99.1 fmt --manifest-path rust/Cargo.toml --all -- --check
+          cargo +1.99.1 clippy --locked --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings
+          cargo +1.99.1 test --locked --manifest-path rust/Cargo.toml --workspace
   checks:
     runs-on: ubuntu-latest
     timeout-minutes: 15
