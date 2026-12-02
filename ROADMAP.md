@@ -21,8 +21,8 @@
 - [x] Dodać osobny instalator Ubuntu Server 24.04/26.04 LTS z AppArmor, integracją iptables/DOCKER-USER i Docker Compose V2 2.40.3.
 - [x] Przygotować instrukcję instalacji, kontroli, migracji i rollback dla Ubuntu.
 - [x] Uruchomić testy planu, bramek wersji, składni skryptów i kolejności reguł zapory bez zmiany hosta.
-- [ ] Przetestować czystą instalację, restart, izolację sieci i odtwarzanie kopii w oddzielnej VM Ubuntu.
-- [ ] Sprawdzić end-to-end Cloudflare Tunnel, monitorowanie, kopię i rollback na Ubuntu VM.
+- [x] Przetestować czystą bazową instalację, start usług, reboot recovery, loop mount i dzienną kopię z weryfikacją sum w oddzielnej VM Ubuntu 24.04.
+- [ ] Dokończyć w VM testy izolacji ruchu kontenerów, pełnego restore migawki migracyjnej, Cloudflare Tunnel i rollback.
 - [ ] Przed zmianami na obecnym hoście Ubuntu utworzyć i sprawdzić kopię projektów, uprawnień, domen, baz i kluczy.
 
 - [x] Odbiór etapów prepare/start/check instalatora DNF, Docker Compose V2 i SELinux Enforcing na AlmaLinux 9.

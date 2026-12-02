@@ -29,7 +29,11 @@ Stan prac na 1 grudnia 2026, gałąź `production-ready`.
 - Nie można użyć serwera jako testowej czystej instalacji. Przed aktualizacją trzeba przygotować i zweryfikować kopię zapasową, zachować istniejące UUID, uprawnienia, domeny i klucze oraz sprawdzić rollback na oddzielnej VM.
 - Dodano oddzielny instalator Ubuntu 24.04/26.04, profil AppArmor, reguły iptables `DOCKER-USER`, jednostki systemd, health check, Compose metrics wyłącznie na loopback i przewodnik [Ubuntu](docs/UBUNTU.md). Instalator odmawia pracy na hoście z istniejącymi danymi Dockera lub projektów.
 - Lokalne testy `bash -n`, `bash tests/install-ubuntu.sh`, `git diff --check` i walidacja Compose z profilami `tunnel,telegram` oraz losowymi tymczasowymi wymaganymi zmiennymi przeszły. Potwierdzono AppArmor, `no-new-privileges` i porty wyłącznie loopback. Testy nie uruchamiały usług ani firewalla hosta.
-- Nie wykonano czystej instalacji Ubuntu w VM ani prób restartu, pełnej sieci runtime, backup/restore i rollback. Obecnego serwera nie aktualizować przed zakończeniem tych testów i powtórzeniem pełnego roundtrip migracji na Ubuntu.
+- Wykonano odbiór Ubuntu Server 24.04 w jednorazowej VM z czystego obrazu cloud-init: pobranie podpisanego repozytorium Dockera i instalacja Docker Engine, weryfikacja Compose 2.40.3 SHA-256, przygotowanie systemd/AppArmor, budowa sześciu obrazów runtime, start platformy i `install-ubuntu.sh --check`.
+- Wykryto i naprawiono w VM: brak katalogu nadrzędnego snapshotu, brak `CAP_NET_ADMIN` dla firewallu przy zbyt szerokim umieszczeniu go w storage brokerze, duplikat Compose `security_opt`, błędny HTTP endpoint w `--check` oraz wyścig backupu przy starcie po restarcie. Jednostka platformy czeka teraz na readiness Compose, a backup zależy od zakończenia startu platformy.
+- Po dwóch restartach VM systemd uruchomił loop mount MariaDB przed Docker; `install-ubuntu.sh --check` zwrócił backend/postgres/mariadb/docker/storage `ok`, wszystkie siedem podstawowych kontenerów osiągnęło healthy i `systemctl --failed` był pusty.
+- Ręcznie uruchomiono pełną dzienną kopię na czystej VM. Zawartość miała `.complete`, a wszystkie wpisy `SHA256SUMS` zweryfikowano.
+- Nadal nie wykonano end-to-end backup/restore migawki migracyjnej z syntetycznymi projektami, próby izolacji ruchu z działającego kontenera projektu, Cloudflare Tunnel i rollback. Ubuntu 26.04 nie było testowane na VM. Obecnego serwera z danymi nie aktualizować przed tymi testami i zweryfikowanym pełnym migration roundtrip na staging.
 
 ## Próba AlmaLinux 9
 
