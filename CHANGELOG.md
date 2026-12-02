@@ -1,5 +1,12 @@
 # Historia zmian
 
+## Administracyjne logowanie szkolne, 2 grudnia 2026
+
+- Dodano oddzielny krok TOTP po potwierdzonym logowaniu Entra dla kont administratorów. Sama odpowiedź Microsoft nie nadaje uprawnień administracyjnych; sesja oczekuje na poprawny kod.
+- Pierwsze wejście administratora przez Microsoft może skonfigurować TOTP w przeglądarce; sekrety są szyfrowane w bazie i zwracane wyłącznie w krótkiej sesji pending.
+- Dodano bezpieczne kody diagnostyczne błędów OIDC bez logowania tokenów, kodów autoryzacji ani opisów odpowiedzi zawierających dane.
+- Test integracyjny na odizolowanym PostgreSQL sprawdza blokadę dostępu przed TOTP i przyznanie sesji administratora po enrollmencie. TypeScript, OIDC/TOTP i build frontend przechodzą.
+
 ## Odbiór Ubuntu Server 26.04, 2 grudnia 2026
 
 - Przygotowano izolowany stos Docker CE 29.10.1 / Compose V2 2.40.3 na serwerze. Włączono cgroups v2, AppArmor i ograniczenie ruchu kontenerów; nie otwierano portów publicznych i nie zmieniano Cloudflare/DNS.

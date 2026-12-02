@@ -2,12 +2,13 @@ import {randomBytes,randomUUID} from 'node:crypto';
 import type {FastifyInstance} from 'fastify';
 import {verifyPassword} from './passwords.js';
 import {z} from 'zod';
-import {sql,audit} from './db.js';
+import {sql,audit,encrypt,decrypt} from './db.js';
 import {config} from './config.js';
 import {fail,hashToken,sessionCookie,sessionCookieOptions} from './authTokens.js';
 import {loginIdentifier} from './security.js';
 import {microsoftOidc,type OidcFlow,type SchoolIdentity} from './microsoftOidc.js';
 import {microsoftCallbackPath,type MicrosoftConfig} from './schoolAuthConfig.js';
+import {base32,matchingStep} from './totp.js';
 
 const browserCookie='__Host-zh-oidc';
 const browserOptions={path:'/',httpOnly:true,secure:true,sameSite:'lax'} as const;
@@ -87,12 +88,14 @@ async function provisionSchoolSession(identity:SchoolIdentity,link:LinkProof|nul
     values(${userId},${username},${email},'microsoft-oidc',true,${config.MAX_PROJECTS})`;
    await tx`insert into microsoft_identities(tenant_id,object_id,user_id) values(${tenantId},${objectId},${userId})`;
   }
-  const [active]=await tx`select id from users where id=${userId} and role='user'
+  const [active]=await tx`select id,role from users where id=${userId} and role in ('user','admin')
    and not disabled and (not banned or banned_until<=now()) for update`;
   if(!active)throw fail(403,'SCHOOL_ACCESS_DENIED');
-  await tx`insert into sessions(id,user_id,created_at,expires_at,auth_method)
-   values(${hashToken(token)},${userId},now(),now()+interval '8 hours','microsoft')`;
-  return userId;
+  const isAdmin=active.role==='admin';
+  await tx`insert into sessions(id,user_id,created_at,expires_at,mfa_verified,auth_method)
+   values(${hashToken(token)},${userId},now(),now()+case when ${isAdmin} then interval '10 minutes' else interval '8 hours' end,false,
+    ${isAdmin?'microsoft_pending':'microsoft'})`;
+  return {userId,isAdmin};
  });
 }
 
@@ -138,8 +141,12 @@ export function registerMicrosoftAuth(app:FastifyInstance,settings:MicrosoftConf
   const token=randomBytes(32).toString('hex');
   try{
    const link=attempt.link_user_id?{userId:attempt.link_user_id,passwordDigest:attempt.link_password_digest}:null;
-   const userId=await provisionSchoolSession(identity,link,token);
-   await audit(userId,link?'school.identity.link':'school.login').catch(()=>req.log.warn('School login audit could not be recorded'));
+   const result=await provisionSchoolSession(identity,link,token);
+   if(result.isAdmin){
+    reply.setCookie(sessionCookie,token,{...sessionCookieOptions,maxAge:600});
+    return redirect('admin-otp');
+   }
+   await audit(result.userId,link?'school.identity.link':'school.login').catch(()=>req.log.warn('School login audit could not be recorded'));
    reply.setCookie(sessionCookie,token,{...sessionCookieOptions,maxAge:28800});
    return redirect('ok');
   }catch(error:any){
@@ -149,5 +156,46 @@ export function registerMicrosoftAuth(app:FastifyInstance,settings:MicrosoftConf
    req.log.error('School session could not be created');
    return redirect('unavailable');
   }
+ });
+
+ app.post('/api/auth/microsoft/admin-totp/setup',{bodyLimit:1024,config:{rateLimit:{max:6,timeWindow:'15 minutes'}}},async(req)=>{
+  const token=req.cookies[sessionCookie]??'';
+  const [pending]=await sql`select u.id,u.username from sessions s join users u on u.id=s.user_id
+   where s.id=${hashToken(token)} and s.auth_method='microsoft_pending' and s.expires_at>now()
+    and u.role='admin' and not u.disabled and (not u.banned or u.banned_until<=now())`;
+  if(!pending)throw fail(401,'SCHOOL_ADMIN_AUTH_EXPIRED');
+  let [credential]=await sql`select encrypted_key,setup_complete from admin_totp where user_id=${pending.id}`;
+  if(!credential){
+   const key=randomBytes(20);
+   await sql`insert into admin_totp(user_id,encrypted_key,setup_complete) values(${pending.id},${encrypt(key.toString('hex'))},false) on conflict(user_id) do nothing`;
+   [credential]=await sql`select encrypted_key,setup_complete from admin_totp where user_id=${pending.id}`;
+  }
+  if(credential.setup_complete) return {configured:true};
+  return {configured:false,secret:base32(Buffer.from(decrypt(credential.encrypted_key),'hex')),accountName:pending.username};
+ });
+
+ app.post('/api/auth/microsoft/admin-totp/verify',{bodyLimit:1024,config:{rateLimit:{max:8,timeWindow:'15 minutes'}}},async(req,reply)=>{
+  const {otp}=z.object({otp:z.string().regex(/^\d{6}$/)}).parse(req.body);
+  const token=req.cookies[sessionCookie]??'';
+  const userId=await sql.begin(async tx=>{
+   const [pending]=await tx`select u.id from sessions s join users u on u.id=s.user_id
+    where s.id=${hashToken(token)} and s.auth_method='microsoft_pending' and s.expires_at>now()
+     and u.role='admin' and not u.disabled and (not u.banned or u.banned_until<=now()) for update of s,u`;
+   if(!pending)throw fail(401,'SCHOOL_ADMIN_AUTH_EXPIRED');
+   const [credential]=await tx`select encrypted_key,last_used_step,setup_complete from admin_totp where user_id=${pending.id} for update`;
+   if(!credential)throw fail(403,'ADMIN_TOTP_SETUP_REQUIRED');
+   const step=matchingStep(Buffer.from(decrypt(credential.encrypted_key),'hex'),otp);
+   if(step===null)throw fail(401,'ADMIN_TOTP_INVALID');
+   const [used]=await tx`update admin_totp set last_used_step=${step},setup_complete=true where user_id=${pending.id}
+    and (last_used_step is null or last_used_step<${step}) returning user_id`;
+   if(!used)throw fail(401,'ADMIN_TOTP_INVALID');
+   const [verified]=await tx`update sessions set auth_method='microsoft',mfa_verified=true,expires_at=now()+interval '8 hours'
+    where id=${hashToken(token)} and auth_method='microsoft_pending' returning user_id`;
+   if(!verified)throw fail(401,'SCHOOL_ADMIN_AUTH_EXPIRED');
+   return pending.id;
+  });
+  await audit(userId,'school.admin.login').catch(()=>req.log.warn('School administrator login audit could not be recorded'));
+  reply.setCookie(sessionCookie,token,{...sessionCookieOptions,maxAge:28800});
+  return {ok:true};
  });
 }

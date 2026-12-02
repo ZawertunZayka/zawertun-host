@@ -34,7 +34,8 @@ async function sendEmailVerification(user:{id:string,email:string,username:strin
 const commonPublicRoutes=new Set([
  '/api/public/status','/api/public/abuse','/api/health','/api/theme','/api/auth/options','/api/auth/login','/api/auth/emergency',
  '/api/auth/register','/api/auth/verify-email','/api/auth/resend-verification',
- '/api/auth/password/request','/api/auth/password/reset','/api/auth/microsoft/start',microsoftCallbackPath,
+ '/api/auth/password/request','/api/auth/password/reset','/api/auth/microsoft/start',
+ '/api/auth/microsoft/admin-totp/setup','/api/auth/microsoft/admin-totp/verify',microsoftCallbackPath,
 ]);
 const oldPasswordFallback='$argon2id$v=19$m=19456,t=2,p=1$N2UyNGE5MzM0NTI4NDZjZQ$M3DtbcLRHwLfOyHUeyvsoOtZwuRXIm73EcW/+bSmH1A';
 
@@ -42,7 +43,7 @@ export async function authenticatedUser(token:string){
  const available=or(eq(users.banned,false),and(eq(users.banned,true),isNotNull(users.banned_until),lte(users.banned_until,new Date())));
  const breakglass=expression`(${users.role}='admin' and ${sessions}.auth_method='breakglass' and ${sessions}.mfa_verified)`;
  const policy=config.AUTH_MODE==='microsoft'
-  ?or(breakglass,expression`(${users.role}='user' and ${sessions}.auth_method='microsoft'
+  ?or(breakglass,expression`((${users.role}='user' or (${users.role}='admin' and ${sessions}.mfa_verified)) and ${sessions}.auth_method='microsoft'
     and exists(select 1 from microsoft_identities identity where identity.user_id=${users.id}
       and identity.tenant_id=${microsoftConfig!.tenantId}))`)
   :config.AUTH_MODE==='school_email'

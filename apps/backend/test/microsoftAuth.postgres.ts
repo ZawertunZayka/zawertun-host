@@ -20,13 +20,14 @@ test('Entra callback links accounts transactionally and isolates emergency login
  const primary=await seedAccount('user');
  const secondary=await seedAccount('user');
  const administrator=await seedAccount('admin');
+ const schoolAdministrator=await seedAccount('admin');
  const projectId=randomUUID();
- const codeForNew=randomUUID(),codeForLink=randomUUID();
+ const codeForNew=randomUUID(),codeForLink=randomUUID(),codeForAdmin=randomUUID();
  const adminKey=randomBytes(20);
  const validCallback='/api/auth/microsoft/callback';
  const headers={origin:settings.callback.origin};
  let requests=0;
- const identities=new Set([codeForNew,codeForLink]);
+ const identities=new Set([codeForNew,codeForLink,codeForAdmin]);
  const cookies=(response:{cookies:Array<{name:string;value:string}>},name:string)=>{
   const found=response.cookies.find(item=>item.name===name);
   assert.ok(found);
@@ -35,6 +36,11 @@ test('Entra callback links accounts transactionally and isolates emergency login
  async function seedAccount(role:string){
   const id=randomUUID(),username='user_'+id.slice(0,8),email=username+'@example.test';
   return {id,username,email,role};
+ }
+ function decodeBase32(value:string){
+  const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';let bits=0,buffer=0;const bytes:number[]=[];
+  for(const char of value){buffer=(buffer<<5)|alphabet.indexOf(char);bits+=5;if(bits>=8){bytes.push((buffer>>>(bits-8))&255);bits-=8;}}
+  return Buffer.from(bytes);
  }
  const me=(token:string)=>app.inject({method:'GET',url:'/api/me',cookies:{'__Host-zh':token}});
  const post=(path:string,payload:object)=>app.inject({method:'POST',url:'/api/auth/'+path,payload,headers});
@@ -52,13 +58,14 @@ test('Entra callback links accounts transactionally and isolates emergency login
  }
  try{
   await migrate();
-  for(const entry of [primary,secondary,administrator]){
+  for(const entry of [primary,secondary,administrator,schoolAdministrator]){
    await sql`insert into users(id,username,email,password_hash,email_verified,role,terms_version)
     values(${entry.id},${entry.username},${entry.email},${passHash},true,${entry.role},${CURRENT_TERMS_VERSION})`;
   }
   await sql`insert into projects(id,user_id,name,slug,runtime) values
    (${projectId},${primary.id},'Existing site',${'site-'+projectId.slice(0,8)},'static')`;
   await sql`insert into admin_totp(user_id,encrypted_key) values(${administrator.id},${encrypt(adminKey.toString('hex'))})`;
+  await sql`insert into microsoft_identities(tenant_id,object_id,user_id) values(${settings.tenantId},${codeForAdmin},${schoolAdministrator.id})`;
   await app.register(cookie);
   await auth(app,{
    async authorize(flow){return new URL('https://login.microsoftonline.com/?'+new URLSearchParams({state:flow.state}));},
@@ -109,6 +116,21 @@ test('Entra callback links accounts transactionally and isolates emergency login
   const emergency=await post('emergency',{identifier:administrator.username,password,otp});
   assert.equal(emergency.statusCode,200);
   assert.equal((await me(cookies(emergency,'__Host-zh'))).json().role,'admin');
+
+  const schoolAdmin=await callback(await start(),codeForAdmin);
+  result(schoolAdmin,'admin-otp');
+  const pendingToken=cookies(schoolAdmin,'__Host-zh');
+  assert.equal((await me(pendingToken)).statusCode,401,'the Microsoft callback alone does not grant administrator access');
+  const setup=await app.inject({method:'POST',url:'/api/auth/microsoft/admin-totp/setup',cookies:{'__Host-zh':pendingToken},headers});
+  assert.equal(setup.statusCode,200);
+  assert.equal(setup.json().configured,false,'new school administrators receive an MFA enrollment key');
+  assert.match(setup.json().secret,/^[A-Z2-7]{32}$/);
+  const schoolKey=decodeBase32(setup.json().secret);
+  const schoolOtp=codeForStep(schoolKey,Math.floor(Date.now()/30000)+1);
+  const verified=await app.inject({method:'POST',url:'/api/auth/microsoft/admin-totp/verify',cookies:{'__Host-zh':pendingToken},headers,payload:{otp:schoolOtp}});
+  assert.equal(verified.statusCode,200);
+  assert.equal((await me(pendingToken)).json().id,schoolAdministrator.id,'administrator access requires Microsoft identity and TOTP');
+  assert.equal((await me(pendingToken)).json().role,'admin');
  }finally{
   await app.close();
   await sql.end();

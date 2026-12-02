@@ -103,6 +103,7 @@ CREATE TABLE IF NOT EXISTS admin_totp(
  encrypted_key text NOT NULL,
  last_used_step bigint
 );
+ALTER TABLE admin_totp ADD COLUMN IF NOT EXISTS setup_complete boolean NOT NULL DEFAULT true;
 CREATE UNIQUE INDEX IF NOT EXISTS sessions_public_id_idx ON sessions(public_id);
 CREATE INDEX IF NOT EXISTS sessions_user_id_idx ON sessions(user_id);
 CREATE TABLE IF NOT EXISTS password_reset_tokens(

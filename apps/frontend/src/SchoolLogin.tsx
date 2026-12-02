@@ -1,4 +1,4 @@
-import {useState,type FormEvent,type ReactNode} from 'react';
+import {useEffect,useState,type FormEvent,type ReactNode} from 'react';
 import {api} from './api';
 
 export type AuthOptions={mode:'legacy'|'microsoft'|'school_email';registrationOpen:boolean;schoolDomain:string};
@@ -20,7 +20,13 @@ function LoginLayout({themeButton,children}:{themeButton:ReactNode;children:Reac
 
 export function SchoolLogin({themeButton,describeError,go,schoolDomain}:LoginProps&{schoolDomain:string}){
  const [link,setLink]=useState(false),[busy,setBusy]=useState(false);
+ const [adminMfa,setAdminMfa]=useState(()=>new URLSearchParams(location.search).get('school')==='admin-otp');
+ const [totpInfo,setTotpInfo]=useState<{configured:boolean;secret?:string;accountName?:string}|null>(null);
  const [error,setError]=useState(()=>statusMessages[new URLSearchParams(location.search).get('school')??'']??'');
+ useEffect(()=>{
+  if(!adminMfa)return;
+  api('/auth/microsoft/admin-totp/setup','POST',{}).then(setTotpInfo).catch(cause=>setError(describeError(cause)));
+ },[adminMfa,describeError]);
  async function start(credentials?:{identifier:string;password:string}){
   setBusy(true);
   setError('');
@@ -36,7 +42,29 @@ export function SchoolLogin({themeButton,describeError,go,schoolDomain}:LoginPro
   const data=new FormData(event.currentTarget);
   void start({identifier:String(data.get('identifier')),password:String(data.get('password'))});
  }
+ async function verifyAdmin(event:FormEvent<HTMLFormElement>){
+  event.preventDefault();
+  const otp=String(new FormData(event.currentTarget).get('otp')??'');
+  setBusy(true);setError('');
+  try{await api('/auth/microsoft/admin-totp/verify','POST',{otp});location.assign('/');}
+  catch(cause){setError(describeError(cause));setBusy(false);}
+ }
  return <LoginLayout themeButton={themeButton}>
+  {adminMfa?<>
+   <h2>Dodatkowe zabezpieczenie administratora</h2>
+   {totpInfo?.secret&&<div role="status" className="success">
+    <p>Dodaj ten klucz do aplikacji uwierzytelniającej jako konto czasowe (TOTP, 6 cyfr, 30 sekund):</p>
+    <code>{totpInfo.secret}</code>
+    <p>Klucz jest wyświetlany tylko podczas konfiguracji. Zachowaj go prywatnie.</p>
+   </div>}
+   {totpInfo===null&&!error&&<p>Przygotowuję konfigurację aplikacji uwierzytelniającej…</p>}
+   {error&&<p role="alert" className="error">{error}</p>}
+   {totpInfo&&<form onSubmit={verifyAdmin}>
+    <p>{totpInfo.configured?'Potwierdź logowanie kodem z aplikacji uwierzytelniającej.':'Po dodaniu klucza wpisz wygenerowany kod, aby zakończyć konfigurację.'}</p>
+    <label>Kod jednorazowy<input name="otp" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required autoFocus/></label>
+    <button className="primary" disabled={busy}>{busy?'Proszę czekać…':'Potwierdź kod'}</button>
+   </form>}
+  </>:<>
   <h2>Zaloguj się kontem szkolnym</h2>
   <p>Wybierz konto w domenie <strong>{schoolDomain}</strong>. Hasło szkolne wpisujesz wyłącznie na stronie Microsoft.</p>
   {error&&<p role="alert" className="error">{error}</p>}
@@ -53,6 +81,7 @@ export function SchoolLogin({themeButton,describeError,go,schoolDomain}:LoginPro
   <nav className="actions" aria-label="Informacje">
    <a href="/privacy">Prywatność</a><a href="/report-abuse">Zgłoś nadużycie</a><a href="/status">Stan usług</a>
   </nav>
+  </>}
  </LoginLayout>;
 }
 

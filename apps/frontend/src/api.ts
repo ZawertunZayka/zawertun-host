@@ -28,6 +28,7 @@ const messages:Record<string,string>={
  'ADMIN_TOTP_REQUIRED': 'Wpisz kod z aplikacji uwierzytelniającej.',
  'ADMIN_TOTP_INVALID': 'Kod jest nieprawidłowy, wykorzystany lub wygasł.',
  'ADMIN_TOTP_SETUP_REQUIRED': 'Administrator musi skonfigurować uwierzytelnianie dwuskładnikowe na serwerze.',
+ 'SCHOOL_ADMIN_AUTH_EXPIRED': 'Sesja administratora wygasła. Zaloguj się ponownie kontem szkolnym.',
  'PASSWORD_EMAIL_UNAVAILABLE': 'Odzyskiwanie hasła przez e-mail jest chwilowo niedostępne.',
  'PASSWORD_RESET_INVALID': 'Link jest nieprawidłowy lub wygasł. Poproś o nowy.',
  'SESSION_NOT_FOUND': 'Ta sesja jest już zakończona.',
