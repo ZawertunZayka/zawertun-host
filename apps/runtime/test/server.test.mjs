@@ -20,10 +20,27 @@ test('runtime configuration rejects invalid resource limits and unexpected SFTP 
  assert.equal(runtimeLimits({ZAWERTUN_NATIVE_SFTP_NETWORK:'zawertun-sftp'}).sftpNetwork,'zawertun-sftp');
  for(const [name,values] of Object.entries({
   PROJECT_MEMORY_MB:['0','4097','Infinity'],PROJECT_CPU:['0','4.1','NaN'],
-  PROJECT_PIDS:['-1','513','1.5'],MAX_RUNNING:['0','101'],NET2FTP_MAX_RUNNING:['0','91'],
+  PROJECT_PIDS:['-1','513','1.5'],MAX_RUNNING:['0','301'],NET2FTP_MAX_RUNNING:['0','91'],
   HOST_MEMORY_RESERVE_MB:['0','511','NaN'],MAX_USERS:['0','10001'],MAX_PROJECTS:['-1','101'],
   ZAWERTUN_NATIVE_SFTP_NETWORK:['','host','zawertun-sfpt'],
  }))for(const value of values)assert.throws(()=>runtimeLimits({[name]:value}),Error,`${name}=${value}`);
+});
+
+test('300 runtime slots are configurable without unbounded Docker inspections',async()=>{
+ const configured=runtimeLimits({MAX_RUNNING:'300'});
+ assert.equal(configured.running,300);
+ const mib=1024*1024;
+ const broker=new RuntimeBroker({limits:{...configured,hostMemoryReserveMb:512}});
+ const rows=Array.from({length:300},(_,i)=>({Id:String(i),Names:[`/zh-p-${id}`],Labels:{'zawertun.project':id}}));
+ broker.allContainers=async()=>rows;
+ broker.daemonJson=async()=>({body:{MemTotal:16384*mib}});
+ let active=0,peak=0,checked=0;
+ broker.container=async()=>{active++;peak=Math.max(peak,active);await new Promise(resolve=>setTimeout(resolve,1));active--;checked++;return {HostConfig:{Memory:32*mib}};};
+ assert.equal((await broker.memoryCapacity(32*mib)).length,300);
+ assert.equal(checked,300);
+ assert.ok(peak<=8);
+ broker.daemonJson=async()=>({body:{MemTotal:10240*mib}});
+ await assert.rejects(broker.memoryCapacity(256*mib),{statusCode:409,message:'Host memory budget reached'});
 });
 
 function close(server){

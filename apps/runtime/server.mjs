@@ -23,7 +23,7 @@ export function runtimeLimits(env=process.env){
  return {
   memoryMb:integer(env.PROJECT_MEMORY_MB,128,32,4096),cpu,
   pids:integer(env.PROJECT_PIDS,64,8,512),
-  running:integer(env.MAX_RUNNING,60,1,100),
+  running:integer(env.MAX_RUNNING,60,1,300),
   net2ftp:integer(env.NET2FTP_MAX_RUNNING,4,1,90),
   hostMemoryReserveMb:integer(env.HOST_MEMORY_RESERVE_MB,3072,512,1048576),
   projects:Math.max(1,integer(env.MAX_USERS,30,1,10000)*integer(env.MAX_PROJECTS,12,0,100)),
@@ -156,7 +156,16 @@ export class RuntimeBroker {
  async memoryCapacity(requested){
   const running=await this.allContainers(true);
   const {body:host}=await this.daemonJson('GET','/info');
-  const active=await Promise.all(running.map(container=>this.container(container.Id)));
+  // Keep Docker inspection concurrency bounded even with hundreds of projects.
+  // Admission remains serialized, and every live container is still checked.
+  const active=new Array(running.length);
+  let next=0;
+  await Promise.all(Array.from({length:Math.min(8,running.length)},async()=>{
+   while(next<running.length){
+    const index=next++;
+    active[index]=await this.container(running[index].Id);
+   }
+  }));
   const reservations=active.map(container=>container.HostConfig?.Memory);
   const bounded=memory=>Number.isSafeInteger(memory)&&memory>0;
   if(!Number.isSafeInteger(host.MemTotal)||!bounded(requested)||!reservations.every(bounded)){
