@@ -6,7 +6,7 @@
 - Poprawiono host `INPUT` guard, aby odpowiedzi na połączenia do loopback-publikowanych portów SFTP przechodziły, zachowując blokadę nowych połączeń kontener → host.
 - Rzeczywisty przebieg integracyjny Ubuntu przeszedł 25/25 scenariuszy, w tym testy multi-user, izolację baz/projektów, limity CPU/RAM/PID/dysku, terminal, SFTP i usuwanie konta. Szczyt backendu przy transferze 20 MiB wyniósł 284 MiB.
 - Testowe konta, projekty, loop-mounty, sieci, kontenery i wolumeny zostały usunięte po odbiorze. Raport szczegółowy znajduje się w `docs/test-results/ubuntu-server-integration-2026-12-02.md`.
-- Stary stan aplikacji i Telegrama pozostaje w kopii awaryjnej root-only na serwerze; nowa aplikacja i Tunnel nie zostały uruchomione jako produkcja. DNS i domena pozostały bez zmian.
+- Stary stan aplikacji i Telegrama pozostaje w kopii awaryjnej root-only na serwerze. Nową aplikację uruchomiono lokalnie przez systemd i włączono autostart; Tunnel pozostaje wyłączony. DNS i domena pozostały bez zmian.
 
 ## Przygotowanie 1.0 — gałąź production-ready, 1 grudnia 2026
 
