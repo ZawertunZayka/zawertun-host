@@ -4,15 +4,18 @@ Stan prac na 2 grudnia 2026, gałąź `production-ready`.
 
 ## Zmiana adresu panelu i limitów — 2 grudnia 2026
 
-- `www.zawertun.com` jest nowym adresem panelu, a domena główna oraz `host.zawertun.com` mają przekierowywać do niego. Właściciel potwierdził dodanie callback URI `https://www.zawertun.com/api/auth/microsoft/callback` w Microsoft Entra.
-- Limit konta to 5 projektów i wspólna pula 1200 MiB. Obecny projekt ma alokację 4096 MiB, choć system plików zawiera około 1 MiB danych; jego obraz wymaga kopii i bezpiecznego shrink ext4 przed zmianą alokacji.
-- Nowe konta Entra dostają login z podpisanego `preferred_username` szkolnego konta (np. `oklufinskyi` → `O.Klufinskyi`); kolizja otrzyma sufiks oparty na `tid` i `oid`. Bieżące konto administratora zachowuje UUID i rolę.
-- Lokalny typecheck backendu, 136 testów jednostkowych/integracyjnych oraz produkcyjna kompilacja i typecheck frontendu zakończyły się powodzeniem. Wdrożenie i zewnętrzne testy smoke pozostają do wykonania.
+- Wdrożono commit `e5301c6` na działającym serwerze. `www.zawertun.com` zwraca HTTP 200; `zawertun.com` i `host.zawertun.com` przekierowują do `www`, zachowując ścieżkę. Dotychczasowy testowy projekt nadal zwraca HTTP 200.
+- Właściciel potwierdził dodanie callback URI `https://www.zawertun.com/api/auth/microsoft/callback` w Microsoft Entra. `/api/auth/options` pokazuje tryb Microsoft i zamkniętą rejestrację; test publicznego endpointu startowego zwrócił `redirect_uri`, `response_type=code`, scope `openid profile`, S256, state, nonce i challenge.
+- Backend, PostgreSQL, MariaDB, Docker i storage zwracają `ok`; jednostki systemd hosta i Tunnel są aktywne. Faktyczne zakończenie wejścia kontem ucznia nadal wymaga testu użytkownika w przeglądarce.
+- Ustawiono limit 5 projektów i 1200 MiB wspólnej puli konta. Po pełnej kopii migracyjnej obraz istniejącego projektu bezpiecznie zmniejszono offline z 4096 do 1200 MiB; po remount dane zachowały się (około 1,1 MiB zajętego miejsca), projekt zwraca HTTP 200.
+- Istniejące konto zachowało UUID oraz rolę `admin`; login zmieniono na `O.Klufinskyi`, limit projektów na 5, a konfiguracja TOTP administratora jest zapisana.
+- Nowe konta Entra dostają login z podpisanego `preferred_username` szkolnego konta (np. `oklufinskyi` → `O.Klufinskyi`); kolizja otrzyma sufiks oparty na `tid` i `oid`.
+- Lokalny typecheck backendu, 136 testów jednostkowych/integracyjnych oraz produkcyjna kompilacja i typecheck frontendu zakończyły się powodzeniem. Kopia migracyjna znajduje się w `/opt/zawertun-host/backups/migration/20261202T193809Z`, konfiguracja przed zmianą i źródła — w `backups/system`.
 
 ## Aktualizacja Entra i konta administratora — 2 grudnia 2026
 
-- Na działającym `host.zawertun.com` aktywna jest rejestracja Microsoft Entra, a publiczny panel zwraca HTTP 200. Sekret aplikacji został zastąpiony i test token endpointu Entra zwrócił HTTP 200. Jego aktualną wartość należy później ponownie obrócić, ponieważ została przesłana w rozmowie.
-- Właściciel potwierdził konto `szk_1b1091c892bd9c32f2a3`; przypisano mu rolę `admin` i zapisano zmianę w dzienniku audytu. TOTP nie jest jeszcze skonfigurowane.
+- Wcześniejszy stan `host.zawertun.com` i syntetycznego loginu został zastąpiony zmianą opisaną powyżej: panelem `www.zawertun.com` i loginem `O.Klufinskyi`.
+- Konto zachowuje UUID i rolę `admin`; ustawiono TOTP administratora. Wartość sekretu aplikacji przekazana w rozmowie wymaga rotacji po przetestowaniu wejścia.
 - Administrator logujący się przez Microsoft najpierw trafia do 10-minutowej sesji oczekującej. Backend nie udostępnia panelu przed poprawnym kodem TOTP. Pierwsze wejście wyświetla klucz rejestracyjny, zapisany szyfrowany w bazie; następne wejścia wymagają kodu z aplikacji.
 - Nowy przepływ został wdrożony po przejściu TypeScript check, builda frontendu, testów OIDC/TOTP (22/22), testów frontendu (14/14) i integracji callbacku + administratora + MFA na odizolowanym PostgreSQL (1/1). Tymczasowy kontener i sieć testowa zostały usunięte.
 - Backend i Caddy działają; backend jest healthy, strona publiczna zwraca HTTP 200, a tryb rejestracji publicznej pozostaje wyłączony. Nadal trzeba potwierdzić rzeczywiste logowanie szkolnym kontem. Ostatnie wcześniej zebrane próby callbacku kończyły się odmową; po włączeniu bezpiecznej diagnostyki nowej próby jeszcze nie było.
@@ -27,7 +30,7 @@ Stan prac na 2 grudnia 2026, gałąź `production-ready`.
 - Po teście usunięto konta fixture, testowe projekty i bazy, kontenery, sieci, obrazy loop/ext4 i wolumeny Compose. Docker pozostał aktywny, a wymagany przez niego storage broker pracuje bez testowych mountów (około 17 MiB RAM).
 - Po żądaniu operatora `zawertun-host.service` uruchomiono i włączono w `multi-user.target`; stack Compose działa, a `scripts/install-ubuntu.sh --check` zwrócił `ok` dla backendu, PostgreSQL, MariaDB, Docker i storage. Caddy mapuje porty wyłącznie na loopback (`127.0.0.1:80` i `127.0.0.1:8443`).
 - Po żądaniu operatora uruchomiono istniejący Cloudflare Tunnel `zawertun-host`; `cloudflared.service` jest aktywna i włączona przy starcie. Istniejące rekordy `@`, `host`, `db` i `*` pozostawiono; ich opublikowane trasy poprawiono z niedostępnego loopbacku kontenera na usługę `http://caddy:80`. Zewnętrzny HTTPS zwracał HTTP 200 dla `host.zawertun.com` i `db.zawertun.com`; Cloudflare connector ma cztery zdrowe edge-połączenia. Porty serwera pozostają loopback-only.
-- Backend pracuje w `AUTH_MODE=microsoft`; `REGISTRATION_OPEN=false`, `ADMIN_TOTP_REQUIRED=true`, identyfikatory Entra, callback URI i client secret są w root-only `.env` (0600). Użyto poprzedniego client secret na wyraźne polecenie operatora, mimo że wartość była wcześniej ujawniona. `scripts/install-ubuntu.sh --check` zwrócił pięć `ok`, a `/api/auth/options` potwierdził `mode=microsoft` i zamkniętą rejestrację. Pierwszy test szkolnego logowania zakończył się AADSTS50011: redirect URI nie ma w App Registration. Oczekuje na aktualizację w Entra portalu. Początkowe konto administratora nie zostało utworzone.
+- Backend pracuje w `AUTH_MODE=microsoft`; `REGISTRATION_OPEN=false`, `ADMIN_TOTP_REQUIRED=true`, identyfikatory Entra, callback URI i client secret są w root-only `.env` (0600). Właściciel dodał nowy redirect URI. `/api/auth/options` potwierdza tryb Microsoft; rzeczywiste zakończenie szkolnego logowania nadal wymaga próby w przeglądarce.
 - `systemd-networkd-wait-online.service` nadal ma wcześniejszy status failed; jego konfiguracji nie zmieniano, ponieważ może należeć do sieci Tailscale/hosta.
 - Cloudflare Tunnel działa, ale logowanie uczniów i konto administratora wymagają zakończenia konfiguracji Entra i testów operatora.
 

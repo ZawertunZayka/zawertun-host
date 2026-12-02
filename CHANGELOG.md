@@ -5,6 +5,8 @@
 - Ustawiono `www.zawertun.com` jako kanoniczny adres panelu. Caddy kieruje do niego ruch z domeny głównej i starego `host.zawertun.com`; callback Entra wskazuje nowy adres.
 - Domyślne limity konfiguracji zmieniono na 5 projektów oraz 1200 MiB wspólnej przestrzeni konta i limitu pojedynczego projektu.
 - Nowe konta Entra otrzymują login wyliczony z podpisanego szkolnego adresu użytkownika; w razie zajętej nazwy używany jest sufiks pochodzący z `tid` i `oid`.
+- Wdrożono zmianę na serwerze: istniejące konto zachowało UUID i uprawnienia administratora, otrzymało login `O.Klufinskyi` i limit pięciu projektów. Po sprawdzonej kopii offline zmniejszono obraz ext4 istniejącego projektu do 1200 MiB bez utraty danych.
+- Zweryfikowano `www` HTTP 200, przekierowania apex i starego `host` na `www`, publiczny testowy projekt HTTP 200, health wszystkich podstawowych usług oraz początkowe parametry Entra Code + PKCE.
 
 ## Administracyjne logowanie szkolne, 2 grudnia 2026
 
