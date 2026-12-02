@@ -54,6 +54,7 @@ docker run -d --name "$app" --network "$network" \
   -e PROJECT_PATH=/_net2ftp/123e4567-e89b-42d3-a456-426614174000 \
   -v "$fixture_root/sftp-password:/run/secrets/sftp-password:ro,z" \
   zawertun/net2ftp:local >/dev/null
+docker exec "$sftp" /usr/sbin/sshd -t -f /etc/ssh/sshd_config
 for container in "$app" "$sftp"; do
   [[ $(docker inspect --format '{{.HostConfig.ReadonlyRootfs}} {{.State.Running}} {{.State.OOMKilled}}' "$container") == 'true true false' ]]
   if docker exec -u 0 "$container" sh -c 'touch /etc/.zsti-rootfs-probe' 2>/dev/null; then

@@ -330,6 +330,7 @@ const keyPath=path.join(fixtureDir,'sftp-key');
 assert.equal(spawnSync('ssh-keygen',['-q','-t','ed25519','-N','','-f',keyPath]).status,0);
 const sftp=await req(`/projects/${pa.id}/sftp`,{cookie:A,method:'POST',body:{publicKey:readFileSync(keyPath+'.pub','utf8').trim()}});
 assert.equal(sftp.status,200,JSON.stringify(sftp.body));
+docker(['exec','zh-sftp-'+pa.id,'/usr/sbin/sshd','-t','-f','/etc/ssh/sshd_config']);
 const sftpArgs=['-q','-o','StrictHostKeyChecking=no','-o','UserKnownHostsFile=/dev/null','-o','BatchMode=yes','-i',keyPath,'-P',String(sftp.body.port),'-b','-','project@127.0.0.1'];
 let sf;
 for(let attempt=0;attempt<15;attempt++){
