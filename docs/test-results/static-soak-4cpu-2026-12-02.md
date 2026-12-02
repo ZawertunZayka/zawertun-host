@@ -2,6 +2,8 @@
 
 Ten test mierzy pojedynczy proces eksperymentalnego serwera Rust/Axum przez trzy kolejne fazy po 20 000 żądań (razem 60 000) przy równoległości 16. Ten sam proces działał we wszystkich fazach. Klient i serwer korzystali z tymczasowych katalogów z 300 syntetycznymi projektami i plikami 1 KiB w `/tmp` (tmpfs, ciepły cache), przez osobny Unix socket, bez danych produkcyjnych. Pierwsze 16 klientów w każdej fazie synchronizowało start. Ścieżki traversal, symlink, hardlink i nieznany UUID zwróciły 404; HEAD zwrócił 200 bez treści.
 
+Pomiar wykonano przed dodaniem obecnego ogranicznika połączeń; ponowne uruchomienie na nowszej wersji mierzy inny binarny artefakt i może dać inne wyniki.
+
 Scope systemd użytkownika obejmował klienta i serwer, z `cpu.max=400000 100000`, powinowactwem CPU `0,1,2,3` (cztery logiczne CPU), `memory.max=13958643712` (13 GiB) i `memory.swap.max=0`. Jest to współdzielony komputer i5-12450H; ograniczenie nie emuluje wydajności i5-4440 ani HDD. SHA-256 badanego pliku Rust: `fe79e1891f7400cb2f82ca0c0040f112bf6a15b2e5cc39185593f8604fde52f1`; skrypt pomiarowy: `a15b41255cd783046beb299c09ccc7adef3b36c828dd1772b09a73c2e8503e2a`.
 
 | Faza | Czas | HTTP 200 | Błędy i 503 | Sukcesy/s | p95 | p99 | RSS serwera przed → po | Szczyt RSS serwera |
