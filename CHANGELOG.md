@@ -1,5 +1,11 @@
 # Historia zmian
 
+## Przygotowanie pojemności dla 300 stron PHP
+
+- Ograniczono liczbę równoległych inspekcji Docker podczas sprawdzania rezerwacji pamięci; każdy działający kontener nadal podlega sprawdzeniu.
+- Ograniczono wspólną liczbę równoległych odczytów stanu projektów na stronie administracyjnej, zachowując kolejność i format odpowiedzi.
+- Dopuszczono `MAX_RUNNING` do 300 w backendzie i brokerze przy zachowaniu domyślnego limitu 60 oraz kontroli rezerwy RAM hosta. Nie potwierdza to pojemności produkcyjnej dla 300 projektów.
+
 ## Panel www, limity uczniowskie i nazwy kont, 2 grudnia 2026
 
 - Ustawiono `www.zawertun.com` jako kanoniczny adres panelu. Caddy kieruje do niego ruch z domeny głównej i starego `host.zawertun.com`; callback Entra wskazuje nowy adres.

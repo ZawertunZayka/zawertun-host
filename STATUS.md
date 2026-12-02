@@ -2,6 +2,14 @@
 
 Stan prac na 2 grudnia 2026, gałąź `production-ready`.
 
+## Przygotowanie do 300 jednoczesnych stron PHP — 2 grudnia 2026
+
+- Cel operatora to 300 jednocześnie działających stron PHP. Obecny limit produkcyjny wynosi 60 kontenerów, a każdy projekt PHP ma limit 128 MiB. Sama suma takich limitów dla 300 projektów to 37,5 GiB; serwer ma około 13 GiB pamięci. Wyniki nie potwierdzają tej pojemności.
+- W kodzie dopuszczono konfigurację do 300 kontenerów bez zmiany domyślnej wartości 60. Broker ogranicza jednoczesne inspekcje Docker do ośmiu, nadal sprawdza każdą rezerwację i zachowuje rezerwę pamięci hosta. Panel administratora ogranicza równoległe odczyty stanu projektów do dwóch dla wszystkich żądań administratorów.
+- Testy kodu obejmują 300 syntetycznych rekordów, kolejność i ograniczenie równoległości; nie są pomiarem 300 kontenerów ani rzeczywistych stron. Test obciążeniowy wymaga oddzielnej maszyny o porównywalnych zasobach oraz uzgodnionego profilu ruchu.
+- Twardy limit aktywnych obrazów wynosi 120 GiB; suma maksymalnych przydziałów 300 kont × 1200 MiB to około 352 GiB, bez baz i archiwów. MariaDB korzysta z osobnego współdzielonego obrazu 4 GiB i nie ma twardej kwoty dyskowej na użytkownika. Nie podnosić limitu na serwerze bez zmierzenia wolnej przestrzeni i opracowania kwot baz oraz kopii zewnętrznych.
+- Te zmiany nie zostały wdrożone ani włączone w produkcji; wcześniejsze limity bezpieczeństwa pozostają aktywne. Szczegóły odbioru opisano w `docs/CAPACITY_300.md`.
+
 ## Zmiana adresu panelu i limitów — 2 grudnia 2026
 
 - Wdrożono commit `e5301c6` na działającym serwerze. `www.zawertun.com` zwraca HTTP 200; `zawertun.com` i `host.zawertun.com` przekierowują do `www`, zachowując ścieżkę. Dotychczasowy testowy projekt nadal zwraca HTTP 200.
