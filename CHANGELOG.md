@@ -1,5 +1,12 @@
 # Historia zmian
 
+## Kontynuacja Rust core, 2 grudnia 2026
+
+- Dodano domyślnie wyłączony wybór Rust static reader przez prywatny Unix socket, zachowując istniejące kontrole dostępu i tryb rollbacku do Python.
+- Dodano bounded kolejkę odczytu, kontrolę zamontowanego ext4, test odmowy niezamontowanych katalogów, healthcheck oraz fixture test rzeczywistego procesu Rust z backendem.
+- Dodano eksperymentalny read-only Rust/Bollard runtime inspector i testy etykiet/właściciela, a także atomowy ledger dla RAM/CPU i cgroups v2/PSI. Komponenty nie sterują produkcyjnym Dockerem.
+- Wykonano dwa syntetyczne porównania 300 klientów w scope 4 CPU/13 GiB. Rust nadal odrzucał część szczytowej fali; wyniki i ograniczenia są w `docs/test-results/static-scope-300-2026-12-02.md`.
+
 ## Rust core — eksperyment, 2 grudnia 2026
 
 - Przygotowano workspace Rust, bibliotekę bezpiecznego odczytu względem deskryptora projektu oraz eksperymentalny strumieniowy serwer Axum na prywatnym Unix socket.

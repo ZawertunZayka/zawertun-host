@@ -26,3 +26,23 @@ python3 -m unittest discover -s tests -p test_storage.py
 ## Migracja i rollback
 
 Ta rewizja niczego nie migruje i nie wymaga zmiany produkcyjnej bazy. Przed każdą przyszłą integracją trzeba przygotować zweryfikowaną kopię migracyjną, utrzymać zgodność tabel i sesji Entra, przeprowadzić testy różnicowe protokołu, izolacji, zmian danych, rebootu i pełnego odtworzenia. Nowy komponent musi być domyślnie wyłączony i mieć możliwość wycofania ruchu do poprzedniego brokera. Wszelkie dane zapisane po przełączeniu należy uwzględnić przed odtwarzaniem starszej kopii. Szczegóły obecnych kopii i przywracania są w [MIGRATION.md](MIGRATION.md) i [BACKUPS.md](BACKUPS.md).
+
+## Eksperymentalne połączenie odczytu statycznego
+
+Backend przełącza transport zmienną `STATIC_DELIVERY_BACKEND=python|rust`; brak zmiennej oznacza dotychczasowy broker Python. `rust` korzysta wyłącznie ze stałej ścieżki `/run/zawertun-static/static.sock`. Autoryzacja projektu, sprawdzenie stanu `running`, runtime `static` i dokładnego hosta pozostają w backendzie, zanim zapytanie trafi do wybranego gniazda. Socket musi być dostępny wyłącznie zaufanemu backendowi: serwer tworzy go z trybem 0600 w prywatnym katalogu. Ścieżki i wybór socketa nie pochodzą z żądania użytkownika. Przy braku serwisu backend odmawia obsługi statycznej, a healthcheck zgłasza awarię zamiast niejawnie przełączać transport.
+
+Rust w trybie normalnym sprawdza, czy katalog projektu jest odrębnym zamontowanym systemem ext4. Tymczasowe fixture wymagają jawnych zmiennych `ZAWERTUN_EXPERIMENTAL_STATIC=1` oraz `ZAWERTUN_STATIC_ALLOW_UNMOUNTED=1`; drugiej zmiennej nie wolno ustawiać dla prawdziwych danych. Odczyt odrzuca hardlinki, które starszy broker mógł zaakceptować. To celowa zmiana polityki bezpieczeństwa i wymaga kontroli zgodności przed migracją.
+
+`infra/experimental/zawertun-static.service` i `infra/experimental/compose.rust-static.yaml` są wyłącznie materiałem do izolowanego odbioru. Nie są instalowane ani uruchamiane przez produkcyjne skrypty. Przykładowy proces musi zostać sprawdzony z rzeczywistymi mountami tworzonymi po jego starcie, z resetem po awarii i z SELinux Enforcing na RHEL; jednostka wymaga instalacji `rust/target/release/zawertun-static-service` pod `/opt/zawertun-host/bin/` i widoczności katalogu socketu w backendzie. Sam wynik testu na zwykłych katalogach nie potwierdza tych warunków.
+
+Na odizolowanym stosie do wycofania połączenia przywróć `STATIC_DELIVERY_BACKEND=python` w chronionym `.env` i uruchom backend ponownie bez eksperymentalnego pliku Compose. Przy zastosowaniu override użyj jawnie wyłącznie pliku bazowego, np. `docker compose -f docker-compose.yml up -d --force-recreate backend`. Następnie zweryfikuj `/api/health`, status projektu i dostępność jego statycznych plików. Nie odtwarzaj starych danych z kopii bez uwzględnienia późniejszych zapisów. Brak podłączenia przez feature flag pozwala zatrzymać eksperymentalną usługę bez migracji bazy lub plików.
+
+Do testu w prywatnym katalogu, bez Dockera i bez danych produkcyjnych:
+
+```sh
+cargo build --locked --manifest-path rust/Cargo.toml -p zawertun-static-service
+cd apps/backend
+ZAWERTUN_RUST_STATIC_TEST_BIN="$(pwd)/../../rust/target/debug/zawertun-static-service" node --import tsx --test test/staticRust.integration.ts
+```
+
+Serwer ogranicza cztery aktywne strumienie i 32 oczekujące operacje z limitem jednej sekundy. Liczba połączeń przed pełnym odczytaniem HTTP headers oraz ograniczenie czasu wolnych strumieni wymagają dodatkowej ochrony i testów DoS przed użyciem produkcyjnym. Nie podłączono runtime inspector ani ledger do zarządzania kontenerami; wszystkie zmiany uruchamiania i usypiania PHP pozostają w toku.

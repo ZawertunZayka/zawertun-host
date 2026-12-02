@@ -2,6 +2,14 @@
 
 Stan prac na 2 grudnia 2026, gałąź `rust-core` oparta na `production-ready`.
 
+## Kontynuacja Rust core — 2 grudnia 2026
+
+- Backend może wybrać eksperymentalny Rust static reader przez `STATIC_DELIVERY_BACKEND=rust`; domyślny transport pozostaje Python. Projekt, host i stan weryfikuje backend, gniazdo jest prywatne, a brak usługi powoduje błąd i niejawnie nie włącza drugiego transportu. Rzeczywista komunikacja backend → proces Rust na prywatnym Unix socket przeszła test fixture. Normalny tryb Rust odmawia niezamontowanego katalogu i wymaga odrębnego ext4; rzeczywiste loop mounty, SELinux i odtwarzanie po restarcie nie zostały odebrane.
+- Przygotowano ograniczony read-only inspector Docker w Rust/Bollard. Sprawdza UUID i etykiety, nie ujawnia sekretów i nie udostępnia API Dockera. Przeszedł testy z fałszywym Docker API; nie uruchamia kontenerów i nie zastępuje obecnego brokera.
+- Eksperymentalny ledger rezerwuje RAM i udział CPU pod blokadą z kontrolą PSI, limitów cgroups v2 i rekoncyliacją. Jest pamięcią jednego procesu, nie został połączony z Dockerem i nie stanowi jądrowej gwarancji; przed użyciem wymaga jednolitego managera i odtworzenia stanu po awarii.
+- Na lokalnym systemd user scope ograniczonym do 4 logicznych CPU, 13 GiB i bez swap porównano 300 syntetycznych katalogów i 300 klientów. Po dodaniu limitowanej kolejki Rust zwrócił 2924/3000 oraz 2979/3000 poprawnych odpowiedzi przy 300 klientach (pozostałe 503), bez OOM. To tmpfs i inny procesor, bez rzeczywistych użytkowników, PHP, baz, Caddy i HDD: [raport](docs/test-results/static-scope-300-2026-12-02.md).
+- Uruchamianie PHP na żądanie, bezpieczne usypianie, trwały stan, rzeczywiste Docker/SELinux, 300 kont i stron PHP, długie obciążenie oraz pełne odtwarzanie po awarii pozostają nieukończone. Zmiany nie zostały wdrożone na serwer.
+
 ## Rust core — stan eksperymentu
 
 - Kopia całej historii Git przed utworzeniem gałęzi została zweryfikowana w `/home/zawe/Projects/backups/rust-core/pre-rust-core-20261202.bundle`. Serwer produkcyjny nie był zmieniany.

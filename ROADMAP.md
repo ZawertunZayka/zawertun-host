@@ -3,7 +3,9 @@
 ## Gałąź rust-core — migracja etapami
 
 - [x] Kopia Git i oddzielna gałąź; pomiar lokalny obecnego odczytu statycznego.
-- [x] Workspace Rust, eksperymentalny ograniczony odczyt i kolejka startów bez podłączenia do produkcji.
+- [x] Workspace Rust, ograniczony odczyt i kolejka startów bez podłączenia do produkcji. Backend ma wyłączony domyślnie adapter Unix socket z testem procesu Rust.
+- [x] Wstępny pomiar 300 syntetycznych statycznych katalogów w scope 4 CPU/13 GiB; przy 300 klientach wystąpiły 503, a pełny stos i HDD nie były częścią testu.
+- [x] Eksperymentalny ledger cgroups i inspektor Bollard bez operacji sterowania; przed integracją wymaga pełnej kontroli brokera, odbioru z Dockerem i odzyskiwania stanu.
 - [ ] Porównanie całych stosów na osobnej maszynie klasy docelowej: 300 kont, statycznych i PHP, mieszany ruch, CPU/RAM/HDD, RPS, p95/p99 i błędy.
 - [ ] Weryfikacja kompatybilności pełnego brokera plików, zapisów, archiwów, remountu, SELinux i odtwarzania.
 - [ ] Gateway PHP z kontrolą desired state, autoryzacją, pojedynczym cold startem i bezpiecznym idle stop; testy terminala, SFTP, długich żądań i awarii.
