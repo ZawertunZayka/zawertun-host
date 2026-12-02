@@ -1,6 +1,16 @@
 # Bieżący stan ZSTI Host
 
-Stan prac na 1 grudnia 2026, gałąź `production-ready`.
+Stan prac na 2 grudnia 2026, gałąź `production-ready`.
+
+## Odbiór na serwerze Ubuntu 26.04 — 2 grudnia 2026
+
+- Po zgodzie operatora zatrzymano i usunięto poprzednią instalację Zawertun Host oraz Telegram Content Manager wraz z aktywnymi danymi. System operacyjny, SSH, reguły sieciowe administratora, DNS i domena pozostały nietknięte. Przed usunięciem zapisano kopie w `/root/zawertun-predeploy-20261202T1425Z`; pozostają one wyłącznie do awaryjnego rollbacku.
+- Przygotowano nową instalację Docker CE 29.10.1 i Compose V2 2.40.3. Potwierdzono cgroups v2, AppArmor, build obrazów runtime, konfigurację host firewall guard i izolację sieci. Konfiguracja zawiera wygenerowane sekrety lokalne z prawami 0600; dane Microsoft z rozmowy nie zostały zapisane ani użyte.
+- Na serwerze uruchomiono tymczasowy Compose bez publicznego Cloudflare Tunnel. Wszystkie usługi osiągnęły stan healthy. Pełny przebieg integracyjny zakończył się wynikiem **25/25**; raport: [Ubuntu integration](docs/test-results/ubuntu-server-integration-2026-12-02.md).
+- Test odkrył zawieszanie odpowiedzi SFTP przez `INPUT` host guard. Dodano wąską regułę `ESTABLISHED,RELATED` przed blokadą nowych połączeń z mostów `zh+`; test instalatora potwierdza kolejność reguł. Następny przebieg SFTP oraz pełna integracja przeszły.
+- Po teście usunięto konta fixture, testowe projekty i bazy, kontenery, sieci, obrazy loop/ext4 i wolumeny Compose. Aplikacja i Cloudflare Tunnel są wyłączone; DNS ani domena nie zostały zmienione. Broker storage zatrzymano po czyszczeniu.
+- Docker oraz ochronne usługi systemd hosta pozostają zainstalowane. `zawertun-host.service` jest wyłączony. `systemd-networkd-wait-online.service` nadal ma wcześniejszy status failed; jego konfiguracji nie zmieniano, ponieważ może należeć do sieci Tailscale/hosta.
+- Prawdziwy tenant Entra i Cloudflare Tunnel nie były sprawdzane. Sekret Microsoft przekazany w rozmowie jest ujawniony i musi zostać wymieniony przed aktywacją logowania.
 
 ## Wykonane i sprawdzone lokalnie
 
@@ -25,7 +35,7 @@ Stan prac na 1 grudnia 2026, gałąź `production-ready`.
 ## Przygotowanie Ubuntu Server i późniejszego przejścia na AlmaLinux
 
 - Zmieniony priorytet: najpierw wspierany Ubuntu Server, następnie zachowanie osobnego wariantu AlmaLinux/Rocky 9. Docelowy serwer ma Ubuntu 26.04.1 LTS.
-- Wykonano wyłącznie inwentaryzację bez zmian. Na serwerze działa broker pamięci, Docker jest zatrzymany, UFW aktywny; istnieją zamontowane obrazy ext4 i dane projektów. Nie uruchomiono Dockera, instalatora, migracji ani tunelu.
+- Powyższy opis inwentaryzacji dotyczy stanu przed odbiorem z 2 grudnia. Bieżące działanie na serwerze jest opisane w sekcji „Odbiór na serwerze Ubuntu 26.04”.
 - Nie można użyć serwera jako testowej czystej instalacji. Przed aktualizacją trzeba przygotować i zweryfikować kopię zapasową, zachować istniejące UUID, uprawnienia, domeny i klucze oraz sprawdzić rollback na oddzielnej VM.
 - Dodano oddzielny instalator Ubuntu 24.04/26.04, profil AppArmor, reguły iptables `DOCKER-USER`, jednostki systemd, health check, Compose metrics wyłącznie na loopback i przewodnik [Ubuntu](docs/UBUNTU.md). Instalator odmawia pracy na hoście z istniejącymi danymi Dockera lub projektów.
 - Lokalne testy `bash -n`, `bash tests/install-ubuntu.sh`, `git diff --check` i walidacja Compose z profilami `tunnel,telegram` oraz losowymi tymczasowymi wymaganymi zmiennymi przeszły. Potwierdzono AppArmor, `no-new-privileges` i porty wyłącznie loopback. Testy nie uruchamiały usług ani firewalla hosta.
@@ -58,6 +68,6 @@ Nowe logowanie pozostaje wyłączone w domyślnej konfiguracji. Nie wykonano log
 
 Testowy PostgreSQL działał w tymczasowym katalogu i na prywatnym Unix-sokecie. Testy OIDC używały tymczasowych kluczy RSA i kontrolowanego dostawcy. Wyniki poprzednich wdrożeń zachowano w `docs/history/STATUS-before-production-ready.md`.
 
-Nie sprawdzono jeszcze rzeczywistego adresu klienta i anty-spoofingu przez Cloudflare Tunnel. Nie zmieniano DNS, Tunnel ani serwera produkcyjnego. Konto utworzone wyłącznie przez Entra nie ma jeszcze samoobsługowego usunięcia z ponownym uwierzytelnieniem Microsoft; do czasu wdrożenia wymaga audytowanej obsługi administracyjnej.
+Nie sprawdzono jeszcze rzeczywistego adresu klienta i anty-spoofingu przez Cloudflare Tunnel. DNS i domena pozostały bez zmian; tunel jest wyłączony. Konto utworzone wyłącznie przez Entra nie ma jeszcze samoobsługowego usunięcia z ponownym uwierzytelnieniem Microsoft; do czasu wdrożenia wymaga audytowanej obsługi administracyjnej.
 
 Projekt nie jest jeszcze gotowy do publicznego uruchomienia i wymaga dalszego odbioru P0/P1 z `ROADMAP.md`.
