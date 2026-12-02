@@ -46,9 +46,26 @@ running=()
 services=()
 
 resume() {
-  local error=0
+  local error=0 health state
   if (("${#running[@]}")); then docker start "${running[@]}" >/dev/null || error=1; fi
-  if (("${#services[@]}")); then docker compose --profile '*' start "${services[@]}" >/dev/null || error=1; fi
+  if (("${#services[@]}")); then
+    docker compose --profile '*' up -d --wait --wait-timeout 180 "${services[@]}" >/dev/null || error=1
+  fi
+  if printf '%s\n' "${services[@]}" | grep -Fxq backend; then
+    health=
+    for _ in {1..180}; do
+      health=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' zh-backend 2>/dev/null || true)
+      [[ $health == healthy ]] && break
+      sleep 1
+    done
+    if [[ $health != healthy ]]; then
+      echo 'Backend did not become healthy after backup; the proxy may still be unavailable.' >&2
+      error=1
+    else
+      state=$(docker inspect --format '{{.State.Status}}' zh-caddy 2>/dev/null || true)
+      if [[ $state == running ]]; then docker kill --signal=USR1 zh-caddy >/dev/null || error=1; fi
+    fi
+  fi
   return "$error"
 }
 paused=false

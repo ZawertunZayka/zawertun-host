@@ -34,6 +34,11 @@ grep -Fq '"127.0.0.1:20241:20241"' "$root/docker-compose.yml"
 grep -Fq 'POSTGRES_HOST_AUTH_METHOD: scram-sha-256' "$root/docker-compose.yml"
 grep -Fq 'mariadb --protocol=socket -uroot' "$root/docker-compose.yml"
 grep -Fq 'information_schema.ENGINES' "$root/docker-compose.yml"
+[[ $(grep -Fc 'mariadb_socket:/run/mysqld' "$root/docker-compose.yml") == 2 ]]
+! grep -Fq 'MARIADB_ROOT_HOST' "$root/docker-compose.yml"
+grep -Fq "socketPath:'/run/mysqld/mysqld.sock'" "$root/apps/backend/src/db.ts"
+grep -Fq 'docker compose --profile '\''*'\'' up -d --wait --wait-timeout 180' "$root/scripts/backup.sh"
+grep -Fq 'docker kill --signal=USR1 zh-caddy' "$root/scripts/backup.sh"
 if grep -Eq '"(0\.0\.0\.0|\[::\]):20241:20241"' "$root/docker-compose.yml"; then
   echo 'Cloudflare metrics must not be published on a public interface.' >&2
   exit 1

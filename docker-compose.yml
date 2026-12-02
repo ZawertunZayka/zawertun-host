@@ -45,15 +45,16 @@ services:
     container_name: zh-mariadb
     environment:
       MARIADB_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?generate .env}
-      MARIADB_ROOT_HOST: "%"
-    volumes: ["./data/mariadb:/var/lib/mysql"]
+    volumes:
+      - ./data/mariadb:/var/lib/mysql
+      - mariadb_socket:/run/mysqld
     networks: [control]
     mem_limit: 384m
     cpus: 0.5
     pids_limit: 100
     command: ["--innodb-buffer-pool-size=96M", "--max-connections=50", "--performance-schema=OFF", "--skip-name-resolve", "--local-infile=0", "--max-allowed-packet=20M"]
     healthcheck:
-      test: ["CMD-SHELL", "mariadb --protocol=socket -uroot --batch --skip-column-names -e \"SELECT 1 FROM information_schema.ENGINES WHERE engine=CHAR(73,110,110,111,68,66)\" >/dev/null"]
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MARIADB_ROOT_PASSWORD\" mariadb --protocol=socket -uroot --batch --skip-column-names -e \"SELECT 1 FROM information_schema.ENGINES WHERE engine=CHAR(73,110,110,111,68,66)\" >/dev/null"]
       interval: 10s
       timeout: 5s
       retries: 15
@@ -108,6 +109,7 @@ services:
     volumes:
       - runtime_socket:/run/zawertun-runtime
       - /run/zawertun-storage:/run/zawertun-storage
+      - mariadb_socket:/run/mysqld
       - ./data/net2ftp-secrets:/run/zawertun-net2ftp-secrets
       - ./data/platform-secrets:/run/zawertun-secrets:ro
       - ./infra/caddy:/caddy
@@ -198,5 +200,6 @@ volumes:
   runtime_socket:
   postgres:
   mariadb:
+  mariadb_socket:
   caddy_data:
   caddy_config:

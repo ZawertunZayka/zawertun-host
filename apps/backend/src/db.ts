@@ -7,7 +7,7 @@ import * as schema from './schema.js';
 import {randomUUID,randomBytes,createCipheriv,createDecipheriv} from 'node:crypto';
 export const sql=postgres({host:config.PG_HOST,port:config.PG_PORT,database:'zawertun',username:'zawertun',password:config.PG_PASSWORD,max:8,onnotice:()=>{}});
 export const db=drizzle(sql,{schema});
-export const maria=mysql.createPool({host:'mariadb',user:'root',password:config.MYSQL_ROOT_PASSWORD,connectionLimit:4,multipleStatements:false});
+export const maria=mysql.createPool({user:'root',password:config.MYSQL_ROOT_PASSWORD,socketPath:'/run/mysqld/mysqld.sock',connectionLimit:4,multipleStatements:false});
 export async function ensureAdminMariaDb(){
  await maria.query("CREATE USER IF NOT EXISTS 'zh_admin'@'%' IDENTIFIED BY ?",[config.ADMIN_DB_PASSWORD]);
  await maria.query("ALTER USER 'zh_admin'@'%' IDENTIFIED BY ?",[config.ADMIN_DB_PASSWORD]);
