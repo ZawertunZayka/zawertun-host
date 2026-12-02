@@ -1,5 +1,13 @@
 # Audyt ZSTI Host
 
+## Audyt przed migracją Rust — 2 grudnia 2026
+
+- Backend nadal używa Fastify, bazy PostgreSQL i MariaDB; Entra jest już zaimplementowana i nie należy jej wyłączać podczas eksperymentu. Docker Socket jest w wydzielonym brokerze runtime, nie w backendzie.
+- PHP-FPM używa `ondemand`, ale kontener nginx/FPM działa stale. Uśpienie i wzbudzanie wymaga bezpiecznego gateway, nowego modelu stanu oraz obsługi terminala, SFTP i zadań w tle.
+- Python storage obsługuje cztery żądania jednocześnie; odczyt statyczny dzieli zasoby z innymi operacjami. Lokalny pomiar 300 syntetycznych katalogów wykazał odrzucenia przy konkurencji. Wyniki i ograniczenia: [baseline](docs/test-results/storage-baseline-2026-12-02.md) i [porównanie Rust](docs/test-results/static-rust-comparison-2026-12-02.md).
+- Nowy odczyt Rust odrzuca pliki z hardlinkami. Nie oznacza to jeszcze ochrony całego istniejącego brokera: jego operacje zapisu, archiwów, mountu, uprawnień i race conditions wymagają odrębnego odbioru.
+- HDD, 300 PHP, pamięć użytkowników baz, pełna pula dysku i ruch Entra nie zostały zmierzone na docelowym sprzęcie. Brak odrębnej VM blokuje potwierdzenie wymaganego obciążenia, nie jest dowodem gotowości.
+
 Audyt rozpoczęto 1 grudnia 2026 z rewizji `4f95b605e1f473b79b8531e80cb7458302ebf28a`. Prace są prowadzone w gałęzi `production-ready`. Przed zmianami utworzono i zweryfikowano pełny Git bundle poza repozytorium.
 
 ## Inwentarz

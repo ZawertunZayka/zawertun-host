@@ -1,6 +1,13 @@
 # Bieżący stan ZSTI Host
 
-Stan prac na 2 grudnia 2026, gałąź `production-ready`.
+Stan prac na 2 grudnia 2026, gałąź `rust-core` oparta na `production-ready`.
+
+## Rust core — stan eksperymentu
+
+- Kopia całej historii Git przed utworzeniem gałęzi została zweryfikowana w `/home/zawe/Projects/backups/rust-core/pre-rust-core-20261202.bundle`. Serwer produkcyjny nie był zmieniany.
+- Gotowe są izolowane biblioteki odczytu statycznego, kolejki i pomiaru presji zasobów oraz eksperymentalny serwer Axum wyłącznie do odczytu; nie są zamiennikami istniejących usług. Istniejące API, Entra, broker, bazy i migracje pozostają bez zmian.
+- Pomiar 300 syntetycznych katalogów z plikami 1 KiB w tmpfs, na innym komputerze, wskazuje potencjał optymalizacji odczytu: szczegóły i błędy [w porównaniu](docs/test-results/static-rust-comparison-2026-12-02.md). Nie mierzono docelowego HDD ani obciążenia całego systemu.
+- Uruchomienie PHP na żądanie, dynamiczna rezerwacja zasobów, pełne API Rust/SQLx/Bollard, 300 prawdziwych projektów, migracja i rollback Rust pozostają do wykonania i odbioru. Osobna VM nie jest obecnie dostępna.
 
 ## Przygotowanie do 300 jednoczesnych stron PHP — 2 grudnia 2026
 

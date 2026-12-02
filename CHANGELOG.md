@@ -1,5 +1,12 @@
 # Historia zmian
 
+## Rust core — eksperyment, 2 grudnia 2026
+
+- Przygotowano workspace Rust, bibliotekę bezpiecznego odczytu względem deskryptora projektu oraz eksperymentalny strumieniowy serwer Axum na prywatnym Unix socket.
+- Dodano bibliotekę ograniczonej kolejki startów z deduplikacją UUID, zachowującą zajęty slot do faktycznego zakończenia operacji po rozłączeniu klienta.
+- Dodano eksperymentalną bibliotekę odczytu RAM, load average i PSI CPU/I/O/memory z jawnymi progami i odmową przy braku danych; nie rezerwuje ona zasobów ani nie jest połączona z Dockerem.
+- Dodano powtarzalny mikrobencz obecnego brokera i porównanie nowego odczytu. Nie wdrożono komponentów Rust ani nie zmieniono produkcyjnego API, bazy lub środowiska.
+
 ## Przygotowanie pojemności dla 300 stron PHP
 
 - Ograniczono liczbę równoległych inspekcji Docker podczas sprawdzania rezerwacji pamięci; każdy działający kontener nadal podlega sprawdzeniu.

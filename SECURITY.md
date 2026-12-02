@@ -34,3 +34,6 @@ Aktualizacja zależności npm usuwa wykryte podatności z locków. Oddzielny ska
 Przed publikacją trzeba potwierdzić anty-spoofing adresu klienta na całej ścieżce Cloudflare Tunnel → Caddy → backend. Samoobsługowe usunięcie konta Entra wymaga świeżego re-auth Microsoft; do czasu wdrożenia obowiązuje audytowana obsługa operatora, bez żądania hasła szkolnego.
 
 Nie ujawniaj luk z danymi użytkowników w publicznych issues.
+# Eksperymentalny Rust core
+
+Kandydat statycznego odczytu nie implementuje autoryzacji ani innych operacji brokera; jego gniazdo może służyć wyłącznie izolowanym próbom. Nie zastępuje produkcyjnego storage. `openat2` i brak hardlinków są jedynie elementami obrony; wybór właściwego zaufanego katalogu projektu i kontrola dostępu pozostają obowiązkiem integracji. Kolejka scheduler nie ogranicza liczby klientów czekających na ten sam projekt — gateway musi wprowadzić osobny limit i ponownie zweryfikować dostęp każdego klienta. Dokumentacja granic: [Rust core](docs/RUST_CORE.md).

@@ -1,5 +1,17 @@
 # Plan wydania ZSTI Host v1.0
 
+## Gałąź rust-core — migracja etapami
+
+- [x] Kopia Git i oddzielna gałąź; pomiar lokalny obecnego odczytu statycznego.
+- [x] Workspace Rust, eksperymentalny ograniczony odczyt i kolejka startów bez podłączenia do produkcji.
+- [ ] Porównanie całych stosów na osobnej maszynie klasy docelowej: 300 kont, statycznych i PHP, mieszany ruch, CPU/RAM/HDD, RPS, p95/p99 i błędy.
+- [ ] Weryfikacja kompatybilności pełnego brokera plików, zapisów, archiwów, remountu, SELinux i odtwarzania.
+- [ ] Gateway PHP z kontrolą desired state, autoryzacją, pojedynczym cold startem i bezpiecznym idle stop; testy terminala, SFTP, długich żądań i awarii.
+- [ ] Integracja mierników RAM, CPU i I/O z atomowym przydziałem zasobów; test przeciążenia i odmowy.
+- [ ] Pełne API Axum/SQLx oraz Entra i zgodność bazy/sesji; przenosić komponenty po pomiarze i testach parytetu.
+- [ ] Broker Docker/Bollard dopiero po odtworzeniu i przetestowaniu wszystkich ograniczeń obecnego brokera.
+- [ ] Zweryfikowany instalator, migracja i rollback oraz testy AlmaLinux/Ubuntu przed osobną decyzją o wdrożeniu.
+
 ## P0 — stabilne MVP i granice uprawnień
 
 - [x] Kopia Git i gałąź production-ready.
