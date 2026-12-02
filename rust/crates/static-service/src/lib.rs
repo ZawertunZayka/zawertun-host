@@ -1,5 +1,7 @@
 //! Experimental read-only Unix-socket service for isolated comparisons.
 //! It does not implement the storage broker's write, mount or lifecycle API.
+pub mod listener;
+
 use axum::{
     body::Body,
     extract::{OriginalUri, State},

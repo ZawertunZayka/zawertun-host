@@ -6,6 +6,8 @@ rust-version.workspace = true
 
 [dependencies]
 axum = "0.8.9"
+hyper = { version = "1.12", features = ["server", "http1"] }
+hyper-util = { version = "0.1.21", features = ["service", "tokio"] }
 tokio = { version = "1.52", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-util = { version = "0.7.18", features = ["io"] }
 futures-util = "0.3"

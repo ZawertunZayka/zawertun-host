@@ -1117,6 +1117,8 @@ dependencies = [
  "axum",
  "futures-util",
  "http-body-util",
+ "hyper",
+ "hyper-util",
  "libc",
  "percent-encoding",
  "tempfile",

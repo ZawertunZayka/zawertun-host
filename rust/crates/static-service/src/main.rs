@@ -6,7 +6,7 @@ use std::{
     path::PathBuf,
 };
 use tokio::net::UnixListener;
-use zawertun_static_service::{router, StaticRoot};
+use zawertun_static_service::{listener::serve_bounded, router, StaticRoot};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -40,11 +40,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))?;
     let original = std::fs::symlink_metadata(&socket)?;
     tracing::info!("experimental static server started");
-    let result = axum::serve(listener, router(root))
-        .with_graceful_shutdown(async {
+    let result = serve_bounded(
+        listener,
+        router(root),
+        384,
+        std::time::Duration::from_secs(15),
+        async {
             let _ = tokio::signal::ctrl_c().await;
-        })
-        .await;
+        },
+    )
+    .await;
     if let Ok(now) = std::fs::symlink_metadata(&socket) {
         if now.file_type().is_socket() && now.dev() == original.dev() && now.ino() == original.ino()
         {
