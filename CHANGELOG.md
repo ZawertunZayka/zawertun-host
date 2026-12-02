@@ -6,7 +6,9 @@
 - Poprawiono host `INPUT` guard, aby odpowiedzi na połączenia do loopback-publikowanych portów SFTP przechodziły, zachowując blokadę nowych połączeń kontener → host.
 - Rzeczywisty przebieg integracyjny Ubuntu przeszedł 25/25 scenariuszy, w tym testy multi-user, izolację baz/projektów, limity CPU/RAM/PID/dysku, terminal, SFTP i usuwanie konta. Szczyt backendu przy transferze 20 MiB wyniósł 284 MiB.
 - Testowe konta, projekty, loop-mounty, sieci, kontenery i wolumeny zostały usunięte po odbiorze. Raport szczegółowy znajduje się w `docs/test-results/ubuntu-server-integration-2026-12-02.md`.
-- Stary stan aplikacji i Telegrama pozostaje w kopii awaryjnej root-only na serwerze. Nową aplikację uruchomiono lokalnie przez systemd i włączono autostart. Po poleceniu operatora aktywowano `AUTH_MODE=microsoft` z rejestracją zamkniętą; client secret zapisano w root-only `.env` mode 0600. Tunnel i DNS nadal wymagają Cloudflare authorization.
+- Stary stan aplikacji i Telegrama pozostaje w kopii awaryjnej root-only na serwerze. Nową aplikację uruchomiono przez systemd i włączono autostart. Po poleceniu operatora aktywowano `AUTH_MODE=microsoft` z rejestracją zamkniętą; client secret zapisano w root-only `.env` mode 0600.
+- Po autoryzacji operatora uruchomiono istniejący Tunnel `zawertun-host`. Zachowano cztery rekordy DNS. Poprawiono originy Tunnel z `127.0.0.1:80` (niedostępnego z kontenera cloudflared) na `caddy:80` w wspólnej sieci Compose; publiczny panel i phpMyAdmin zwróciły HTTP 200.
+- Pierwsza próba Microsoft OIDC ujawniła brak callback URI w rejestracji Entra (AADSTS50011). Poprawa wymaga właściciela aplikacji/administratora Entra; logowanie uczniów nie jest jeszcze odbierane.
 
 ## Przygotowanie 1.0 — gałąź production-ready, 1 grudnia 2026
 
