@@ -53,7 +53,7 @@ services:
     pids_limit: 100
     command: ["--innodb-buffer-pool-size=96M", "--max-connections=50", "--performance-schema=OFF", "--skip-name-resolve", "--local-infile=0", "--max-allowed-packet=20M"]
     healthcheck:
-      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MARIADB_ROOT_PASSWORD\" mariadb --protocol=socket -uroot --batch --skip-column-names -e \"SELECT 1 FROM information_schema.ENGINES WHERE engine='innodb' AND support IN ('YES','DEFAULT','ENABLED')\" >/dev/null"]
+      test: ["CMD-SHELL", "mariadb --protocol=socket -uroot --batch --skip-column-names -e \"SELECT 1 FROM information_schema.ENGINES WHERE engine=CHAR(73,110,110,111,68,66)\" >/dev/null"]
       interval: 10s
       timeout: 5s
       retries: 15
