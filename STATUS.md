@@ -4,6 +4,7 @@ Stan prac na 3 grudnia 2026, gałąź `rust-core` oparta na `production-ready`.
 
 ## Koordynacja runtime — 3 grudnia 2026
 
+- Przegląd wykrył błąd scheduler: timer zakończonego zadania mógł wygasić późniejszy wake tego samego owner/project przed jego własnym terminem. Timer jest teraz związany z unikalną tożsamością wpisu; test z wirtualnym czasem odtworzył błąd przed poprawką i przeszedł po niej.
 - Controller wymaga WriterLock i utrzymuje go również w przyjętych zadaniach start/stop po usunięciu wszystkich uchwytów. Dwa testy sprawdzają brak możliwości przejęcia blokady podczas takiej operacji i zwolnienie dopiero po jej zakończeniu. Blokada nadal nie obejmuje Node broker, Docker restart policies ani administratora.
 - Controller jest połączony z lifecycle: wymaga rejestracji z zaufanym owner UUID i desired state oraz jawnego reconcile. Po restarcie projekty zaczynają od Unknown. Rejestr ma limit 10 000 projektów i nie resetuje istniejących stanów.
 - Ręczny stop blokuje nowe leases i unieważnia oczekujące wake nawet po ponownym enable. Stop podczas startu czeka i wykonuje kompensujący stop. Błąd/panika mutacji wymaga jawnego reconcile. Przyjęty stop działa po anulowaniu klienta; limit wynosi osiem operacji.

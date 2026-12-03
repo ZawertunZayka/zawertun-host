@@ -36,6 +36,7 @@ type Operation = Box<dyn FnOnce() -> Pin<Box<dyn Future<Output = Result<(), ()>>
 
 struct Queued {
     project: Uuid,
+    identity: Arc<()>,
     inserted: Instant,
     operation: Option<Operation>,
     result: watch::Sender<Option<Outcome>>,
@@ -174,8 +175,12 @@ impl Scheduler {
                     return Err(StartError::QueueFull);
                 }
                 let (sender, receiver) = watch::channel(None);
+                // Timeout tasks can outlive a completed job. Bind removal to
+                // this queue entry, never a later wake of the same project.
+                let identity = Arc::new(());
                 let job = Queued {
                     project,
+                    identity: identity.clone(),
                     inserted: Instant::now(),
                     operation: Some(Box::new(move || Box::pin(operation()))),
                     result: sender,
@@ -190,7 +195,9 @@ impl Scheduler {
                 tokio::spawn(async move {
                     tokio::time::sleep(inner.max_queue_wait).await;
                     let mut state = inner.state.lock().await;
-                    let queued = state.queue.remove(owner, |job| job.project == project);
+                    let queued = state.queue.remove(owner, |job| {
+                        job.project == project && Arc::ptr_eq(&job.identity, &identity)
+                    });
                     if let Some(job) = queued {
                         job.result.send_replace(Some(Err(StartError::QueueTimeout)));
                         state.in_flight.remove(&project);

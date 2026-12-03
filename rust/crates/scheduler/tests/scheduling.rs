@@ -319,3 +319,52 @@ async fn dropping_last_handle_finishes_active_work_and_rejects_queued_work() {
     .unwrap();
     assert!(!queued_ran.load(Ordering::SeqCst));
 }
+
+#[tokio::test(start_paused = true)]
+async fn old_deadline_cannot_remove_a_new_start_for_the_same_project() {
+    let scheduler = Scheduler::new_fair(1, 2, seconds(10), 3).unwrap();
+    // Job A completes, but its ten-second timeout task still exists.
+    scheduler
+        .start_for(id(1), id(2), seconds(30), || async { Ok(()) })
+        .await
+        .unwrap();
+    tokio::time::advance(seconds(5)).await;
+    let (started_tx, started_rx) = oneshot::channel();
+    let (finish_tx, finish_rx) = oneshot::channel();
+    let blocker = tokio::spawn({
+        let scheduler = scheduler.clone();
+        async move {
+            scheduler
+                .start_for(id(1), id(3), seconds(30), move || async move {
+                    started_tx.send(()).unwrap();
+                    finish_rx.await.unwrap();
+                    Ok(())
+                })
+                .await
+        }
+    });
+    started_rx.await.unwrap();
+    // Job B has the same owner/project as A, but expires five seconds later.
+    let second = tokio::spawn({
+        let scheduler = scheduler.clone();
+        async move {
+            scheduler
+                .start_for(id(1), id(2), seconds(30), || async { Ok(()) })
+                .await
+        }
+    });
+    while scheduler.pending().await != 1 {
+        tokio::task::yield_now().await;
+    }
+    tokio::task::yield_now().await;
+    tokio::time::advance(seconds(5)).await;
+    tokio::task::yield_now().await;
+    assert_eq!(
+        scheduler.pending().await,
+        1,
+        "A's old timer must not remove B"
+    );
+    finish_tx.send(()).unwrap();
+    blocker.await.unwrap().unwrap();
+    second.await.unwrap().unwrap();
+}
