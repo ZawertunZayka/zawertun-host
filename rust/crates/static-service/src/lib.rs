@@ -17,7 +17,10 @@ use std::{
     io,
     os::fd::{AsFd, AsRawFd, FromRawFd},
     os::unix::fs::MetadataExt,
-    sync::Arc,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
     time::Duration,
 };
 use tokio::io::AsyncReadExt;
@@ -31,10 +34,59 @@ pub struct StaticRoot(
     Arc<tokio::sync::Semaphore>,
     bool,
     Arc<tokio::sync::Semaphore>,
+    Duration,
+    Arc<AdmissionStats>,
 );
+
+#[derive(Default)]
+struct AdmissionStats {
+    queue_full: AtomicU64,
+    queue_wait_timeout: AtomicU64,
+}
+
+/// Administrator-controlled experimental limits; no request may choose them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReaderLimits {
+    pub workers: usize,
+    pub queued: usize,
+    pub queue_timeout: Duration,
+}
+impl Default for ReaderLimits {
+    fn default() -> Self {
+        Self {
+            workers: 4,
+            queued: 32,
+            queue_timeout: Duration::from_secs(1),
+        }
+    }
+}
+impl ReaderLimits {
+    pub fn validate(self) -> io::Result<Self> {
+        if !(1..=16).contains(&self.workers)
+            || self.queued > 256
+            || self.queue_timeout < Duration::from_millis(50)
+            || self.queue_timeout > Duration::from_secs(5)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid static reader limits",
+            ));
+        }
+        Ok(self)
+    }
+}
 impl StaticRoot {
     /// Fixture-only: files need not be mounted project images.
     pub fn from_directory(directory: File) -> io::Result<Self> {
+        Self::with_limits(directory, false, ReaderLimits::default())
+    }
+
+    pub fn with_limits(
+        directory: File,
+        require_mount: bool,
+        limits: ReaderLimits,
+    ) -> io::Result<Self> {
+        let limits = limits.validate()?;
         if !directory.metadata()?.is_dir() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -43,17 +95,17 @@ impl StaticRoot {
         }
         Ok(Self(
             Arc::new(directory),
-            Arc::new(tokio::sync::Semaphore::new(4)),
-            false,
-            Arc::new(tokio::sync::Semaphore::new(36)),
+            Arc::new(tokio::sync::Semaphore::new(limits.workers)),
+            require_mount,
+            Arc::new(tokio::sync::Semaphore::new(limits.workers + limits.queued)),
+            limits.queue_timeout,
+            Arc::new(AdmissionStats::default()),
         ))
     }
 
     /// Require every project directory to be a distinct mounted ext4 image.
     pub fn from_mounted_directory(directory: File) -> io::Result<Self> {
-        let mut root = Self::from_directory(directory)?;
-        root.2 = true;
-        Ok(root)
+        Self::with_limits(directory, true, ReaderLimits::default())
     }
 }
 
@@ -130,6 +182,25 @@ async fn serve(
             .body(body)
             .unwrap();
     }
+    // The listener socket is private and the backend never proxies this route.
+    // Counts identify which bounded admission rule produced a 503.
+    if path == "/_metrics" {
+        let body = if method == Method::HEAD {
+            Body::empty()
+        } else {
+            Body::from(format!(
+                "{{\"queue_full\":{},\"queue_wait_timeout\":{}}}",
+                root.5.queue_full.load(Ordering::Relaxed),
+                root.5.queue_wait_timeout.load(Ordering::Relaxed)
+            ))
+        };
+        return Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::CACHE_CONTROL, "no-store")
+            .body(body)
+            .unwrap();
+    }
     let Some(rest) = path.strip_prefix("/public/") else {
         return empty(StatusCode::NOT_FOUND);
     };
@@ -151,12 +222,15 @@ async fn serve(
     };
     let project = project.to_owned();
     let Ok(admitted) = root.3.clone().try_acquire_owned() else {
+        root.5.queue_full.fetch_add(1, Ordering::Relaxed);
         return empty(StatusCode::SERVICE_UNAVAILABLE);
     };
-    let Ok(Ok(permit)) =
-        tokio::time::timeout(Duration::from_secs(1), root.1.clone().acquire_owned()).await
-    else {
-        return empty(StatusCode::SERVICE_UNAVAILABLE);
+    let permit = match tokio::time::timeout(root.4, root.1.clone().acquire_owned()).await {
+        Ok(Ok(permit)) => permit,
+        _ => {
+            root.5.queue_wait_timeout.fetch_add(1, Ordering::Relaxed);
+            return empty(StatusCode::SERVICE_UNAVAILABLE);
+        }
     };
     let opened = tokio::task::spawn_blocking(move || {
         // Keep both slots until openat has finished even when the caller disconnects.

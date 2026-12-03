@@ -37,14 +37,19 @@ def python_server(socket_path, base):
 
 
 class UnixHTTP(http.client.HTTPConnection):
-    def __init__(self, path):
+    def __init__(self, path, on_connect=None):
         super().__init__('localhost', timeout=10)
         self.socket_path = path
+        self.on_connect = on_connect
 
     def connect(self):
+        if self.on_connect:
+            self.on_connect('attempts')
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.sock.settimeout(self.timeout)
         self.sock.connect(self.socket_path)
+        if self.on_connect:
+            self.on_connect('success')
 
 
 def proc_metrics(pid):
@@ -94,6 +99,8 @@ def main():
                         help='Require 4 logical CPUs and an enclosing v2 scope with 13 GiB memory, no swap and 400%% CPU quota')
     parser.add_argument('--synchronize-first-wave', action='store_true',
                         help='Synchronize the first wave of simulated clients before connecting')
+    parser.add_argument('--keepalive', action='store_true',
+                        help='Reuse one HTTPConnection per client thread when the server permits it; no retries')
     parser.add_argument('--server-command', nargs=argparse.REMAINDER, help='Last option: experimental server argv with {socket} and {base} placeholders')
     args = parser.parse_args()
     if not 1 <= args.requests <= 100000 or any(not 1 <= n <= 512 for n in args.concurrency):
@@ -143,9 +150,23 @@ def main():
             else:
                 raise RuntimeError('server did not open fixture socket')
 
+            thread_local = threading.local()
+            connection_stats = collections.Counter()
+            connection_lock = threading.Lock()
+            connection_objects = []
+            def observe_connection(key):
+                with connection_lock:
+                    connection_stats[key] += 1
+
             def request(index):
                 start = time.perf_counter()
-                connection = UnixHTTP(socket_path)
+                connection = getattr(thread_local, 'connection', None) if args.keepalive else None
+                if connection is None:
+                    connection = UnixHTTP(socket_path, observe_connection)
+                    if args.keepalive:
+                        thread_local.connection = connection
+                        with connection_lock:
+                            connection_objects.append(connection)
                 try:
                     connection.request('GET', f'/public/{identifiers[index % len(identifiers)]}/index.html')
                     response = connection.getresponse()
@@ -154,14 +175,24 @@ def main():
                     status = str(response.status) if response.status != 200 or body == expected else 'incorrect-body'
                 except Exception as error:
                     status = f'client-{type(error).__name__}'
-                finally:
                     connection.close()
+                    if args.keepalive:
+                        thread_local.connection = None
+                finally:
+                    if not args.keepalive:
+                        connection.close()
                 return status, (time.perf_counter() - start) * 1000
 
             for index in range(300):
                 status, _ = request(index)
                 if status != '200':
                     raise RuntimeError(f'warmup failed: {status}')
+            if args.keepalive:
+                # The main-thread warmup connection must not occupy a server
+                # slot during the measured waves.
+                thread_local.connection.close()
+                del thread_local.connection
+                connection_objects.clear()
 
             def security_request(path, method='GET'):
                 connection = UnixHTTP(socket_path)
@@ -170,6 +201,21 @@ def main():
                     response = connection.getresponse()
                     body = response.read()
                     return {'status': response.status, 'sentinel_exposed': b'isolated-security-sentinel' in body}
+                finally:
+                    connection.close()
+            def admission_stats():
+                connection = UnixHTTP(socket_path)
+                try:
+                    connection.request('GET', '/_metrics')
+                    response = connection.getresponse()
+                    if response.status != 200:
+                        response.read()
+                        return None
+                    value = json.loads(response.read())
+                    if set(value) != {'queue_full', 'queue_wait_timeout'} or any(
+                            not isinstance(item, int) or item < 0 for item in value.values()):
+                        raise RuntimeError('invalid static admission metrics')
+                    return value
                 finally:
                     connection.close()
             project = identifiers[0]
@@ -193,6 +239,7 @@ def main():
                 'os': os.uname().sysname + ' ' + os.uname().release,
                 'cpu_model': next((line.split(':', 1)[1].strip() for line in pathlib.Path('/proc/cpuinfo').read_text().splitlines() if line.startswith('model name')), 'unknown'),
                 'clock_ticks_per_second': os.sysconf('SC_CLK_TCK'),
+                'keepalive_requested': args.keepalive,
                 'cgroup_initial': initial_cgroup,
                 'path_isolation': isolation,
                 'runs': [],
@@ -200,6 +247,9 @@ def main():
             for concurrency in args.concurrency:
                 before = proc_metrics(pid)
                 cgroup_before = cgroup_metrics()
+                admission_before = admission_stats()
+                with connection_lock:
+                    connections_before = dict(connection_stats)
                 gate = threading.Barrier(min(args.requests, concurrency), timeout=30) if args.synchronize_first_wave else None
                 def measured(index):
                     if gate is not None and index < gate.parties:
@@ -210,18 +260,40 @@ def main():
                     outcomes = list(executor.map(measured, range(args.requests)))
                 elapsed = time.perf_counter() - start
                 after = proc_metrics(pid)
+                admission_after = admission_stats()
                 statuses = dict(collections.Counter(status for status, _ in outcomes))
                 successful = sorted(duration for status, duration in outcomes if status == '200')
+                all_latencies = sorted(duration for _, duration in outcomes)
+                by_status = {status: sorted(duration for result, duration in outcomes if result == status) for status in statuses}
+                with connection_lock:
+                    connections_after = dict(connection_stats)
                 result['runs'].append({
                     'concurrency': concurrency, 'requests': args.requests, 'duration_seconds': round(elapsed, 3),
                     'synchronized_first_wave': args.synchronize_first_wave,
                     'statuses': statuses, 'successful_requests_per_second': round(len(successful) / elapsed, 1),
+                    'all_p50_ms': percentile(all_latencies, .50), 'all_p95_ms': percentile(all_latencies, .95),
+                    'all_p99_ms': percentile(all_latencies, .99),
+                    'by_status_latency_ms': {status: {'p50': percentile(values, .50), 'p95': percentile(values, .95),
+                                                       'p99': percentile(values, .99)} for status, values in by_status.items()},
+                    'connect_attempts': connections_after.get('attempts', 0) - connections_before.get('attempts', 0),
+                    'connections_opened': connections_after.get('success', 0) - connections_before.get('success', 0),
+                    'admission_rejections': ({key: admission_after[key] - admission_before[key] for key in admission_before}
+                                             if admission_before is not None and admission_after is not None else None),
                     'successful_p50_ms': percentile(successful, .50), 'successful_p95_ms': percentile(successful, .95),
                     'successful_p99_ms': percentile(successful, .99), 'server_before': before, 'server_after': after,
                     'cgroup_before': cgroup_before, 'cgroup_after': cgroup_metrics(),
                 })
+                # ThreadPoolExecutor tears down workers after every wave, but
+                # Python keeps these objects alive in our observation list.
+                # Close them before the next wave or the benchmark itself
+                # exhausts the server's bounded connection slots.
+                for connection in connection_objects:
+                    connection.close()
+                connection_objects.clear()
             print(json.dumps(result, indent=2))
         finally:
+            for connection in locals().get('connection_objects', []):
+                connection.close()
             process.terminate()
             if isinstance(process, subprocess.Popen):
                 try:

@@ -21,6 +21,21 @@ pub async fn serve_bounded<F>(
 where
     F: Future<Output = ()> + Send,
 {
+    serve_bounded_with_keepalive(listener, app, max_connections, lifetime, false, shutdown).await
+}
+
+/// Optional connection reuse still holds the same connection permit and hard deadline.
+pub async fn serve_bounded_with_keepalive<F>(
+    listener: UnixListener,
+    app: Router,
+    max_connections: usize,
+    lifetime: Duration,
+    keep_alive: bool,
+    shutdown: F,
+) -> io::Result<()>
+where
+    F: Future<Output = ()> + Send,
+{
     if max_connections == 0
         || max_connections > Semaphore::MAX_PERMITS
         || max_connections > i32::MAX as usize
@@ -68,8 +83,8 @@ where
                     let _permit=permit;
                     let mut builder=http1::Builder::new();
                     // This private broker receives short, backend-generated headers.
-                    // Match the Python HTTP/1.0 broker's one-response connections.
-                    builder.max_buf_size(16*1024).keep_alive(false);
+                    // Reuse is disabled by default; the absolute deadline still applies when enabled.
+                    builder.max_buf_size(16*1024).keep_alive(keep_alive);
                     let result=tokio::time::timeout_at(deadline, builder.serve_connection(TokioIo::new(socket), service)).await;
                     if result.is_err() { tracing::debug!("Unix connection lifetime expired"); }
                 });

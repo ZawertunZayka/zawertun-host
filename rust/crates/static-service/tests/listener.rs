@@ -12,9 +12,71 @@ use tokio::{
     task::JoinHandle,
     time::{sleep, timeout},
 };
-use zawertun_static_service::{listener::serve_bounded, router, StaticRoot};
+use zawertun_static_service::{
+    listener::{serve_bounded, serve_bounded_with_keepalive},
+    router, StaticRoot,
+};
 
 const ID: &str = "123e4567-e89b-42d3-a456-426614174000";
+
+#[tokio::test]
+async fn opt_in_keepalive_reuses_socket_but_hard_lifetime_still_closes_it() {
+    let fixture = tempdir().unwrap();
+    let path = fixture.path().join("keepalive.sock");
+    let listener = UnixListener::bind(&path).unwrap();
+    let app = router(StaticRoot::from_directory(File::open(fixture.path()).unwrap()).unwrap());
+    let (stop, signal) = oneshot::channel();
+    let task = tokio::spawn(serve_bounded_with_keepalive(
+        listener,
+        app,
+        1,
+        Duration::from_millis(600),
+        true,
+        async {
+            let _ = signal.await;
+        },
+    ));
+    let mut stream = UnixStream::connect(&path).await.unwrap();
+    for _ in 0..2 {
+        stream
+            .write_all(b"GET /_health HTTP/1.1\r\nHost: local\r\n\r\n")
+            .await
+            .unwrap();
+        let mut headers = Vec::new();
+        while !headers.ends_with(b"\r\n\r\n") {
+            let mut byte = [0u8; 1];
+            timeout(Duration::from_secs(2), stream.read_exact(&mut byte))
+                .await
+                .unwrap()
+                .unwrap();
+            headers.push(byte[0]);
+            assert!(headers.len() < 4096);
+        }
+        let text = String::from_utf8(headers).unwrap();
+        assert!(text.starts_with("HTTP/1.1 200"));
+        let length = text
+            .lines()
+            .find_map(|line| {
+                line.to_ascii_lowercase()
+                    .strip_prefix("content-length: ")
+                    .and_then(|n| n.trim().parse::<usize>().ok())
+            })
+            .unwrap();
+        let mut body = vec![0; length];
+        stream.read_exact(&mut body).await.unwrap();
+        assert_eq!(body, b"{\"status\":\"ok\"}");
+    }
+    let mut byte = [0u8; 1];
+    assert_eq!(
+        timeout(Duration::from_secs(2), stream.read(&mut byte))
+            .await
+            .unwrap()
+            .unwrap(),
+        0
+    );
+    stop.send(()).unwrap();
+    task.await.unwrap().unwrap();
+}
 fn server(
     socket: &Path,
     projects: &Path,

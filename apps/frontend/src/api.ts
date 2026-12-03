@@ -12,7 +12,7 @@ const messages:Record<string,string>={
  'UPLOAD_BUSY': 'Trwa duże przesyłanie plików. Spróbuj ponownie za chwilę.',
  'Platform is busy': 'Platforma jest zajęta. Spróbuj ponownie za chwilę.',
  'Project quota reached': 'Osiągnięto limit projektów.',
- 'Account storage quota reached': 'Osiągnięto limit miejsca konta.',
+ 'Account storage quota reached': 'Cała przestrzeń konta jest już przydzielona istniejącym projektom. Skontaktuj się z administratorem, aby bezpiecznie zmienić ich przydział.',
  'Global running project limit reached': 'Osiągnięto limit uruchomionych projektów.',
  'Database quota reached': 'Osiągnięto limit baz danych.',
  'Active project storage budget reached': 'Wyczerpano miejsce przeznaczone na aktywne projekty.',

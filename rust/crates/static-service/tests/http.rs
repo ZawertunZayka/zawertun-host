@@ -9,7 +9,51 @@ use std::{
 };
 use tempfile::tempdir;
 use tower::ServiceExt;
-use zawertun_static_service::{router, StaticRoot};
+use zawertun_static_service::{router, ReaderLimits, StaticRoot};
+
+#[test]
+fn experimental_reader_limits_are_bounded_and_keep_safe_defaults() {
+    let defaults = ReaderLimits::default();
+    assert_eq!(
+        (
+            defaults.workers,
+            defaults.queued,
+            defaults.queue_timeout.as_millis()
+        ),
+        (4, 32, 1000)
+    );
+    for config in [
+        ReaderLimits {
+            workers: 0,
+            ..defaults
+        },
+        ReaderLimits {
+            workers: 17,
+            ..defaults
+        },
+        ReaderLimits {
+            queued: 257,
+            ..defaults
+        },
+        ReaderLimits {
+            queue_timeout: std::time::Duration::from_millis(49),
+            ..defaults
+        },
+        ReaderLimits {
+            queue_timeout: std::time::Duration::from_millis(5001),
+            ..defaults
+        },
+    ] {
+        assert!(config.validate().is_err());
+    }
+    assert!(ReaderLimits {
+        workers: 16,
+        queued: 256,
+        queue_timeout: std::time::Duration::from_secs(5)
+    }
+    .validate()
+    .is_ok());
+}
 
 const ID: &str = "123e4567-e89b-42d3-a456-426614174000";
 
@@ -189,6 +233,23 @@ async fn bounded_queue_rejects_excess_and_timed_out_waiters_do_not_open_files() 
             StatusCode::SERVICE_UNAVAILABLE
         );
     }
+    let metrics = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/_metrics")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(metrics.status(), StatusCode::OK);
+    let bytes = metrics.into_body().collect().await.unwrap().to_bytes();
+    let counts: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let full = counts["queue_full"].as_u64().unwrap();
+    let timed_out = counts["queue_wait_timeout"].as_u64().unwrap();
+    assert!(full >= 1);
+    assert_eq!(full + timed_out, 33);
     drop(held);
     let admitted = app
         .oneshot(

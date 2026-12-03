@@ -20,6 +20,11 @@ class StaticBenchmarkTest(unittest.TestCase):
         for item in report['runs']:
             self.assertTrue(item['synchronized_first_wave'])
             self.assertEqual(sum(item['statuses'].values()), 12)
+            self.assertIsNotNone(item['all_p95_ms'])
+            self.assertIsNotNone(item['all_p99_ms'])
+            self.assertEqual(item['connect_attempts'], 12)
+            self.assertEqual(item['connections_opened'], 12)
+            self.assertIn('200', item['by_status_latency_ms'])
         for name in ('encoded_traversal', 'symlink', 'unknown_project'):
             self.assertEqual(report['path_isolation'][name], {'status': 404, 'sentinel_exposed': False})
         self.assertEqual(report['path_isolation']['head']['status'], 200)

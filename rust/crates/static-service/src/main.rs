@@ -6,7 +6,19 @@ use std::{
     path::PathBuf,
 };
 use tokio::net::UnixListener;
-use zawertun_static_service::{listener::serve_bounded, router, StaticRoot};
+use zawertun_static_service::{
+    listener::serve_bounded_with_keepalive, router, ReaderLimits, StaticRoot,
+};
+
+fn env_integer(key: &str, default: usize) -> Result<usize, Box<dyn std::error::Error>> {
+    match env::var(key) {
+        Err(env::VarError::NotPresent) => Ok(default),
+        Ok(value) if !value.is_empty() && value.bytes().all(|c| c.is_ascii_digit()) => {
+            Ok(value.parse()?)
+        }
+        _ => Err(format!("invalid {key}").into()),
+    }
+}
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -31,20 +43,34 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .read(true)
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(&args[1])?;
+    let limits = ReaderLimits {
+        workers: env_integer("ZAWERTUN_STATIC_WORKERS", 4)?,
+        queued: env_integer("ZAWERTUN_STATIC_QUEUE", 32)?,
+        queue_timeout: std::time::Duration::from_millis(
+            env_integer("ZAWERTUN_STATIC_WAIT_MS", 1000)?.try_into()?,
+        ),
+    }
+    .validate()?;
+    let keep_alive = match env::var("ZAWERTUN_STATIC_KEEP_ALIVE").as_deref() {
+        Err(env::VarError::NotPresent) | Ok("0") => false,
+        Ok("1") => true,
+        _ => return Err("invalid ZAWERTUN_STATIC_KEEP_ALIVE".into()),
+    };
     let root = match env::var("ZAWERTUN_STATIC_ALLOW_UNMOUNTED").as_deref() {
-        Err(env::VarError::NotPresent) => StaticRoot::from_mounted_directory(root)?,
-        Ok("1") => StaticRoot::from_directory(root)?,
+        Err(env::VarError::NotPresent) => StaticRoot::with_limits(root, true, limits)?,
+        Ok("1") => StaticRoot::with_limits(root, false, limits)?,
         _ => return Err("invalid ZAWERTUN_STATIC_ALLOW_UNMOUNTED".into()),
     };
     let listener = UnixListener::bind(&socket)?; // refuses to replace an existing socket or file
     std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))?;
     let original = std::fs::symlink_metadata(&socket)?;
     tracing::info!("experimental static server started");
-    let result = serve_bounded(
+    let result = serve_bounded_with_keepalive(
         listener,
         router(root),
         384,
         std::time::Duration::from_secs(15),
+        keep_alive,
         async {
             let _ = tokio::signal::ctrl_c().await;
         },

@@ -21,3 +21,4 @@ zawertun-storage-read = { path = "../storage-read" }
 tempfile = "3.27"
 tower = { version = "0.5.3", features = ["util"] }
 http-body-util = "0.1"
+serde_json = "1"
