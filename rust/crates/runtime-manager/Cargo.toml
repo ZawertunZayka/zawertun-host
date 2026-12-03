@@ -12,6 +12,7 @@ tokio = { version = "1.52", features = ["net", "rt-multi-thread", "macros", "syn
 tracing = "0.1"
 uuid = { version = "1.28", features = ["serde"] }
 libc = "0.2"
+zawertun-scheduler = { path = "../scheduler" }
 
 [dev-dependencies]
 tempfile = "3"
