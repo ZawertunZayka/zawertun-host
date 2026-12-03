@@ -1,5 +1,11 @@
 # Historia zmian
 
+## Rust runtime coordination — 3 grudnia 2026
+
+- Połączono eksperymentalny controller z lifecycle: wymagany reconcile, unieważnianie oczekujących wake przy ręcznym stopie, ochrona leases i Unknown po awarii mutacji.
+- Przyjęte stopy działają po anulowaniu klienta w ograniczonym supervisorze; dodano idle stop z progiem 600 sekund.
+- Dodano 13 scenariuszy koordynacji z fake-adapterem. Moduł nie obsługuje produkcyjnego ruchu i nie jest połączony z PostgreSQL ani resource ledger.
+
 ## Kontynuacja Rust core, 2 grudnia 2026
 
 - Dodano opcjonalny SQLx/PostgreSQL `runtime-store` z wersjonowanym stanem projektu, CAS, sprawdzaniem właściciela, blokady konta i rozjazdu starego statusu; test wykonano na oddzielnym PostgreSQL z 300 syntetycznymi projektami. Nie przełączono produkcyjnego runtime.

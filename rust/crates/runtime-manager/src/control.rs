@@ -7,16 +7,42 @@
 
 use crate::{InspectError, Inspector, ProjectState};
 use bollard::Docker;
-use std::{
-    collections::HashMap,
-    sync::{Arc, Weak},
-    time::Duration,
-};
-use tokio::sync::{Mutex, OwnedMutexGuard};
+use std::{collections::HashMap, sync::Arc, time::Duration};
+use tokio::sync::{Mutex, Semaphore};
 use uuid::Uuid;
 use zawertun_scheduler::{Scheduler, StartError};
 
-type ProjectLocks = Arc<Mutex<HashMap<Uuid, Weak<Mutex<()>>>>>;
+use zawertun_project_lifecycle::{
+    Desired, Error as LifecycleError, Lease, LeaseKind, Lifecycle, Next, Observed, Runtime, Ticket,
+};
+
+type Registry = Arc<Mutex<HashMap<Uuid, Arc<Project>>>>;
+struct Project {
+    owner: Uuid,
+    lifecycle: Lifecycle,
+    operation: Mutex<()>,
+    epoch: std::sync::atomic::AtomicU64,
+}
+
+// A panicking or cancelled supervisor never leaves a transition looking safe.
+struct Transition {
+    lifecycle: Lifecycle,
+    ticket: Option<Ticket>,
+}
+impl Transition {
+    fn finish(mut self, observed: Observed) -> Result<Next, ControlError> {
+        self.lifecycle
+            .finish(self.ticket.take().expect("transition ticket"), observed)
+            .map_err(|_| ControlError::InvalidState)
+    }
+}
+impl Drop for Transition {
+    fn drop(&mut self) {
+        if let Some(ticket) = self.ticket.take() {
+            let _ = self.lifecycle.finish(ticket, Observed::Unknown);
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ControlError {
@@ -31,6 +57,11 @@ pub enum ControlError {
     OperationFailed,
     OperationPanicked,
     SupervisorStopped,
+    Disabled,
+    ActiveLeases,
+    NeedsReconcile,
+    RegistryFull,
+    IdleTooSoon,
 }
 
 /// Restricted surface used by the control layer and deterministic tests.
@@ -97,11 +128,21 @@ fn map_inspect(error: InspectError) -> ControlError {
     }
 }
 
-#[derive(Clone)]
 pub struct RuntimeControl<O: ContainerOperations> {
     operations: Arc<O>,
     scheduler: Scheduler,
-    project_locks: ProjectLocks,
+    projects: Registry,
+    stop_slots: Arc<Semaphore>,
+}
+impl<O: ContainerOperations> Clone for RuntimeControl<O> {
+    fn clone(&self) -> Self {
+        Self {
+            operations: self.operations.clone(),
+            scheduler: self.scheduler.clone(),
+            projects: self.projects.clone(),
+            stop_slots: self.stop_slots.clone(),
+        }
+    }
 }
 
 impl<O: ContainerOperations> RuntimeControl<O> {
@@ -109,78 +150,251 @@ impl<O: ContainerOperations> RuntimeControl<O> {
         Self {
             operations: Arc::new(operations),
             scheduler,
-            project_locks: Arc::new(Mutex::new(HashMap::new())),
+            projects: Arc::new(Mutex::new(HashMap::new())),
+            stop_slots: Arc::new(Semaphore::new(8)),
         }
     }
 
-    /// Starts only a pre-existing, correctly-labelled project container.
-    /// Requests are bounded and fairly queued by the scheduler. The backend
-    /// must pass the owner from its authenticated project lookup.
+    /// Bootstrap only after exclusive writer handoff. The trusted caller loads
+    /// desired state from PostgreSQL; every registered project starts Unknown.
+    /// Registration neither inspects nor changes Docker. No eviction is allowed:
+    /// forgetting a manual stop or uncertain outcome would reopen admissions.
+    pub async fn register(
+        &self,
+        owner: Uuid,
+        project: Uuid,
+        desired: Desired,
+    ) -> Result<(), ControlError> {
+        let mut projects = self.projects.lock().await;
+        if projects.contains_key(&project) {
+            return Err(ControlError::InvalidState);
+        }
+        if projects.len() >= 10000 {
+            return Err(ControlError::RegistryFull);
+        }
+        projects.insert(
+            project,
+            Arc::new(Project {
+                owner,
+                lifecycle: Lifecycle::new(project, desired, Observed::Unknown),
+                operation: Mutex::new(()),
+                epoch: std::sync::atomic::AtomicU64::new(0),
+            }),
+        );
+        Ok(())
+    }
+
+    async fn project(&self, owner: Uuid, project: Uuid) -> Result<Arc<Project>, ControlError> {
+        self.projects
+            .lock()
+            .await
+            .get(&project)
+            .filter(|p| p.owner == owner)
+            .cloned()
+            .ok_or(ControlError::NotFound)
+    }
+
+    /// Reconcile under the same lock as Docker mutations, after every admitted
+    /// operation ended. Unknown outcomes never implicitly become retryable.
+    pub async fn reconcile(&self, owner: Uuid, project: Uuid) -> Result<Next, ControlError> {
+        let entry = self.project(owner, project).await?;
+        let _guard = entry.operation.lock().await;
+        entry
+            .lifecycle
+            .reconcile(Observed::Unknown)
+            .map_err(map_lifecycle)?;
+        let observed = observe(self.operations.inspect(project, owner).await)?;
+        entry.lifecycle.reconcile(observed).map_err(map_lifecycle)
+    }
+
+    /// Explicit enable, called only after the trusted backend persists intent.
+    /// This does not start Docker or bypass an Unknown runtime state.
+    pub async fn enable(&self, owner: Uuid, project: Uuid) -> Result<(), ControlError> {
+        let entry = self.project(owner, project).await?;
+        let _guard = entry.operation.lock().await;
+        entry.lifecycle.manual_enable().map_err(map_lifecycle)?;
+        Ok(())
+    }
+
+    pub async fn acquire(
+        &self,
+        owner: Uuid,
+        project: Uuid,
+        kind: LeaseKind,
+    ) -> Result<Lease, ControlError> {
+        self.project(owner, project)
+            .await?
+            .lifecycle
+            .acquire(kind)
+            .map_err(map_lifecycle)
+    }
+
+    /// A queued wake captures an epoch. Manual stop invalidates it even if the
+    /// project is explicitly enabled again before that queued wake executes.
     pub async fn start(
         &self,
         owner: Uuid,
         project: Uuid,
         wait: Duration,
     ) -> Result<(), ControlError> {
+        use std::sync::atomic::Ordering;
+        let entry = self.project(owner, project).await?;
+        let epoch = entry.epoch.load(Ordering::SeqCst);
+        let snapshot = entry.lifecycle.snapshot().map_err(map_lifecycle)?;
+        if snapshot.desired != Desired::Enabled {
+            return Err(ControlError::Disabled);
+        }
+        if snapshot.runtime == Runtime::Unknown {
+            return Err(ControlError::NeedsReconcile);
+        }
         let operations = self.operations.clone();
-        let locks = self.project_locks.clone();
         self.scheduler
             .start_for(owner, project, wait, move || async move {
-                let _guard = project_lock(&locks, project).await;
-                let before = operations.inspect(project, owner).await.map_err(|_| ())?;
-                if before.running {
-                    return Ok(());
-                }
-                if !matches!(before.status.as_str(), "created" | "exited") {
+                let _guard = entry.operation.lock().await;
+                if entry.epoch.load(Ordering::SeqCst) != epoch {
                     return Err(());
                 }
+                if entry.lifecycle.snapshot().map_err(|_| ())?.runtime == Runtime::Unknown {
+                    return Err(());
+                }
+                // Reinspect immediately before starting. Identity/drift errors close
+                // admissions; a stale local Running value must never grant a lease.
+                entry
+                    .lifecycle
+                    .reconcile(Observed::Unknown)
+                    .map_err(|_| ())?;
+                let before = observe(operations.inspect(project, owner).await);
+                let observed = before.unwrap_or(Observed::Unknown);
+                entry.lifecycle.reconcile(observed).map_err(|_| ())?;
+                if observed == Observed::Unknown {
+                    return Err(());
+                }
+                let ticket = match entry.lifecycle.begin_wake() {
+                    Ok(ticket) => ticket,
+                    Err(LifecycleError::AlreadyRunning) => return Ok(()),
+                    Err(_) => return Err(()),
+                };
+                let transition = Transition {
+                    lifecycle: entry.lifecycle.clone(),
+                    ticket: Some(ticket),
+                };
+                // A transport error may mean Docker accepted the mutation. Do not
+                // release the transition or retry without a later verified reconcile.
                 operations.start(project).await.map_err(|_| ())?;
-                let after = operations.inspect(project, owner).await.map_err(|_| ())?;
-                if after.running {
-                    Ok(())
-                } else {
-                    Err(())
+                let after = observe(operations.inspect(project, owner).await).map_err(|_| ())?;
+                match transition.finish(after).map_err(|_| ())? {
+                    Next::Ready => Ok(()),
+                    _ => Err(()),
                 }
             })
             .await
             .map_err(map_queue)
     }
 
-    /// Stops only the exact project's running container and verifies the
-    /// result. It shares a per-project lock with queued starts, so a delayed
-    /// start cannot race a stop. Resource reservations remain the caller's
-    /// responsibility until this method confirms the stopped state.
+    /// Immediately disables new leases/wakes. Existing leases drain first.
+    /// Admitted stop survives caller disconnect. Bounded stop workers prevent
+    /// unlimited detached operations; Busy preserves the stopped intent.
     pub async fn stop(&self, owner: Uuid, project: Uuid) -> Result<(), ControlError> {
-        let _guard = project_lock(&self.project_locks, project).await;
-        let before = self.operations.inspect(project, owner).await?;
-        if !before.running {
-            return Ok(());
-        }
-        self.operations.stop(project).await?;
-        let after = self.operations.inspect(project, owner).await?;
-        if after.running {
-            Err(ControlError::InvalidState)
-        } else {
-            Ok(())
-        }
+        use std::sync::atomic::Ordering;
+        let entry = self.project(owner, project).await?;
+        entry.lifecycle.manual_stop().map_err(map_lifecycle)?;
+        entry
+            .epoch
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_add(1))
+            .map_err(|_| ControlError::InvalidState)?;
+        let slot = self
+            .stop_slots
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| ControlError::Busy)?;
+        let operations = self.operations.clone();
+        tokio::spawn(async move {
+            let _slot = slot;
+            let _guard = entry.operation.lock().await;
+            let ticket = match entry.lifecycle.begin_manual_stop() {
+                Ok(ticket) => ticket,
+                Err(LifecycleError::NotRunning) => return Ok(()),
+                Err(error) => return Err(map_lifecycle(error)),
+            };
+            let transition = Transition {
+                lifecycle: entry.lifecycle.clone(),
+                ticket: Some(ticket),
+            };
+            // Validate identity once more before the privileged mutation.
+            observe(operations.inspect(project, owner).await)?;
+            operations.stop(project).await?;
+            let after = observe(operations.inspect(project, owner).await)?;
+            match transition.finish(after)? {
+                Next::ManualStopped => Ok(()),
+                _ => Err(ControlError::InvalidState),
+            }
+        })
+        .await
+        .map_err(|_| ControlError::OperationPanicked)?
+    }
+
+    /// Attempt automatic sleep after ten minutes without any live lease.
+    /// The periodic supervisor must call this method; no timer is installed by
+    /// this library. Unlike manual stop this preserves the Enabled intent.
+    pub async fn idle_stop(&self, owner: Uuid, project: Uuid) -> Result<(), ControlError> {
+        self.idle_stop_after(owner, project, Duration::from_secs(600))
+            .await
+    }
+
+    async fn idle_stop_after(
+        &self,
+        owner: Uuid,
+        project: Uuid,
+        idle_for: Duration,
+    ) -> Result<(), ControlError> {
+        let entry = self.project(owner, project).await?;
+        let slot = self
+            .stop_slots
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| ControlError::Busy)?;
+        let operations = self.operations.clone();
+        tokio::spawn(async move {
+            let _slot = slot;
+            let _guard = entry.operation.lock().await;
+            let ticket = entry
+                .lifecycle
+                .begin_idle_stop(idle_for, std::time::Instant::now())
+                .map_err(map_lifecycle)?;
+            let transition = Transition {
+                lifecycle: entry.lifecycle.clone(),
+                ticket: Some(ticket),
+            };
+            observe(operations.inspect(project, owner).await)?;
+            operations.stop(project).await?;
+            let after = observe(operations.inspect(project, owner).await)?;
+            match transition.finish(after)? {
+                Next::Sleeping | Next::ManualStopped => Ok(()),
+                _ => Err(ControlError::InvalidState),
+            }
+        })
+        .await
+        .map_err(|_| ControlError::OperationPanicked)?
     }
 }
 
-async fn project_lock(locks: &ProjectLocks, project: Uuid) -> OwnedMutexGuard<()> {
-    let lock = {
-        let mut locks = locks.lock().await;
-        locks.retain(|_, lock| lock.strong_count() > 0);
-        if let Some(lock) = locks.get(&project).and_then(Weak::upgrade) {
-            lock
-        } else {
-            let lock = Arc::new(Mutex::new(()));
-            locks.insert(project, Arc::downgrade(&lock));
-            lock
-        }
-    };
-    lock.lock_owned().await
+fn observe(value: Result<ProjectState, ControlError>) -> Result<Observed, ControlError> {
+    let value = value?;
+    match (value.running, value.status.as_str()) {
+        (true, "running") => Ok(Observed::Running),
+        (false, "created" | "exited") => Ok(Observed::Stopped),
+        _ => Err(ControlError::InvalidState),
+    }
 }
-
+fn map_lifecycle(error: LifecycleError) -> ControlError {
+    match error {
+        LifecycleError::Disabled => ControlError::Disabled,
+        LifecycleError::ActiveLeases => ControlError::ActiveLeases,
+        LifecycleError::NeedsReconcile => ControlError::NeedsReconcile,
+        LifecycleError::IdleTooSoon => ControlError::IdleTooSoon,
+        _ => ControlError::InvalidState,
+    }
+}
 fn map_queue(error: StartError) -> ControlError {
     match error {
         StartError::QueueFull => ControlError::QueueFull,
@@ -196,92 +410,62 @@ fn map_queue(error: StartError) -> ControlError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, Ordering};
 
-    struct FakeOps {
-        owner: Uuid,
-        running: AtomicBool,
-        starts: AtomicUsize,
-        stops: AtomicUsize,
-    }
-    impl ContainerOperations for FakeOps {
-        async fn inspect(&self, _project: Uuid, owner: Uuid) -> Result<ProjectState, ControlError> {
-            if owner != self.owner {
-                return Err(ControlError::NotFound);
-            }
-            let running = self.running.load(Ordering::SeqCst);
+    #[derive(Clone)]
+    struct Operations(Arc<AtomicBool>);
+    impl ContainerOperations for Operations {
+        async fn inspect(&self, _: Uuid, _: Uuid) -> Result<ProjectState, ControlError> {
+            let running = self.0.load(Ordering::SeqCst);
             Ok(ProjectState {
                 running,
                 status: if running { "running" } else { "exited" }.into(),
                 exit_code: 0,
             })
         }
-        async fn start(&self, _project: Uuid) -> Result<(), ControlError> {
-            self.starts.fetch_add(1, Ordering::SeqCst);
-            self.running.store(true, Ordering::SeqCst);
+        async fn start(&self, _: Uuid) -> Result<(), ControlError> {
+            self.0.store(true, Ordering::SeqCst);
             Ok(())
         }
-        async fn stop(&self, _project: Uuid) -> Result<(), ControlError> {
-            self.stops.fetch_add(1, Ordering::SeqCst);
-            self.running.store(false, Ordering::SeqCst);
+        async fn stop(&self, _: Uuid) -> Result<(), ControlError> {
+            self.0.store(false, Ordering::SeqCst);
             Ok(())
         }
-    }
-    fn setup(owner: Uuid) -> (RuntimeControl<FakeOps>, Arc<FakeOps>) {
-        let ops = Arc::new(FakeOps {
-            owner,
-            running: AtomicBool::new(false),
-            starts: AtomicUsize::new(0),
-            stops: AtomicUsize::new(0),
-        });
-        let scheduler = Scheduler::new(1, 3, Duration::from_secs(2)).unwrap();
-        (
-            RuntimeControl {
-                operations: ops.clone(),
-                scheduler,
-                project_locks: Arc::new(Mutex::new(HashMap::new())),
-            },
-            ops,
-        )
-    }
-    fn id(value: u128) -> Uuid {
-        Uuid::from_u128(value)
     }
 
     #[tokio::test]
-    async fn start_and_stop_are_verified_and_idempotent() {
-        let owner = id(1);
-        let project = id(2);
-        let (control, ops) = setup(owner);
-        control
+    async fn elapsed_idle_stop_sleeps_and_next_request_can_wake() {
+        let owner = Uuid::from_u128(1);
+        let project = Uuid::from_u128(2);
+        let running = Arc::new(AtomicBool::new(true));
+        let controller = RuntimeControl::new(
+            Operations(running.clone()),
+            Scheduler::new(1, 1, Duration::from_secs(1)).unwrap(),
+        );
+        controller
+            .register(owner, project, Desired::Enabled)
+            .await
+            .unwrap();
+        controller.reconcile(owner, project).await.unwrap();
+        // Only this private helper shortens the idle interval. The public API
+        // always requires 600 seconds; no environment/request can reduce it.
+        controller
+            .idle_stop_after(owner, project, Duration::ZERO)
+            .await
+            .unwrap();
+        assert!(!running.load(Ordering::SeqCst));
+        assert_eq!(
+            controller.reconcile(owner, project).await,
+            Ok(Next::Sleeping)
+        );
+        controller
             .start(owner, project, Duration::from_secs(1))
             .await
             .unwrap();
-        control
-            .start(owner, project, Duration::from_secs(1))
+        assert!(running.load(Ordering::SeqCst));
+        let _lease = controller
+            .acquire(owner, project, LeaseKind::Http)
             .await
             .unwrap();
-        assert_eq!(ops.starts.load(Ordering::SeqCst), 1);
-        control.stop(owner, project).await.unwrap();
-        control.stop(owner, project).await.unwrap();
-        assert_eq!(ops.stops.load(Ordering::SeqCst), 1);
-        assert!(!ops.running.load(Ordering::SeqCst));
-    }
-
-    #[tokio::test]
-    async fn mismatched_owner_cannot_start_or_stop_a_project() {
-        let owner = id(3);
-        let project = id(4);
-        let (control, ops) = setup(owner);
-        assert_eq!(
-            control.start(id(5), project, Duration::from_secs(1)).await,
-            Err(ControlError::OperationFailed)
-        );
-        assert_eq!(
-            control.stop(id(6), project).await,
-            Err(ControlError::NotFound)
-        );
-        assert_eq!(ops.starts.load(Ordering::SeqCst), 0);
-        assert_eq!(ops.stops.load(Ordering::SeqCst), 0);
     }
 }

@@ -13,6 +13,7 @@ tracing = "0.1"
 uuid = { version = "1.28", features = ["serde"] }
 libc = "0.2"
 zawertun-scheduler = { path = "../scheduler" }
+zawertun-project-lifecycle = { path = "../lifecycle" }
 
 [dev-dependencies]
 tempfile = "3"

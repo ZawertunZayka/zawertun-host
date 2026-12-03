@@ -1,6 +1,13 @@
 # Bieżący stan ZSTI Host
 
-Stan prac na 2 grudnia 2026, gałąź `rust-core` oparta na `production-ready`.
+Stan prac na 3 grudnia 2026, gałąź `rust-core` oparta na `production-ready`.
+
+## Koordynacja runtime — 3 grudnia 2026
+
+- Controller jest połączony z lifecycle: wymaga rejestracji z zaufanym owner UUID i desired state oraz jawnego reconcile. Po restarcie projekty zaczynają od Unknown. Rejestr ma limit 10 000 projektów i nie resetuje istniejących stanów.
+- Ręczny stop blokuje nowe leases i unieważnia oczekujące wake nawet po ponownym enable. Stop podczas startu czeka i wykonuje kompensujący stop. Błąd/panika mutacji wymaga jawnego reconcile. Przyjęty stop działa po anulowaniu klienta; limit wynosi osiem operacji.
+- Leases HTTP/SFTP/terminal/background blokują stop; supervisor musi ponowić próbę po ich zakończeniu. Metoda idle_stop wymaga 600 sekund bezczynności i zachowuje Enabled, ale nie ma jeszcze podłączonego okresowego supervisora ani gateway utrzymującego leases.
+- Dodano 12 testów koordynacji i osobny test sleep→wake z prywatnie skróconym okresem idle. To testy fake-adaptera bez kontenerów. Controller nie jest podłączony do executable/HTTP, PostgreSQL ani resource ledger. Jedyny właściciel Dockera i pełne odtwarzanie pozostają w toku. Serwer produkcyjny nie był zmieniany.
 
 ## Kontynuacja Rust core — 2 grudnia 2026
 
