@@ -2,6 +2,7 @@
 
 ## Rust runtime coordination — 3 grudnia 2026
 
+- Konstruktor controller wymaga WriterLock, a przyjęte operacje utrzymują go do zakończenia także po anulowaniu klienta i usunięciu uchwytów; dodano dwa testy tego zachowania.
 - Połączono eksperymentalny controller z lifecycle: wymagany reconcile, unieważnianie oczekujących wake przy ręcznym stopie, ochrona leases i Unknown po awarii mutacji.
 - Przyjęte stopy działają po anulowaniu klienta w ograniczonym supervisorze; dodano idle stop z progiem 600 sekund.
 - Dodano 13 scenariuszy koordynacji z fake-adapterem. Moduł nie obsługuje produkcyjnego ruchu i nie jest połączony z PostgreSQL ani resource ledger.

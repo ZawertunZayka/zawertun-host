@@ -5,7 +5,7 @@
 //! Do not enable it until the startup reconciliation and legacy-writer handoff
 //! are in place.
 
-use crate::{InspectError, Inspector, ProjectState};
+use crate::{writer_lock::WriterLock, InspectError, Inspector, ProjectState};
 use bollard::Docker;
 use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::sync::{Mutex, Semaphore};
@@ -133,6 +133,7 @@ pub struct RuntimeControl<O: ContainerOperations> {
     scheduler: Scheduler,
     projects: Registry,
     stop_slots: Arc<Semaphore>,
+    writer: Arc<WriterLock>,
 }
 impl<O: ContainerOperations> Clone for RuntimeControl<O> {
     fn clone(&self) -> Self {
@@ -141,17 +142,19 @@ impl<O: ContainerOperations> Clone for RuntimeControl<O> {
             scheduler: self.scheduler.clone(),
             projects: self.projects.clone(),
             stop_slots: self.stop_slots.clone(),
+            writer: self.writer.clone(),
         }
     }
 }
 
 impl<O: ContainerOperations> RuntimeControl<O> {
-    pub fn new(operations: O, scheduler: Scheduler) -> Self {
+    pub fn new(operations: O, scheduler: Scheduler, writer: WriterLock) -> Self {
         Self {
             operations: Arc::new(operations),
             scheduler,
             projects: Arc::new(Mutex::new(HashMap::new())),
             stop_slots: Arc::new(Semaphore::new(8)),
+            writer: Arc::new(writer),
         }
     }
 
@@ -248,8 +251,10 @@ impl<O: ContainerOperations> RuntimeControl<O> {
             return Err(ControlError::NeedsReconcile);
         }
         let operations = self.operations.clone();
+        let writer = self.writer.clone();
         self.scheduler
             .start_for(owner, project, wait, move || async move {
+                let _writer = writer;
                 let _guard = entry.operation.lock().await;
                 if entry.epoch.load(Ordering::SeqCst) != epoch {
                     return Err(());
@@ -308,7 +313,9 @@ impl<O: ContainerOperations> RuntimeControl<O> {
             .try_acquire_owned()
             .map_err(|_| ControlError::Busy)?;
         let operations = self.operations.clone();
+        let writer = self.writer.clone();
         tokio::spawn(async move {
+            let _writer = writer;
             let _slot = slot;
             let _guard = entry.operation.lock().await;
             let ticket = match entry.lifecycle.begin_manual_stop() {
@@ -354,7 +361,9 @@ impl<O: ContainerOperations> RuntimeControl<O> {
             .try_acquire_owned()
             .map_err(|_| ControlError::Busy)?;
         let operations = self.operations.clone();
+        let writer = self.writer.clone();
         tokio::spawn(async move {
+            let _writer = writer;
             let _slot = slot;
             let _guard = entry.operation.lock().await;
             let ticket = entry
@@ -435,12 +444,17 @@ mod tests {
 
     #[tokio::test]
     async fn elapsed_idle_stop_sleeps_and_next_request_can_wake() {
+        use std::os::unix::fs::PermissionsExt;
         let owner = Uuid::from_u128(1);
         let project = Uuid::from_u128(2);
         let running = Arc::new(AtomicBool::new(true));
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let writer = WriterLock::acquire(&std::fs::File::open(directory.path()).unwrap()).unwrap();
         let controller = RuntimeControl::new(
             Operations(running.clone()),
             Scheduler::new(1, 1, Duration::from_secs(1)).unwrap(),
+            writer,
         );
         controller
             .register(owner, project, Desired::Enabled)

@@ -23,6 +23,7 @@ fn project() -> Uuid {
 }
 
 struct Fake {
+    directory: tempfile::TempDir,
     running: AtomicBool,
     fail_start: AtomicBool,
     fail_inspect: AtomicBool,
@@ -39,6 +40,7 @@ struct Fake {
 impl Default for Fake {
     fn default() -> Self {
         Self {
+            directory: tempfile::tempdir().unwrap(),
             running: AtomicBool::new(false),
             fail_start: AtomicBool::new(false),
             fail_inspect: AtomicBool::new(false),
@@ -104,9 +106,17 @@ impl ContainerOperations for Adapter {
     }
 }
 async fn setup() -> (RuntimeControl<Adapter>, Arc<Fake>, Scheduler) {
+    use std::os::unix::fs::PermissionsExt;
     let fake = Arc::new(Fake::default());
+    std::fs::set_permissions(
+        fake.directory.path(),
+        std::fs::Permissions::from_mode(0o700),
+    )
+    .unwrap();
     let scheduler = Scheduler::new_fair(1, 4, WAIT, 4).unwrap();
-    let control = RuntimeControl::new(Adapter(fake.clone()), scheduler.clone());
+    let directory = std::fs::File::open(fake.directory.path()).unwrap();
+    let writer = zawertun_runtime_inspector::writer_lock::WriterLock::acquire(&directory).unwrap();
+    let control = RuntimeControl::new(Adapter(fake.clone()), scheduler.clone(), writer);
     control
         .register(owner(), project(), Desired::Enabled)
         .await
@@ -424,4 +434,79 @@ async fn caller_abort_does_not_cancel_admitted_start_or_free_transition() {
     fake.release.add_permits(1);
     assert_eq!(control.reconcile(owner(), project()).await, Ok(Next::Ready));
     assert_eq!(fake.starts.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn writer_lock_survives_all_handles_being_dropped_during_admitted_start() {
+    use zawertun_runtime_inspector::writer_lock::WriterLock;
+    let (control, fake, scheduler) = setup().await;
+    control.reconcile(owner(), project()).await.unwrap();
+    fake.block_start.store(true, Ordering::SeqCst);
+    let directory = std::fs::File::open(fake.directory.path()).unwrap();
+    let wake = tokio::spawn({
+        let control = control.clone();
+        async move { control.start(owner(), project(), WAIT).await }
+    });
+    fake.entered.notified().await;
+    wake.abort();
+    let _ = wake.await;
+    drop(control);
+    drop(scheduler);
+    assert!(WriterLock::acquire(&directory).is_err());
+    fake.release.add_permits(1);
+    tokio::time::timeout(WAIT, async {
+        loop {
+            match WriterLock::acquire(&directory) {
+                Ok(writer) => {
+                    drop(writer);
+                    break;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    tokio::task::yield_now().await
+                }
+                Err(error) => panic!("unexpected writer lock error: {error}"),
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(fake.running.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn writer_lock_survives_detached_stop_until_docker_work_finishes() {
+    use zawertun_runtime_inspector::writer_lock::WriterLock;
+    let (control, fake, scheduler) = setup().await;
+    control.reconcile(owner(), project()).await.unwrap();
+    control.start(owner(), project(), WAIT).await.unwrap();
+    fake.block_stop.store(true, Ordering::SeqCst);
+    let directory = std::fs::File::open(fake.directory.path()).unwrap();
+    let stop = tokio::spawn({
+        let control = control.clone();
+        async move { control.stop(owner(), project()).await }
+    });
+    fake.stop_entered.notified().await;
+    stop.abort();
+    let _ = stop.await;
+    drop(control);
+    drop(scheduler);
+    assert!(WriterLock::acquire(&directory).is_err());
+    fake.release.add_permits(1);
+    tokio::time::timeout(WAIT, async {
+        loop {
+            match WriterLock::acquire(&directory) {
+                Ok(writer) => {
+                    drop(writer);
+                    break;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    tokio::task::yield_now().await
+                }
+                Err(error) => panic!("unexpected writer lock error: {error}"),
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(!fake.running.load(Ordering::SeqCst));
 }
