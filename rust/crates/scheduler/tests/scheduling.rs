@@ -5,7 +5,10 @@ use std::{
     },
     time::Duration,
 };
-use tokio::{sync::oneshot, time::sleep};
+use tokio::{
+    sync::oneshot,
+    time::{sleep, timeout},
+};
 use uuid::Uuid;
 use zawertun_scheduler::{Scheduler, StartError};
 
@@ -197,4 +200,122 @@ async fn failed_and_panicking_operations_release_capacity_without_leaking_detail
             .await,
         Ok(())
     );
+}
+
+#[tokio::test]
+async fn starts_are_round_robin_per_owner_and_foreign_owner_cannot_join() {
+    let scheduler = Scheduler::new_fair(1, 3, seconds(2), 3).unwrap();
+    let owner_a = id(101);
+    let owner_b = id(102);
+    let (started_tx, started_rx) = oneshot::channel();
+    let (release_tx, release_rx) = oneshot::channel();
+    let first = {
+        let scheduler = scheduler.clone();
+        tokio::spawn(async move {
+            scheduler
+                .start_for(id(101), id(1), seconds(5), move || async move {
+                    let _ = started_tx.send(());
+                    let _ = release_rx.await;
+                    Ok(())
+                })
+                .await
+        })
+    };
+    started_rx.await.unwrap();
+    assert_eq!(
+        scheduler
+            .start_for(owner_b, id(1), seconds(1), || async { Ok(()) })
+            .await,
+        Err(StartError::OwnerConflict)
+    );
+
+    let order = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut tasks = Vec::new();
+    for (owner, project, marker) in [
+        (owner_a, id(2), 2),
+        (owner_a, id(3), 3),
+        (owner_b, id(4), 4),
+    ] {
+        let scheduler = scheduler.clone();
+        let order = order.clone();
+        tasks.push(tokio::spawn(async move {
+            scheduler
+                .start_for(owner, project, seconds(5), move || async move {
+                    order.lock().unwrap().push(marker);
+                    Ok(())
+                })
+                .await
+        }));
+    }
+    timeout(Duration::from_secs(1), async {
+        while scheduler.pending().await != 3 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    release_tx.send(()).unwrap();
+    assert_eq!(first.await.unwrap(), Ok(()));
+    for task in tasks {
+        assert_eq!(task.await.unwrap(), Ok(()));
+    }
+    assert_eq!(*order.lock().unwrap(), vec![2, 4, 3]);
+}
+
+#[tokio::test]
+async fn dropping_last_handle_finishes_active_work_and_rejects_queued_work() {
+    let scheduler = Scheduler::new_fair(1, 1, seconds(2), 1).unwrap();
+    let (started_tx, started_rx) = oneshot::channel();
+    let (release_tx, release_rx) = oneshot::channel();
+    let active_finished = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let first = {
+        let scheduler = scheduler.clone();
+        let active_finished = active_finished.clone();
+        tokio::spawn(async move {
+            scheduler
+                .start_for(id(1), id(1), seconds(5), move || async move {
+                    let _ = started_tx.send(());
+                    let _ = release_rx.await;
+                    active_finished.store(true, Ordering::SeqCst);
+                    Ok(())
+                })
+                .await
+        })
+    };
+    started_rx.await.unwrap();
+    let queued_ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let queued = {
+        let scheduler = scheduler.clone();
+        let queued_ran = queued_ran.clone();
+        tokio::spawn(async move {
+            scheduler
+                .start_for(id(2), id(2), seconds(5), move || async move {
+                    queued_ran.store(true, Ordering::SeqCst);
+                    Ok(())
+                })
+                .await
+        })
+    };
+    timeout(Duration::from_secs(1), async {
+        while scheduler.pending().await != 1 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    first.abort();
+    queued.abort();
+    let _ = first.await;
+    let _ = queued.await;
+    drop(scheduler);
+    release_tx.send(()).unwrap();
+    timeout(Duration::from_secs(1), async {
+        while !active_finished.load(Ordering::SeqCst) {
+            tokio::task::yield_now().await;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    })
+    .await
+    .unwrap();
+    assert!(!queued_ran.load(Ordering::SeqCst));
 }

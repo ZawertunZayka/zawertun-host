@@ -2,6 +2,11 @@
 
 ## Kontynuacja Rust core, 2 grudnia 2026
 
+- Dodano opcjonalny SQLx/PostgreSQL `runtime-store` z wersjonowanym stanem projektu, CAS, sprawdzaniem właściciela, blokady konta i rozjazdu starego statusu; test wykonano na oddzielnym PostgreSQL z 300 syntetycznymi projektami. Nie przełączono produkcyjnego runtime.
+- Dodano kooperacyjną blokadę zapisu, wykonawczą kolejkę round-robin per właściciel z ograniczonym backlogiem i lease dla zadania w tle. Dotychczasowy broker Docker nie korzysta jeszcze z tych elementów.
+- Dodano mierniki pełnej kolejki i timeoutu w prywatnym Static Service, bezpiecznie ograniczone parametry eksperymentalne i opt-in keep-alive. Poprawiono benchmark, który utrzymywał gniazda między falami. [Macierz](docs/test-results/static-queue-matrix-2026-12-02.md) wykazała, że badane 503 wynikały z pełnej kolejki.
+- Panel wyjaśnia 0 MB przydziału, gdy istniejące projekty mają już przydzielony cały limit konta; nie zmieniono istniejących obrazów ani kwot produkcyjnych.
+
 - Dodano domyślnie wyłączony wybór Rust static reader przez prywatny Unix socket, zachowując istniejące kontrole dostępu i tryb rollbacku do Python.
 - Dodano bounded kolejkę odczytu, kontrolę zamontowanego ext4, test odmowy niezamontowanych katalogów, healthcheck oraz fixture test rzeczywistego procesu Rust z backendem.
 - Ograniczono liczbę połączeń Unix, wielkość nagłówków i całkowity czas sesji statycznej; testy obejmują powolne i nieczytane połączenia.

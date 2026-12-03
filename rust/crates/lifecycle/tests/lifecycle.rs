@@ -46,9 +46,11 @@ fn every_kind_of_live_lease_prevents_sleep_and_manual_stop() {
     let http = machine.acquire(LeaseKind::Http).unwrap();
     let terminal = machine.acquire(LeaseKind::Terminal).unwrap();
     let sftp = machine.acquire(LeaseKind::Sftp).unwrap();
+    let background = machine.acquire(LeaseKind::Background).unwrap();
     assert_eq!(machine.snapshot().unwrap().http, 1);
     assert_eq!(machine.snapshot().unwrap().terminal, 1);
     assert_eq!(machine.snapshot().unwrap().sftp, 1);
+    assert_eq!(machine.snapshot().unwrap().background, 1);
     assert_eq!(
         machine
             .begin_idle_stop(Duration::ZERO, Instant::now())
@@ -71,6 +73,11 @@ fn every_kind_of_live_lease_prevents_sleep_and_manual_stop() {
         Error::ActiveLeases
     );
     drop(sftp);
+    assert_eq!(
+        machine.begin_manual_stop().unwrap_err(),
+        Error::ActiveLeases
+    );
+    drop(background);
     let stop = machine.begin_manual_stop().unwrap();
     assert_eq!(
         machine.finish(stop, Observed::Stopped),

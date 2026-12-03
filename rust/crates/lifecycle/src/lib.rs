@@ -30,6 +30,7 @@ pub enum LeaseKind {
     Http,
     Terminal,
     Sftp,
+    Background,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Observed {
@@ -78,13 +79,14 @@ pub struct Snapshot {
     pub http: usize,
     pub terminal: usize,
     pub sftp: usize,
+    pub background: usize,
 }
 
 struct State {
     desired: Desired,
     runtime: Runtime,
     generation: u64,
-    leases: [usize; 3],
+    leases: [usize; 4],
     last_activity: Instant,
 }
 struct Inner {
@@ -106,6 +108,7 @@ fn index(kind: LeaseKind) -> usize {
         LeaseKind::Http => 0,
         LeaseKind::Terminal => 1,
         LeaseKind::Sftp => 2,
+        LeaseKind::Background => 3,
     }
 }
 impl Inner {
@@ -142,7 +145,7 @@ impl Lifecycle {
                 desired,
                 runtime,
                 generation: 0,
-                leases: [0; 3],
+                leases: [0; 4],
                 last_activity: Instant::now(),
             }),
         }))
@@ -155,6 +158,7 @@ impl Lifecycle {
             http: state.leases[0],
             terminal: state.leases[1],
             sftp: state.leases[2],
+            background: state.leases[3],
         })
     }
     /// Prevents any new leases immediately. A currently running or starting
@@ -168,6 +172,7 @@ impl Lifecycle {
             http: state.leases[0],
             terminal: state.leases[1],
             sftp: state.leases[2],
+            background: state.leases[3],
         })
     }
     /// Changes desired state only; it never starts a container by itself.
@@ -180,6 +185,7 @@ impl Lifecycle {
             http: state.leases[0],
             terminal: state.leases[1],
             sftp: state.leases[2],
+            background: state.leases[3],
         })
     }
     pub fn acquire(&self, kind: LeaseKind) -> Result<Lease, Error> {

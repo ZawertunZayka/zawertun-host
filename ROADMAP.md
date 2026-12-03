@@ -6,6 +6,10 @@
 - [x] Workspace Rust, ograniczony odczyt i kolejka startów bez podłączenia do produkcji. Backend ma wyłączony domyślnie adapter Unix socket z testem procesu Rust.
 - [x] Wstępny pomiar 300 syntetycznych statycznych katalogów w scope 4 CPU/13 GiB; przy 300 klientach wystąpiły 503, a pełny stos i HDD nie były częścią testu.
 - [x] Eksperymentalny ledger cgroups i inspektor Bollard bez operacji sterowania; przed integracją wymaga pełnej kontroli brokera, odbioru z Dockerem i odzyskiwania stanu.
+- [x] Opcjonalny magazyn desired state w PostgreSQL, transakcyjny CAS i stronicowy odczyt 300 syntetycznych rekordów w jednorazowej bazie; bez przełączenia produkcji.
+- [x] Kooperacyjna blokada procesu, ograniczona kolejka round-robin per właściciel jako biblioteka oraz liczniki przyczyn 503 w Static Service.
+- [ ] Podłączyć kolejkę per właściciel, ledger i desired state do jednego rzeczywistego procesu wykonującego operacje Bollard; odłączyć wszystkie wcześniejsze ścieżki zapisu i uzgodnić Docker restart policy.
+- [ ] Bezpiecznie przełożyć istniejącą kwotę projektu, gdy obraz 1200 MiB blokuje dodatkowe strony w ramach pięciu projektów i 1200 MiB konta; wymaga kopii, offline resize ext4, testu rollbacku i zachowania danych.
 - [ ] Porównanie całych stosów na osobnej maszynie klasy docelowej: 300 kont, statycznych i PHP, mieszany ruch, CPU/RAM/HDD, RPS, p95/p99 i błędy.
 - [ ] Weryfikacja kompatybilności pełnego brokera plików, zapisów, archiwów, remountu, SELinux i odtwarzania.
 - [ ] Gateway PHP z kontrolą desired state, autoryzacją, pojedynczym cold startem i bezpiecznym idle stop; testy terminala, SFTP, długich żądań i awarii.
