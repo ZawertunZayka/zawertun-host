@@ -1,5 +1,11 @@
 # Historia zmian
 
+## Runtime startup integration — 2026-12-04
+
+- Compose verified Docker fleet, complete companion resource accounting and staged durable-state recovery behind a private PreparedRuntime.
+- Preserve resource denial/busy classification for every joined wake request; retain legacy scheduler API and bounded queues.
+
+
 ## Unreleased — capacity requests and runtime inventory
 
 - Add Polish student/admin project request UI, persisted history/notifications and bounded24h approvals.

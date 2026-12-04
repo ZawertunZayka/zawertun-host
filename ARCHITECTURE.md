@@ -1,5 +1,10 @@
 # Zawertun Engine — architektura i granice odbioru
 
+## Runtime startup integration — 2026-12-04
+
+PreparedRuntime consumes a sealed VerifiedFleet once, derives the pinned Bollard targets, all PHP budget profiles, running companion reservations and recovery owner set together. The prepared object privately retains the writer lease and exposes only aggregate counts until recovery succeeds. PendingRecovery retains the separate session-quiescence activation gate. Scheduler failure classification distinguishes resource admission denial and pre-mutation busy from uncertain runtime failure.
+
+
 ## Capacity requests and runtime graph boundary (2026-12-04)
 
 Fastify retains auth and provisioning. PostgreSQL project_requests/events store approval lifecycle,24h reservations, audit and notifications. Creation and approval share a capacity advisory lock; live projects plus approved unexpired reservations consume slots. Storage broker remains the final disk allocation authority. Failed provisioning restores an original unexpired reservation only after confirmed cleanup and fresh capacity validation.

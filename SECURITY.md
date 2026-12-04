@@ -1,5 +1,10 @@
 # Bezpieczeństwo ZSTI Host
 
+## Runtime startup integration — 2026-12-04
+
+Composed startup prevents accidental omission of running companion reservations or mismatch of recovery targets and pinned Docker IDs. The writer lock must be acquired before fresh inventory and retained across preparation; cooperative locking cannot stop legacy writers or Docker restart policies. Stopped companions have no admission path in this controller. Classified ResourceDenied/Busy is valid only before privileged mutation; uncertain errors still keep lifecycle/resources conservative.
+
+
 ## Project reservations and runtime inventory (2026-12-04)
 
 Request mutations use existing authenticated/CSRF/admin-TOTP middleware, server role checks, bounded input/rates and an advisory transaction lock shared with project creation. Reservation ownership/type/name are validated; fulfilled retries cannot provision a second project. Cleanup failure keeps capacity charged. Approval cannot override physical or account budgets. Notification reads are owner scoped. New runtime discovery grants no mutation authority; independently trusted policies and complete fleet verification are required. No claim is made that metadata validation proves kernel or host firewall isolation.

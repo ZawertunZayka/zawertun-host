@@ -14,6 +14,7 @@ pub mod inventory;
 pub mod network_profile;
 pub mod php_profile;
 pub mod recovery;
+pub mod startup;
 pub mod supervisor;
 pub mod writer_lock;
 

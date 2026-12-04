@@ -1,5 +1,12 @@
 # Rust core — etap eksperymentalny
 
+## Composed runtime startup — 4 grudnia 2026
+
+PreparedRuntime łączy jeden VerifiedFleet z pinned Bollard, ledgerem PHP + wszystkich running companions i dokładnym RecoveryPlan. Nie udostępnia operations/controller przed pełnym odzyskaniem stanu; PendingRecovery nadal wymaga jawnego potwierdzenia session quiescence. Writer lease pozostaje własnością przygotowanego/recovered managera. Nie uruchamia zatrzymanych SFTP/net2ftp; ich start wymaga nowego pełnego inventory i rezerwowania zasobów.
+
+Test integracyjny wykrył utratę ResourceDenied na granicy scheduler/controller. Dodano ograniczone klasy wyniku, wspólne dla wszystkich coalesced waiters; zachowano poprzednie API scheduler i wszystkie limity. Test wcześniejszego ogólnego OperationFailed teraz wymaga dokładnego ResourceDenied. Lokalnie198 Rust tests passed +1jawnie ignored Docker lab, fmt/Clippy OK. Rozszerzony rzeczywisty Docker lab wymaga wyniku CI; executable nadal read-only. Szczegóły: docs/test-results/runtime-startup-2026-12-04.md.
+
+
 ## Inventory graph integration — 2026-12-04
 
 `discovery` collects a bounded, timed, repeated Docker snapshot including stopped managed containers. Its output is explicitly unverified. `fleet_profile` checks the complete referenced graph against independently trusted project owners, immutable image/container/network IDs and deployment policy. `companion_profile` validates SFTP and all three net2ftp roles, resource ceilings, mounts, environment, commands, namespaces and security settings. A claimed container volume path cannot replace an independent volume inspection. Unknown resources, partial companion sets, conflicting ownership or topology fail closed.

@@ -1,5 +1,10 @@
 # Plan wydania ZSTI Host v1.0
 
+## Runtime startup integration — 2026-12-04
+
+PreparedRuntime composition implemented and unit/integration tested. Next: independently trusted policy collector, production sole-writer handoff, durable command handling and gateway/session leases. The executable remains read-only. No300-site acceptance claim.
+
+
 ## Aktualizacja 2026-12-04: wnioski / inventory
 
 Zrealizowano moduł wniosków i UI oraz transakcyjne rezerwacje z bezpiecznym provisioning retry. Dodano ograniczone Docker discovery i pełną walidację grafu referencji PHP/companions. Następne zależności Runtime Manager: zaufany collector PostgreSQL/deployment, wyłączny handoff writera, integracja rzeczywistych leases i gateway. Wdrożenie i testy300/60min/backup-restore pozostają niezaliczone.
