@@ -174,7 +174,7 @@ async fn resource_denial_is_retryable_after_another_project_stops_without_reconc
         controller
             .start(id(99), id(2), Duration::from_secs(3))
             .await,
-        Err(ControlError::OperationFailed)
+        Err(ControlError::ResourceDenied)
     );
     fake.block.store(false, Ordering::SeqCst);
     fake.release.add_permits(1);

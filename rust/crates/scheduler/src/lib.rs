@@ -26,13 +26,37 @@ pub enum StartError {
     WaitTimeout,
     OwnerConflict,
     OperationFailed,
+    AdmissionDenied,
+    OperationBusy,
     OperationPanicked,
     SupervisorStopped,
 }
 
+/// Only AdmissionDenied/Busy promise the operation made no privileged mutation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OperationError {
+    Failed,
+    AdmissionDenied,
+    Busy,
+}
+impl From<()> for OperationError {
+    fn from(_: ()) -> Self {
+        Self::Failed
+    }
+}
+impl From<OperationError> for StartError {
+    fn from(error: OperationError) -> Self {
+        match error {
+            OperationError::Failed => Self::OperationFailed,
+            OperationError::AdmissionDenied => Self::AdmissionDenied,
+            OperationError::Busy => Self::OperationBusy,
+        }
+    }
+}
 type Outcome = Result<(), StartError>;
 type Receiver = watch::Receiver<Option<Outcome>>;
-type Operation = Box<dyn FnOnce() -> Pin<Box<dyn Future<Output = Result<(), ()>> + Send>> + Send>;
+type Operation =
+    Box<dyn FnOnce() -> Pin<Box<dyn Future<Output = Result<(), OperationError>> + Send>> + Send>;
 
 struct Queued {
     project: Uuid,
@@ -191,6 +215,26 @@ impl Scheduler {
         F: FnOnce() -> Fut + Send + 'static,
         Fut: Future<Output = Result<(), ()>> + Send + 'static,
     {
+        self.start_for_classified(owner, project, wait, move || async move {
+            operation().await.map_err(OperationError::from)
+        })
+        .await
+    }
+
+    /// Same queue, coalescing, fairness and timeout semantics as start_for, with
+    /// a bounded classification shared by ALL joined callers. No opaque error
+    /// strings or tenant data are retained in the queue.
+    pub async fn start_for_classified<F, Fut>(
+        &self,
+        owner: Uuid,
+        project: Uuid,
+        wait: Duration,
+        operation: F,
+    ) -> Outcome
+    where
+        F: FnOnce() -> Fut + Send + 'static,
+        Fut: Future<Output = Result<(), OperationError>> + Send + 'static,
+    {
         // Reserve before any await, including scheduler/state-lock admission.
         // Otherwise unlimited callers could queue on the mutex before they
         // reached the global waiter check.
@@ -330,7 +374,7 @@ async fn worker(inner: Arc<Inner>) {
         } else {
             match tokio::spawn(job.operation.expect("queued operation exists")()).await {
                 Ok(Ok(())) => Ok(()),
-                Ok(Err(())) => Err(StartError::OperationFailed),
+                Ok(Err(error)) => Err(error.into()),
                 Err(_) => Err(StartError::OperationPanicked),
             }
         };

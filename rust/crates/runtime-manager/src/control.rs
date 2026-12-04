@@ -17,7 +17,7 @@ use std::{
 };
 use tokio::sync::{Mutex, Semaphore};
 use uuid::Uuid;
-use zawertun_scheduler::{Scheduler, StartError};
+use zawertun_scheduler::{OperationError, Scheduler, StartError};
 
 use zawertun_project_lifecycle::{
     Desired, Error as LifecycleError, Lease, LeaseKind, Lifecycle, Next, Observed, Runtime, Ticket,
@@ -376,14 +376,14 @@ impl<O: ContainerOperations, G: StartGuard> RuntimeControl<O, G> {
         let writer = self.writer.clone();
         let guard = self.guard.clone();
         self.scheduler
-            .start_for(owner, project, wait, move || async move {
+            .start_for_classified(owner, project, wait, move || async move {
                 let _writer = writer;
                 let _guard = entry.operation.lock().await;
                 if entry.epoch.load(Ordering::SeqCst) != epoch {
-                    return Err(());
+                    return Err(OperationError::Failed);
                 }
                 if entry.lifecycle.snapshot().map_err(|_| ())?.runtime == Runtime::Unknown {
-                    return Err(());
+                    return Err(OperationError::Failed);
                 }
                 guard
                     .authorize_start(project, owner)
@@ -399,12 +399,12 @@ impl<O: ContainerOperations, G: StartGuard> RuntimeControl<O, G> {
                 let observed = before.unwrap_or(Observed::Unknown);
                 entry.lifecycle.reconcile(observed).map_err(|_| ())?;
                 if observed == Observed::Unknown {
-                    return Err(());
+                    return Err(OperationError::Failed);
                 }
                 let ticket = match entry.lifecycle.begin_wake() {
                     Ok(ticket) => ticket,
                     Err(LifecycleError::AlreadyRunning) => return Ok(()),
-                    Err(_) => return Err(()),
+                    Err(_) => return Err(OperationError::Failed),
                 };
                 let transition = Transition {
                     lifecycle: entry.lifecycle.clone(),
@@ -414,7 +414,7 @@ impl<O: ContainerOperations, G: StartGuard> RuntimeControl<O, G> {
                     // This operation has not touched Docker; the verified
                     // stopped state remains known even when admission fails.
                     transition.finish(Observed::Stopped).map_err(|_| ())?;
-                    return Err(());
+                    return Err(OperationError::Failed);
                 }
                 let enabled = {
                     let _intent = entry.intent_gate.lock().map_err(|_| ())?;
@@ -423,7 +423,7 @@ impl<O: ContainerOperations, G: StartGuard> RuntimeControl<O, G> {
                 };
                 if !enabled {
                     transition.finish(Observed::Stopped).map_err(|_| ())?;
-                    return Err(());
+                    return Err(OperationError::Failed);
                 }
                 // A transport error may mean Docker accepted the mutation. Do not
                 // release the transition or retry without a later verified reconcile.
@@ -431,12 +431,16 @@ impl<O: ContainerOperations, G: StartGuard> RuntimeControl<O, G> {
                     if matches!(error, ControlError::ResourceDenied | ControlError::Busy) {
                         transition.finish(Observed::Stopped).map_err(|_| ())?;
                     }
-                    return Err(());
+                    return Err(match error {
+                        ControlError::ResourceDenied => OperationError::AdmissionDenied,
+                        ControlError::Busy => OperationError::Busy,
+                        _ => OperationError::Failed,
+                    });
                 }
                 let after = observe(operations.inspect(project, owner).await).map_err(|_| ())?;
                 match transition.finish(after).map_err(|_| ())? {
                     Next::Ready => Ok(()),
-                    _ => Err(()),
+                    _ => Err(OperationError::Failed),
                 }
             })
             .await
@@ -650,6 +654,8 @@ fn map_queue(error: StartError) -> ControlError {
         StartError::WaitTimeout => ControlError::WaitTimeout,
         StartError::OwnerConflict => ControlError::OwnerConflict,
         StartError::OperationFailed => ControlError::OperationFailed,
+        StartError::AdmissionDenied => ControlError::ResourceDenied,
+        StartError::OperationBusy => ControlError::Busy,
         StartError::OperationPanicked => ControlError::OperationPanicked,
         StartError::SupervisorStopped => ControlError::SupervisorStopped,
     }
