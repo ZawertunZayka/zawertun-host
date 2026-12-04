@@ -2,6 +2,12 @@
 
 Stan prac na 4 grudnia 2026, gałąź `rust-core` oparta na `production-ready`.
 
+## Oczekiwanie na start — 4 grudnia 2026
+
+- Scheduler ogranicza także callerów czekających na wynik, nie tylko liczbę operacji. Domyślnie384 globalnie i64 na projekt; trusted new_bounded pozwala ustawić jawne limity. Permit globalny jest pobierany przed pierwszym await, owner jest sprawdzany przed zajęciem slotu projektu.
+- Timeout/abort zwalnia tylko miejsce klienta, a przyjęte zadanie nadal zajmuje swój budżet. Słaby rejestr pul nie pozwala resetować limitu, gdy starsi callerzy jeszcze odbierają wynik. waiters() udostępnia licznik bez identyfikatorów.
+- Sześć nowych regresji oraz dotychczasowe50 duplikatów przechodzą. Cały Rust workspace i Clippy przeszły. Gateway nadal musi osobno ograniczać przyjęte HTTP sockets/bodies i operacje poprzedzające wywołanie scheduler; nie wdrożono go na serwerze.
+
 ## Zależności i edytor — 4 grudnia 2026
 
 - npm audit wykrył DOMPurify3.4.17 wewnątrz Monaco. Usunięto publikowanie starego gotowego bundle; pełny lazy ESM jest budowany z3.4.18 i sprawdzany po buildzie. npm audit obu aplikacji zwraca0, a CI odrzuca moderate i wyższe.

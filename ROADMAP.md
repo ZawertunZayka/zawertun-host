@@ -1,5 +1,10 @@
 # Plan wydania ZSTI Host v1.0
 
+## Scheduler waiter admission — 4 grudnia 2026
+
+- [x] Osobne limity callerów globalnie/per projekt przed await, telemetry i regresje anulowania bez zwalniania przyjętej pracy.
+- [ ] Podłączyć licznik i overload odpowiedzi do prawdziwego gateway z osobnym limitem socketów i leases przez czas całego żądania.
+
 ## Kontrole zależności i frontend — 4 grudnia 2026
 
 - [x] Poprawić faktyczny Monaco bundle (nie tylko npm metadata), zachować edytor i sprawdzić production workers/diagnostics/save.

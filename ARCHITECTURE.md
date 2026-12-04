@@ -56,3 +56,7 @@ Odczyt Rust ma conditional304 i single-byte Range206/416, przekazywane przez zau
 ## Edytor i granica zależności
 
 Monaco pozostaje częścią lazy frontend. Zamiast gotowych AMD assets jest budowany pełny ESM z lokalnymi workers i przypiętym DOMPurify3.4.18; alias oraz kontrola plików wynikowych uniemożliwiają przypadkowe opublikowanie starej wbudowanej kopii. Production-browser test sprawdza funkcje, nie tylko lockfile. Rust obecnie używa wyłącznie sterownika PostgreSQL; opcjonalny SQLite w lock nie jest aktywny i ma jawny CI guard do czasu przeglądu zgodnej poprawki.
+
+## Waiterzy i połączenia
+
+Scheduler przyjmuje najwyżej384 równoczesnych callerów,64 na projekt, z jawną konfiguracją i odmową nadmiaru. Limit jest niezależny od aktywnej pracy;50 wcześniejszych duplikatów nadal współdzieli jeden start. To nie jest pełny limit HTTP: przyszły gateway musi przyjąć własny permit przed odczytem/przetwarzaniem żądania, a leases muszą obejmować pełny czas streamu, SFTP/terminala/builda.

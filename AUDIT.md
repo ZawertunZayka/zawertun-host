@@ -1,5 +1,17 @@
 # Audyt ZSTI Host
 
+## Delta rust-core — 4 grudnia 2026
+
+- Naprawiono: nietransakcyjne count+insert school-email względem innych procesów rejestracji; oba tryby szkolne używają wspólnej blokady PostgreSQL. Potwierdzono realnym testem dwóch żądań na jedno miejsce.
+- Naprawiono: nowe miejsca projektów liczone poza transakcją i na starym max_projects z sesji. Rekord creating i fresh owner/quota są teraz rezerwowane wspólnie; test dwóch pul /12 prób /2 miejsca przeszedł.
+- Naprawiono: static route nie sprawdzała owner disabled/ban w tym samym odczycie, polegając na późniejszym zatrzymaniu projektów. Dodano join users i odmowę przed przekazaniem także conditional304.
+- Naprawiono: DOMPurify wewnątrz gotowego Monaco bundle i stary callback Ctrl+S. Weryfikacja obejmuje emitowane JS i rzeczywiste funkcje production edytora, nie sam npm lock.
+- Naprawiono: nieograniczeni duplikujący waiterzy scheduler; nowe limity384/64, RAII i regresje zachowują przyjętą pracę po anulowaniu klienta.
+- Otwarte: pojedynczy właściciel wobec legacy broker/restart policy, realne inventory recovery, gateway/leases i niepewne operacje demona. Nie włączono eksperymentalnych mutacji w executable.
+- Otwarte:300×500MiB przekracza120GiB budżetu obrazów. MariaDB ma osobny współdzielony obraz4GiB, nie twardą kwotę100MiB na bazę. Pojemność wymaga uzgodnienia z archiwami, kopiami i rezerwą wolnego miejsca, nie tylko podniesienia licznika stron.
+- Jawny advisory: libsqlite3-sys0.37.0 z RUSTSEC-2026-0459 pozostaje w opcjonalnym lock SQLx, bez obecności w aktywnym grafie; CI blokuje jego włączenie. Nie oznaczono go jako naprawionego i nie zastępuje to skanu PHP/obrazów.
+- Odbiór nadal otwarty: system wniosków, cache z poprawnym unieważnianiem, SPA/custom errors, pełne200+100/HDD/60min/soak, backup/restore po aktualizacji i finalny review bezpieczeństwa. Wyniki komponentów nie potwierdzają99,9% skuteczności całej platformy.
+
 ## Audyt przed migracją Rust — 2 grudnia 2026
 
 - Backend nadal używa Fastify, bazy PostgreSQL i MariaDB; Entra jest już zaimplementowana i nie należy jej wyłączać podczas eksperymentu. Docker Socket jest w wydzielonym brokerze runtime, nie w backendzie.

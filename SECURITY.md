@@ -36,7 +36,7 @@ Przed publikacją trzeba potwierdzić anty-spoofing adresu klienta na całej śc
 Nie ujawniaj luk z danymi użytkowników w publicznych issues.
 # Eksperymentalny Rust core
 
-Kandydat statycznego odczytu nie implementuje autoryzacji ani innych operacji brokera; jego gniazdo może służyć wyłącznie izolowanym próbom. Nie zastępuje produkcyjnego storage. `openat2` i brak hardlinków są jedynie elementami obrony; wybór właściwego zaufanego katalogu projektu i kontrola dostępu pozostają obowiązkiem integracji. Kolejka scheduler nie ogranicza liczby klientów czekających na ten sam projekt — gateway musi wprowadzić osobny limit i ponownie zweryfikować dostęp każdego klienta. Dokumentacja granic: [Rust core](docs/RUST_CORE.md).
+Kandydat statycznego odczytu nie implementuje autoryzacji ani innych operacji brokera; jego gniazdo może służyć wyłącznie izolowanym próbom. Nie zastępuje produkcyjnego storage. `openat2` i brak hardlinków są jedynie elementami obrony; wybór właściwego zaufanego katalogu projektu i kontrola dostępu pozostają obowiązkiem integracji. Scheduler ogranicza obecnie384 callerów globalnie i64 na projekt, także duplikaty. Gateway musi osobno ograniczyć sockets/body i operacje przed scheduler oraz ponownie zweryfikować dostęp każdego klienta. Dokumentacja granic: [Rust core](docs/RUST_CORE.md).
 
 ## Eksperymentalna integracja runtime — 4 grudnia 2026
 
@@ -57,3 +57,7 @@ Preconditions i zakres są oceniane dopiero po bezpiecznym otwarciu pliku, spraw
 Monaco bundlował własny DOMPurify3.4.17; samo nadpisanie pakietu npm nie poprawiało publikowanej kopii. Pełny lazy ESM jest teraz bundlowany z przypiętym3.4.18, blokadą importu starego źródła i weryfikacją dist. Potwierdzono poprawność w prawdziwym Chromium z lokalnymi workers. Szczegóły i źródła: docs/test-results/dependency-audit-2026-12-04.md.
 
 RUSTSEC-2026-0459 nadal dotyczy opcjonalnego libsqlite3-sys w lock, lecz pakiet nie jest w aktywnym grafie PostgreSQL. CI blokuje aktywowanie SQLite i wykonuje scan aktywnego grafu; JSON nadal pokazuje wszystkie locked findings. Nie wolno traktować tej klasyfikacji jako poprawki SQLite ani dowodu bezpieczeństwa obrazów PHP. Skaner domyślnie odrzuca dowolny locked finding; aktywny tryb wymaga jawnego grafu. Wynik niekompletny/błąd API nie daje sukcesu.
+
+## Granica waiterów scheduler
+
+Globalny permit przed await ogranicza także oczekiwanie na mutex admission. Slot projektu jest przyznawany po sprawdzeniu owner. Timeout/abort klienta nie zwalnia worker capacity ani tokenu zasobów. Słabe referencje pul są usuwane, ale dopóki starszy wynik ma callera, nowy start tego samego projektu nie resetuje jego limitu. Te gwarancje nie ograniczają automatycznie połączeń przyjętych wcześniej przez przyszły gateway.

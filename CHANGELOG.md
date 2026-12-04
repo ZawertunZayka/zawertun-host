@@ -1,5 +1,11 @@
 # Historia zmian
 
+## Bounded waiters — 4 grudnia 2026
+
+- Ograniczono callerów oczekujących na start globalnie i per projekt, także duplikaty. Anulowanie nie zwalnia przyjętej pracy.
+- Dodano telemetry waiterów, sane cap liczby workerów i sześć regresji bez usuwania testu50 współdzielących callerów.
+- Production-browser regression odmawia sieci spoza lokalnego fixture origin.
+
 ## Zależności i rzeczywisty edytor — 4 grudnia 2026
 
 - Monaco zachowano, zmieniając publikację na lazy ESM z lokalnymi workers i DOMPurify3.4.18; build sprawdza brak starej kopii.

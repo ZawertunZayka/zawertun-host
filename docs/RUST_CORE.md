@@ -1,5 +1,9 @@
 # Rust core — etap eksperymentalny
 
+## Bounded waiters — 4 grudnia 2026
+
+Scheduler ma osobne limity384 globalnych callerów i64 na projekt, konfigurowalne przez trusted new_bounded. Pierwszy i duplikujący caller liczą się do limitu; globalny permit jest pobierany przed pierwszym await. Drop/timeout callerów nie anuluje przyjętego startu. Słabe pule utrzymują ten sam limit także po zakończeniu operacji, jeśli wcześniejszy caller jeszcze nie odebrał wyniku. Sześć regresji i50 wcześniejszych duplikatów przeszły; cały workspace/Clippy również. Sockety i wstępna obsługa HTTP przed scheduler wciąż wymagają osobnego gateway admission.
+
 ## Kontrola zależności — 4 grudnia 2026
 
 Skan208 locked crate wykrył opcjonalny libsqlite3-sys z RUSTSEC-2026-0459. Nie ma go w aktywnym grafie obecnych features, w tym dla wszystkich targetów/dev/build. CI blokuje jego włączenie i sprawdza OSV aktywnego grafu; JSON nadal pokazuje locked finding. Nie wymieniamy publicznego API SQLx na wewnętrzne crate ani nie twierdzimy, że nieużywany SQLite został naprawiony. Skan nie obejmuje obrazów PHP i bibliotek systemowych. Szczegóły: [raport](test-results/dependency-audit-2026-12-04.md).

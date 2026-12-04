@@ -368,3 +368,217 @@ async fn old_deadline_cannot_remove_a_new_start_for_the_same_project() {
     blocker.await.unwrap().unwrap();
     second.await.unwrap().unwrap();
 }
+
+#[tokio::test]
+async fn bounded_waiter_configuration_rejects_unreasonable_limits() {
+    assert!(Scheduler::new_bounded(65, 0, seconds(1), 1, 384, 64).is_none());
+    assert!(Scheduler::new_bounded(1, 10000, seconds(1), 1, 384, 64).is_none());
+    assert!(Scheduler::new_bounded(1, 0, seconds(1), 1, 0, 1).is_none());
+    assert!(Scheduler::new_bounded(1, 0, seconds(1), 1, 10001, 1).is_none());
+    assert!(Scheduler::new_bounded(1, 0, seconds(1), 1, 2, 0).is_none());
+    assert!(Scheduler::new_bounded(1, 0, seconds(1), 1, 2, 3).is_none());
+}
+
+#[tokio::test]
+async fn per_project_waiters_are_bounded_and_foreign_owner_cannot_take_a_slot() {
+    let scheduler = Scheduler::new_bounded(1, 0, seconds(5), 1, 8, 2).unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let (started_tx, started_rx) = oneshot::channel();
+    let (finish_tx, finish_rx) = oneshot::channel();
+    let first = tokio::spawn({
+        let scheduler = scheduler.clone();
+        let calls = calls.clone();
+        async move {
+            scheduler
+                .start_for(id(1), id(1), seconds(10), move || async move {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    started_tx.send(()).unwrap();
+                    finish_rx.await.unwrap();
+                    Ok(())
+                })
+                .await
+        }
+    });
+    started_rx.await.unwrap();
+    assert_eq!(
+        scheduler
+            .start_for(id(2), id(1), seconds(1), || async {
+                panic!("foreign owner must not run")
+            })
+            .await,
+        Err(StartError::OwnerConflict)
+    );
+    assert_eq!(scheduler.waiters(), 1);
+    let duplicate = tokio::spawn({
+        let scheduler = scheduler.clone();
+        async move {
+            scheduler
+                .start_for(id(1), id(1), seconds(10), || async {
+                    panic!("duplicate must not run")
+                })
+                .await
+        }
+    });
+    timeout(seconds(1), async {
+        while scheduler.waiters() != 2 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        scheduler
+            .start_for(id(1), id(1), seconds(1), || async {
+                panic!("over-limit duplicate must not run")
+            })
+            .await,
+        Err(StartError::QueueFull)
+    );
+    assert_eq!(
+        scheduler
+            .start_for(id(2), id(1), seconds(1), || async {
+                panic!("foreign owner must not run")
+            })
+            .await,
+        Err(StartError::OwnerConflict)
+    );
+    assert_eq!(scheduler.waiters(), 2);
+    finish_tx.send(()).unwrap();
+    first.await.unwrap().unwrap();
+    duplicate.await.unwrap().unwrap();
+    assert_eq!(scheduler.waiters(), 0);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn global_waiters_are_bounded_across_different_projects() {
+    let scheduler = Scheduler::new_bounded(2, 1, seconds(5), 3, 2, 2).unwrap();
+    let mut tasks = Vec::new();
+    let mut releases = Vec::new();
+    for project in [id(1), id(2)] {
+        let (started_tx, started_rx) = oneshot::channel();
+        let (finish_tx, finish_rx) = oneshot::channel();
+        let scheduler = scheduler.clone();
+        tasks.push(tokio::spawn(async move {
+            scheduler
+                .start_for(project, project, seconds(10), move || async move {
+                    started_tx.send(()).unwrap();
+                    finish_rx.await.unwrap();
+                    Ok(())
+                })
+                .await
+        }));
+        started_rx.await.unwrap();
+        releases.push(finish_tx);
+    }
+    assert_eq!(scheduler.waiters(), 2);
+    assert_eq!(
+        scheduler
+            .start_for(id(1), id(1), seconds(1), || async {
+                panic!("global limit must reject duplicate")
+            })
+            .await,
+        Err(StartError::QueueFull)
+    );
+    assert_eq!(
+        scheduler
+            .start_for(id(3), id(3), seconds(1), || async {
+                panic!("global limit must reject new project")
+            })
+            .await,
+        Err(StartError::QueueFull)
+    );
+    assert_eq!(
+        scheduler.pending().await,
+        0,
+        "rejected callers must not consume the available operation queue slot"
+    );
+    for release in releases {
+        release.send(()).unwrap();
+    }
+    for task in tasks {
+        task.await.unwrap().unwrap();
+    }
+    assert_eq!(scheduler.waiters(), 0);
+}
+
+#[tokio::test]
+async fn aborted_and_timed_out_waiters_release_only_wait_slots_not_admitted_work() {
+    let scheduler = Scheduler::new_bounded(1, 0, seconds(5), 1, 1, 1).unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let (started_tx, started_rx) = oneshot::channel();
+    let (finish_tx, finish_rx) = oneshot::channel();
+    let first = tokio::spawn({
+        let scheduler = scheduler.clone();
+        let calls = calls.clone();
+        async move {
+            scheduler
+                .start_for(id(1), id(1), seconds(10), move || async move {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    started_tx.send(()).unwrap();
+                    finish_rx.await.unwrap();
+                    Ok(())
+                })
+                .await
+        }
+    });
+    started_rx.await.unwrap();
+    first.abort();
+    let _ = first.await;
+    assert_eq!(
+        scheduler.waiters(),
+        0,
+        "caller abort releases its waiter permit"
+    );
+    assert_eq!(
+        scheduler
+            .start_for(id(2), id(2), seconds(1), || async {
+                panic!("worker must remain occupied")
+            })
+            .await,
+        Err(StartError::QueueFull)
+    );
+    assert_eq!(
+        scheduler.waiters(),
+        0,
+        "failed operation admission must roll back waiter permits"
+    );
+    assert_eq!(
+        scheduler
+            .start_for(id(1), id(1), Duration::from_millis(10), || async {
+                panic!("existing operation must be joined")
+            })
+            .await,
+        Err(StartError::WaitTimeout)
+    );
+    assert_eq!(scheduler.waiters(), 0, "timeout releases its waiter permit");
+    assert_eq!(
+        scheduler
+            .start_for(id(2), id(2), seconds(1), || async {
+                panic!("timeout cannot free the active worker")
+            })
+            .await,
+        Err(StartError::QueueFull)
+    );
+    let joined = tokio::spawn({
+        let scheduler = scheduler.clone();
+        async move {
+            scheduler
+                .start_for(id(1), id(1), seconds(10), || async {
+                    panic!("retry must not create another start")
+                })
+                .await
+        }
+    });
+    timeout(seconds(1), async {
+        while scheduler.waiters() != 1 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    finish_tx.send(()).unwrap();
+    joined.await.unwrap().unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(scheduler.waiters(), 0);
+}
