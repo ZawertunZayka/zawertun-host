@@ -74,6 +74,13 @@ pub enum ControlError {
     ResourceDenied,
 }
 
+/// Internal maintenance work; deciding to drain never reasserts an old intent.
+#[derive(Clone, Copy)]
+pub(crate) enum StopReason {
+    Idle,
+    ManualDrain,
+}
+
 /// Restricted surface used by the control layer and deterministic tests.
 /// A start returning ResourceDenied or Busy must not have attempted a Docker
 /// mutation. All other errors are treated as an uncertain operation outcome.
@@ -455,6 +462,26 @@ impl<O: ContainerOperations, G: StartGuard> RuntimeControl<O, G> {
                 .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_add(1))
                 .map_err(|_| ControlError::InvalidState)?;
         }
+        self.finish_manual_stop(entry, owner, project).await
+    }
+
+    /// Retry an already requested manual stop after leases drain. It must not
+    /// call manual_stop again: a newer enable must remain authoritative.
+    pub(crate) async fn drain_manual_stop(
+        &self,
+        owner: Uuid,
+        project: Uuid,
+    ) -> Result<(), ControlError> {
+        let entry = self.project(owner, project).await?;
+        self.finish_manual_stop(entry, owner, project).await
+    }
+
+    async fn finish_manual_stop(
+        &self,
+        entry: Arc<Project>,
+        owner: Uuid,
+        project: Uuid,
+    ) -> Result<(), ControlError> {
         let slot = self
             .stop_slots
             .clone()
@@ -506,18 +533,30 @@ impl<O: ContainerOperations, G: StartGuard> RuntimeControl<O, G> {
             .await
     }
 
-    pub(crate) async fn idle_candidate_at(
+    pub(crate) async fn stop_candidate_at(
         &self,
         owner: Uuid,
         project: Uuid,
         idle_for: Duration,
         now: std::time::Instant,
-    ) -> Result<bool, ControlError> {
-        self.project(owner, project)
-            .await?
+    ) -> Result<Option<StopReason>, ControlError> {
+        let entry = self.project(owner, project).await?;
+        let state = entry.lifecycle.snapshot().map_err(map_lifecycle)?;
+        if state.runtime != Runtime::Running
+            || [state.http, state.terminal, state.sftp, state.background]
+                .iter()
+                .any(|n| *n > 0)
+        {
+            return Ok(None);
+        }
+        if state.desired == Desired::ManualStopped {
+            return Ok(Some(StopReason::ManualDrain));
+        }
+        Ok(entry
             .lifecycle
             .idle_ready(idle_for, now)
-            .map_err(map_lifecycle)
+            .map_err(map_lifecycle)?
+            .then_some(StopReason::Idle))
     }
 
     pub(crate) async fn idle_stop_at(

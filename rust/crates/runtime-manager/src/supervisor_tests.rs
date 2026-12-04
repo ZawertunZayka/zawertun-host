@@ -211,9 +211,10 @@ async fn advisory_candidate_does_not_reserve_or_bypass_lease_recheck() {
     let target = targets[0];
     let now = Instant::now() + Duration::from_secs(601);
     assert!(controller
-        .idle_candidate_at(target.owner, target.project, Duration::from_secs(600), now)
+        .stop_candidate_at(target.owner, target.project, Duration::from_secs(600), now)
         .await
-        .unwrap());
+        .unwrap()
+        .is_some());
     let lease = controller
         .acquire(target.owner, target.project, LeaseKind::Sftp)
         .await
@@ -475,4 +476,150 @@ async fn validates_inventory_configuration_and_empty_sweeps() {
         IdleSupervisor::new(controller, Vec::new(), SupervisorConfig::default()).unwrap();
     assert_eq!(empty.sweep().await, SweepReport::default());
     assert!(fake.inspections.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn manual_stop_drains_every_lease_kind_without_waiting_for_idle_or_auto_waking() {
+    let (controller, fake, _directory, targets) = fixture(4).await;
+    let mut leases = Vec::new();
+    for (target, kind) in targets.iter().zip([
+        LeaseKind::Http,
+        LeaseKind::Sftp,
+        LeaseKind::Terminal,
+        LeaseKind::Background,
+    ]) {
+        leases.push(
+            controller
+                .acquire(target.owner, target.project, kind)
+                .await
+                .unwrap(),
+        );
+        assert_eq!(
+            controller.stop(target.owner, target.project).await,
+            Err(ControlError::ActiveLeases)
+        );
+        assert!(matches!(
+            controller.acquire(target.owner, target.project, kind).await,
+            Err(ControlError::Disabled)
+        ));
+    }
+    let mut supervisor = IdleSupervisor::new(
+        controller.clone(),
+        targets.clone(),
+        SupervisorConfig::default(),
+    )
+    .unwrap();
+    assert_eq!(supervisor.sweep().await.eligible, 0);
+    assert!(fake.stops.lock().unwrap().is_empty());
+    drop(leases);
+    let report = supervisor.sweep().await;
+    assert_eq!(
+        (report.stopped, report.manual_stopped, report.failed),
+        (4, 4, 0)
+    );
+    assert_eq!(supervisor.sweep().await.eligible, 0);
+    assert_eq!(fake.stops.lock().unwrap().len(), 4);
+    for target in targets {
+        assert_eq!(
+            controller
+                .start(target.owner, target.project, Duration::from_secs(1))
+                .await,
+            Err(ControlError::Disabled)
+        );
+    }
+}
+
+#[tokio::test]
+async fn stale_manual_drain_never_overrides_a_newer_enable() {
+    let (controller, fake, _directory, targets) = fixture(1).await;
+    let target = targets[0];
+    let lease = controller
+        .acquire(target.owner, target.project, LeaseKind::Http)
+        .await
+        .unwrap();
+    assert_eq!(
+        controller.stop(target.owner, target.project).await,
+        Err(ControlError::ActiveLeases)
+    );
+    drop(lease);
+    assert!(matches!(
+        controller
+            .stop_candidate_at(
+                target.owner,
+                target.project,
+                Duration::from_secs(600),
+                Instant::now()
+            )
+            .await
+            .unwrap(),
+        Some(StopReason::ManualDrain)
+    ));
+    controller
+        .enable(target.owner, target.project)
+        .await
+        .unwrap();
+    assert_eq!(
+        controller
+            .drain_manual_stop(target.owner, target.project)
+            .await,
+        Err(ControlError::Disabled)
+    );
+    assert!(fake.stops.lock().unwrap().is_empty());
+    assert!(controller
+        .acquire(target.owner, target.project, LeaseKind::Http)
+        .await
+        .is_ok());
+}
+
+#[tokio::test(start_paused = true)]
+async fn queued_enable_survives_timeout_and_completed_manual_drain() {
+    let (controller, fake, _directory, targets) = fixture(1).await;
+    let target = targets[0];
+    let lease = controller
+        .acquire(target.owner, target.project, LeaseKind::Sftp)
+        .await
+        .unwrap();
+    assert_eq!(
+        controller.stop(target.owner, target.project).await,
+        Err(ControlError::ActiveLeases)
+    );
+    drop(lease);
+    *fake.blocked.lock().unwrap() = Some(target.project);
+    let mut supervisor = IdleSupervisor::new(
+        controller.clone(),
+        targets,
+        SupervisorConfig {
+            stop_wait_timeout: Duration::from_secs(1),
+            ..SupervisorConfig::default()
+        },
+    )
+    .unwrap();
+    let task = tokio::spawn(async move {
+        let report = supervisor.sweep().await;
+        (supervisor, report)
+    });
+    fake.entered.notified().await;
+    let enable_controller = controller.clone();
+    let enable_task =
+        tokio::spawn(async move { enable_controller.enable(target.owner, target.project).await });
+    tokio::time::advance(Duration::from_secs(1)).await;
+    let (mut supervisor, report) = task.await.unwrap();
+    assert_eq!((report.timed_out, report.stopped), (1, 0));
+    assert_eq!(supervisor.sweep().await.eligible, 0);
+    assert!(
+        !enable_task.is_finished(),
+        "enable is serialized behind the admitted stop"
+    );
+    fake.release.add_permits(1);
+    enable_task.await.unwrap().unwrap();
+    assert!(!*fake.running.lock().unwrap().get(&target.project).unwrap());
+    assert_eq!(supervisor.sweep().await.eligible, 0);
+    controller
+        .start(target.owner, target.project, Duration::from_secs(1))
+        .await
+        .unwrap();
+    assert!(controller
+        .acquire(target.owner, target.project, LeaseKind::Http)
+        .await
+        .is_ok());
 }

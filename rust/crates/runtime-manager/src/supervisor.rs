@@ -10,7 +10,7 @@
 //! plus sequential bounded stop waits. A wait timeout never releases an admitted
 //! operation's resource reservation; only its confirmed stop can do that.
 use crate::{
-    control::{ContainerOperations, ControlError, RuntimeControl},
+    control::{ContainerOperations, ControlError, RuntimeControl, StopReason},
     intent::StartGuard,
 };
 use std::{collections::HashSet, time::Duration};
@@ -52,6 +52,7 @@ pub struct SweepReport {
     pub examined: usize,
     pub eligible: usize,
     pub stopped: usize,
+    pub manual_stopped: usize,
     pub failed: usize,
     pub timed_out: usize,
 }
@@ -111,30 +112,47 @@ impl<O: ContainerOperations, G: StartGuard> IdleSupervisor<O, G> {
             // the front of the inventory at the next manually driven sweep.
             self.cursor = (self.cursor + 1) % self.inventory.len();
             report.examined += 1;
-            match self
+            let reason = match self
                 .controller
-                .idle_candidate_at(target.owner, target.project, self.config.idle_timeout, now)
+                .stop_candidate_at(target.owner, target.project, self.config.idle_timeout, now)
                 .await
             {
-                Ok(false) => continue,
+                Ok(None) => continue,
                 Err(_) => {
                     report.failed += 1;
                     continue;
                 }
-                Ok(true) => report.eligible += 1,
-            }
-            match tokio::time::timeout(
-                self.config.stop_wait_timeout,
-                self.controller.idle_stop_at(
-                    target.owner,
-                    target.project,
-                    self.config.idle_timeout,
-                    now,
-                ),
-            )
-            .await
-            {
-                Ok(Ok(())) => report.stopped += 1,
+                Ok(Some(reason)) => {
+                    report.eligible += 1;
+                    reason
+                }
+            };
+            let stop = async {
+                match reason {
+                    StopReason::Idle => {
+                        self.controller
+                            .idle_stop_at(
+                                target.owner,
+                                target.project,
+                                self.config.idle_timeout,
+                                now,
+                            )
+                            .await
+                    }
+                    StopReason::ManualDrain => {
+                        self.controller
+                            .drain_manual_stop(target.owner, target.project)
+                            .await
+                    }
+                }
+            };
+            match tokio::time::timeout(self.config.stop_wait_timeout, stop).await {
+                Ok(Ok(())) => {
+                    report.stopped += 1;
+                    if matches!(reason, StopReason::ManualDrain) {
+                        report.manual_stopped += 1;
+                    }
+                }
                 // A lease, stop or activity can arrive between candidate and
                 // admission; normal races are skipped, not reported as errors.
                 Ok(Err(
@@ -179,7 +197,7 @@ impl<O: ContainerOperations, G: StartGuard> IdleSupervisor<O, G> {
                         _ = shutdown_requested(&mut shutdown) => return,
                         report = self.sweep_at(clock()) => {
                             tracing::debug!(examined=report.examined,eligible=report.eligible,
-                                stopped=report.stopped,failed=report.failed,timed_out=report.timed_out,
+                                stopped=report.stopped,manual_stopped=report.manual_stopped,failed=report.failed,timed_out=report.timed_out,
                                 "runtime idle sweep completed");
                         }
                     }
