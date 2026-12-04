@@ -18,3 +18,7 @@ Requests: authorization/IDOR, validation, duplicate replay, bounded spam/paginat
 Runtime:8 discovery,10 companion and5 fleet tests. Discovery rechecks identities/state/reference metadata, deadlines and limits. Fleet validates exact referenced resources, owners, immutable IDs, topology and independent key volume data. The opt-in GitHub Docker test now obtains profiles through discovery plus fleet verification before real stop/start; its CI result must be checked separately.
 
 Outstanding: sole Docker writer handoff/executable, surviving session leases, full net2ftp real-kernel graph, unreferenced orphan collection, route/gateway wake integration,300 sites and60-minute/soak workloads, cold HDD/cache comparisons and full restore acceptance. No300-site claim follows from these tests.
+
+## Published CI result
+
+Commit `de964ab1ad040ccfa808b02c62726ca9a6f5dd8e`: [run47318129317](https://github.com/ZawertunZayka/zawertun-host/actions/runs/47318129317) completed successfully. All16 jobs passed, including browser-interface (Ubuntu24.04), real Docker fleet discovery/verification and PHP stop/start, Rust/PostgreSQL recovery, nine PostgreSQL API fixtures, dependency audits and build/checks. GitHub-hosted Docker measurements are not a physical i5-4440/HDD capacity test.

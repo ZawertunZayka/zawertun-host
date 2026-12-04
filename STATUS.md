@@ -4,7 +4,7 @@
 
 Dodano rzeczywisty workflow wniosków: PostgreSQL, historia i powiadomienia, panel ucznia/admina, rezerwacja24h oraz atomowe zużycie przy tworzeniu projektu. Zwykłe tworzenie uwzględnia rezerwacje; nieudany provisioning oddaje miejsce dopiero po potwierdzonym cleanup. Odmowa brokera lub brak budżetu oznacza waiting, nie przekroczenie limitów. Migracja jest addytywna; istniejące konta/dane zachowane.
 
-Rust discovery odczytuje także zatrzymane kontenery przez przypięte ID. Fleet verifier wiąże PHP/SFTP/net2ftp, sieci i key volumes z niezależną zaufaną konfiguracją. Nie przejmuje jeszcze roli produkcyjnego writera. Lokalne wyniki:192 Rust passed +1jawnie ignored Docker lab, Clippy/fmt OK,148 backend passed,2 rzeczywiste PostgreSQL test suites passed, frontend typecheck i18 browser checks passed. Nowy test rzeczywistego fleet discovery wymaga wyniku CI. Szczegóły: docs/test-results/requests-fleet-2026-12-04.md. Brak zmian serwera i brak potwierdzenia pojemności300.
+Rust discovery odczytuje także zatrzymane kontenery przez przypięte ID. Fleet verifier wiąże PHP/SFTP/net2ftp, sieci i key volumes z niezależną zaufaną konfiguracją. Nie przejmuje jeszcze roli produkcyjnego writera. Lokalne wyniki:192 Rust passed +1jawnie ignored Docker lab, Clippy/fmt OK,148 backend passed,2 rzeczywiste PostgreSQL test suites passed, frontend typecheck i18 browser checks passed. CI47318129317 dla de964ab zakończyło się success we wszystkich16 jobs, w tym rzeczywisty fleet discovery/Docker i browser-interface. Szczegóły: docs/test-results/requests-fleet-2026-12-04.md. Brak zmian serwera i brak potwierdzenia pojemności300.
 
 
 ## Code-only release packages — 4 grudnia 2026
