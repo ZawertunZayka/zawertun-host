@@ -18,6 +18,7 @@ zawertun-runtime-store = { path = "../runtime-store" }
 zawertun-resource-policy = { path = "../resource-policy" }
 
 [dev-dependencies]
+tokio = { version = "1.52", features = ["test-util"] }
 tempfile = "3"
 tower = { version = "0.5.3", features = ["util"] }
 http-body-util = "0.1"

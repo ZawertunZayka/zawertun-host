@@ -277,6 +277,18 @@ impl Lifecycle {
         }
         self.transition(&mut state, Action::Stop)
     }
+    /// Cheap advisory scan for the idle supervisor. This does not reserve a
+    /// transition: begin_idle_stop must recheck activity under its own lock.
+    pub fn idle_ready(&self, idle_for: Duration, now: Instant) -> Result<bool, Error> {
+        let state = self.0.lock()?;
+        Ok(state.desired == Desired::Enabled
+            && state.runtime == Runtime::Running
+            && no_leases(&state)
+            && now
+                .checked_duration_since(state.last_activity)
+                .unwrap_or_default()
+                >= idle_for)
+    }
     /// Use only after the actual operation has finished and Docker state has
     /// been verified. A timeout alone must never call this method. `Unknown`
     /// fails closed until an independently verified reconciliation.

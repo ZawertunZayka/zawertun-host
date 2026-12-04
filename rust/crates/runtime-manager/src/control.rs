@@ -489,8 +489,8 @@ impl<O: ContainerOperations, G: StartGuard> RuntimeControl<O, G> {
     }
 
     /// Attempt automatic sleep after ten minutes without any live lease.
-    /// The periodic supervisor must call this method; no timer is installed by
-    /// this library. Unlike manual stop this preserves the Enabled intent.
+    /// The optional periodic supervisor calls this operation; it is not started
+    /// by the executable. Unlike manual stop this preserves the Enabled intent.
     pub async fn idle_stop(&self, owner: Uuid, project: Uuid) -> Result<(), ControlError> {
         self.idle_stop_after(owner, project, Duration::from_secs(600))
             .await
@@ -502,7 +502,59 @@ impl<O: ContainerOperations, G: StartGuard> RuntimeControl<O, G> {
         project: Uuid,
         idle_for: Duration,
     ) -> Result<(), ControlError> {
+        self.idle_stop_at(owner, project, idle_for, std::time::Instant::now())
+            .await
+    }
+
+    pub(crate) async fn idle_candidate_at(
+        &self,
+        owner: Uuid,
+        project: Uuid,
+        idle_for: Duration,
+        now: std::time::Instant,
+    ) -> Result<bool, ControlError> {
+        self.project(owner, project)
+            .await?
+            .lifecycle
+            .idle_ready(idle_for, now)
+            .map_err(map_lifecycle)
+    }
+
+    pub(crate) async fn idle_stop_at(
+        &self,
+        owner: Uuid,
+        project: Uuid,
+        idle_for: Duration,
+        now: std::time::Instant,
+    ) -> Result<(), ControlError> {
         let entry = self.project(owner, project).await?;
+        // Avoid spawning a task for manual/stopped/unknown/active projects.
+        // This is advisory only; the worker rechecks after acquiring its lock.
+        let snapshot = entry.lifecycle.snapshot().map_err(map_lifecycle)?;
+        if snapshot.desired != Desired::Enabled {
+            return Err(ControlError::Disabled);
+        }
+        if snapshot.runtime == Runtime::Unknown {
+            return Err(ControlError::NeedsReconcile);
+        }
+        if [
+            snapshot.http,
+            snapshot.terminal,
+            snapshot.sftp,
+            snapshot.background,
+        ]
+        .iter()
+        .any(|count| *count > 0)
+        {
+            return Err(ControlError::ActiveLeases);
+        }
+        if !entry
+            .lifecycle
+            .idle_ready(idle_for, now)
+            .map_err(map_lifecycle)?
+        {
+            return Err(ControlError::IdleTooSoon);
+        }
         let slot = self
             .stop_slots
             .clone()
@@ -516,7 +568,7 @@ impl<O: ContainerOperations, G: StartGuard> RuntimeControl<O, G> {
             let _guard = entry.operation.lock().await;
             let ticket = entry
                 .lifecycle
-                .begin_idle_stop(idle_for, std::time::Instant::now())
+                .begin_idle_stop(idle_for, now)
                 .map_err(map_lifecycle)?;
             let transition = Transition {
                 lifecycle: entry.lifecycle.clone(),
