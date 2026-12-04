@@ -1,0 +1,26 @@
+policy_module(zawertun, 1.1)
+
+gen_require(`
+    attribute container_net_domain;
+    type init_t;
+    type container_file_t;
+    type unconfined_service_t;
+')
+
+container_domain_template(zawertun_backend, container)
+typeattribute zawertun_backend_t container_net_domain;
+
+container_domain_template(zawertun_runtime, container)
+
+type zawertun_storage_run_t;
+files_pid_file(zawertun_storage_run_t)
+
+# Only the runtime broker can connect to the Docker daemon.
+container_stream_connect(zawertun_runtime_t)
+
+# The API backend reaches the narrow runtime and storage sockets.
+allow zawertun_backend_t zawertun_runtime_t:unix_stream_socket connectto;
+allow zawertun_backend_t init_t:unix_stream_socket connectto;
+allow zawertun_backend_t unconfined_service_t:unix_stream_socket connectto;
+allow zawertun_backend_t zawertun_storage_run_t:dir { getattr search };
+allow zawertun_backend_t zawertun_storage_run_t:sock_file { getattr write };

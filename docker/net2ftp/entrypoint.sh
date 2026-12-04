@@ -9,4 +9,4 @@ chmod 0400 /tmp/php-conf/tenant.ini
 export PHP_INI_SCAN_DIR=/usr/local/etc/php/conf.d:/tmp/php-conf
 sed "s|__PROJECT_PATH__|$PROJECT_PATH|g" /etc/nginx/nginx.conf.template > /tmp/nginx.conf
 php-fpm -D
-exec nginx -c /tmp/nginx.conf -g 'daemon off;'
+exec nginx -e /dev/stderr -c /tmp/nginx.conf -g 'daemon off;'

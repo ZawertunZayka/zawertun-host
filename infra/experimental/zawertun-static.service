@@ -1,0 +1,35 @@
+[Unit]
+Description=Experimental Zawertun Rust static read service
+Requires=zawertun-storage.service
+After=zawertun-storage.service local-fs.target
+RequiresMountsFor=/opt/zawertun-host/data/projects
+
+[Service]
+Type=simple
+User=root
+ExecStartPre=/usr/bin/python3 /opt/zawertun-host/scripts/prepare-rust-static-socket.py
+ExecStart=/opt/zawertun-host/bin/zawertun-static-service /opt/zawertun-host/data/projects /run/zawertun-static/static.sock
+Environment=ZAWERTUN_EXPERIMENTAL_STATIC=1
+RuntimeDirectory=zawertun-static
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=restart
+UMask=0077
+Restart=on-failure
+RestartSec=3s
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+RestrictSUIDSGID=yes
+MemoryMax=128M
+TasksMax=32
+
+[Install]
+WantedBy=multi-user.target

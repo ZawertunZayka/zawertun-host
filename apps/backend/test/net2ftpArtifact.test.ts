@@ -21,11 +21,12 @@ test('Net2FTP artifact accepts only the audited pinned release and policy', () =
 });
 
 test('Net2FTP image policy is non-root, single-target, and disables extraction', async () => {
-  const [dockerfile, settings, auth, entrypoint] = await Promise.all([
+  const [dockerfile, settings, auth, entrypoint, bootstrap] = await Promise.all([
     readFile(new URL('../../../docker/net2ftp/Dockerfile', import.meta.url), 'utf8'),
     readFile(new URL('../../../docker/net2ftp/settings.inc.php', import.meta.url), 'utf8'),
     readFile(new URL('../../../docker/net2ftp/settings_authorizations.inc.php', import.meta.url), 'utf8'),
     readFile(new URL('../../../docker/net2ftp/entrypoint.sh', import.meta.url), 'utf8'),
+    readFile(new URL('../../../docker/net2ftp/bootstrap.php', import.meta.url), 'utf8'),
   ]);
   assert.match(dockerfile, /USER\s+www-data/i);
   assert.doesNotMatch(dockerfile, /docker\.sock|--privileged|USER\s+root/i);
@@ -35,4 +36,6 @@ test('Net2FTP image policy is non-root, single-target, and disables extraction',
   assert.match(settings, /functionuse_unzip.*no/s);
   assert.match(settings, /functionuse_zip.*no/s);
   assert.match(entrypoint, /PHP_SESSION_SAVE_PATH|php-sessions/);
+  assert.match(settings, /default_language.*pl/);
+  assert.match(bootstrap, /\$_POST\['language'\]\s*=\s*'pl'/);
 });

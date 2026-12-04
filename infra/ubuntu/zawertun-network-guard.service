@@ -1,0 +1,16 @@
+[Unit]
+Description=Zawertun project bridge isolation (Ubuntu DOCKER-USER)
+Requires=docker.service
+After=docker.service
+Before=zawertun-host.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/zawertun-network-guard install
+ExecReload=/usr/local/libexec/zawertun-network-guard install
+ExecStop=/usr/local/libexec/zawertun-network-guard remove
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

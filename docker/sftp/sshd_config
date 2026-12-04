@@ -12,7 +12,6 @@ Subsystem sftp internal-sftp
 DisableForwarding yes
 PermitTTY no
 X11Forwarding no
-UsePAM no
 PidFile /tmp/sshd.pid
 MaxAuthTries 3
 MaxSessions 3

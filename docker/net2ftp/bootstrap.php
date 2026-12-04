@@ -24,7 +24,7 @@ function zh_net2ftp_csp(string $html): string
     $policy = "default-src 'self'; script-src $scriptPolicy; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'self'; sandbox allow-scripts allow-forms allow-downloads";
     if (strlen($policy) > 7000) {
         http_response_code(500);
-        return 'Net2FTP page exceeds the browser security policy limit.';
+        return 'Strona menedżera plików przekracza limit polityki bezpieczeństwa przeglądarki.';
     }
     header_remove('Content-Security-Policy');
     header("Content-Security-Policy: $policy");
@@ -35,7 +35,7 @@ ob_start('zh_net2ftp_csp');
 $password = @file_get_contents('/run/secrets/sftp-password');
 if (!is_string($password) || trim($password) === '') {
     http_response_code(503);
-    exit('Net2FTP is unavailable');
+    exit('Menedżer plików jest chwilowo niedostępny.');
 }
 
 $allowedStates = ['browse', 'newdir', 'newfile', 'upload', 'edit', 'rename', 'copymovedelete', 'chmod', 'view', 'findstring', 'calculatesize', 'logout', 'clearcookies', 'consent'];
@@ -46,6 +46,7 @@ if (!is_string($requestedState) || !in_array($requestedState, $allowedStates, tr
 }
 
 $_POST['state'] = $requestedState;
+$_POST['language'] = 'pl';
 $_POST['state2'] = is_string($_POST['state2'] ?? $_GET['state2'] ?? null) ? ($_POST['state2'] ?? $_GET['state2']) : 'main';
 $_POST['protocol'] = 'FTP-SSH';
 $_POST['ftpserver'] = 'zh-sftp';

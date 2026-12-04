@@ -1,0 +1,14 @@
+[Unit]
+Description=Check Zawertun Host and its Cloudflare connector
+After=zawertun-host.service
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+ExecStart=/usr/local/libexec/zawertun-health
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+TimeoutStartSec=20s

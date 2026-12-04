@@ -1,0 +1,159 @@
+# Plan wydania ZSTI Host v1.0
+
+## Runtime startup integration — 2026-12-04
+
+PreparedRuntime composition implemented and unit/integration tested. Next: independently trusted policy collector, production sole-writer handoff, durable command handling and gateway/session leases. The executable remains read-only. No300-site acceptance claim.
+
+
+## Aktualizacja 2026-12-04: wnioski / inventory
+
+Zrealizowano moduł wniosków i UI oraz transakcyjne rezerwacje z bezpiecznym provisioning retry. Dodano ograniczone Docker discovery i pełną walidację grafu referencji PHP/companions. Następne zależności Runtime Manager: zaufany collector PostgreSQL/deployment, wyłączny handoff writera, integracja rzeczywistych leases i gateway. Wdrożenie i testy300/60min/backup-restore pozostają niezaliczone.
+
+
+## Code-only release packages — 4 grudnia 2026
+
+Dodano create/verify dla deterministycznego archiwum kodu z niezmiennego commitu i SHA-256 każdego pliku. Odczyt pochodzi z Git objects, nie z working tree; .env, live data/backups, caches, dependencies i historyczne versions są wyłączone. Verifier czyta nagłówki po512B i payload strumieniowo; odrzuca links/PAX/GNU/traversal, duplikaty, uszkodzenia i dodatkowe gzip/tar dane przed ich użyciem.13 testów offline przechodzi; pełny Python suite67 passed. CI dodatkowo buduje i sprawdza realny pakiet repozytorium. To integralność/provenance, nie podpis wydawcy; wymagany jest zaufany expected-sha256. Brak extract/deploy/rollback i brak zmian serwera.
+
+## Fail-closed installer rollback — 4 grudnia 2026
+
+Usunięto ryzyko zdjęcia firewall guards przy istniejącym managed runtime. Automatyczny host-config rollback jest ograniczony do przygotowania hosta PRZED próbą startu platformy. Start zapisuje marker przez bezpieczne deskryptory i fsync pliku/katalogu przed Docker/systemd. Po próbie startu, nieznanej fazie, obecności writer/managed/restartable containers lub niepewnym Docker inventory rollback odmawia przed zmianami. Nie usuwa kontenerów użytkowników.21 sandboxcases i istniejące testy Ubuntu przeszły; dodano je do CI. To nie jest pełny rollback aplikacji/bazy; nie testowano go na produkcji.
+
+## Staged runtime recovery — 4 grudnia 2026
+
+RecoveryPlan sprawdza pełną, stronicowaną listę intents PostgreSQL względem niezależnie zweryfikowanego inventory PHP, następnie odtwarza stan przez inspekcje Docker. Limity rozmiaru/cursorów i timeouty są obowiązkowe; błąd nie ujawnia częściowego controller i nie wykonuje start/stop/zapisówDB. Zablokowane konto otrzymuje lokalny ManualStopped bez nadpisywania trwałego intent. Wynik PendingRecovery nie udostępnia controller przed jawnym activate_after_quiescence: sesje przeżywające restart managera wymagają niezależnego wygaszenia/odtworzenia.11 nowych testów; lokalny Rust workspace169 passed,1ignored Docker opt-in. Rozszerzono też jawny test PostgreSQL o recovery; jego realny wynik wymaga osobnego joba CI. Pełny executable/collector/handoff nadal nie jest gotowy.
+
+## Domknięcie ręcznego stop — 4 grudnia 2026
+
+Supervisor rozróżnia idle sleep i dokończenie istniejącego manual stop. Po opróżnieniu HTTP/SFTP/terminal/background leases dokańcza stop bez czekania600s i bez ponownego narzucania starego desired state. Nowe wake pozostają zabronione do jawnego enable; nowszy enable nie jest cofany przez zaległy drain. Zatrzymanie już przyjęte do wykonania zachowuje blokady po timeout; enable jest kolejkowany za operacją. Dodano3 regresje, dotychczasowe testy zachowano. Biblioteka nie jest jeszcze aktywowana na serwerze.
+
+## Potwierdzony realny Docker test — 4 grudnia 2026
+
+Commit48582c0: oba CI runs47308200984/47308215285 zakończyły się success, w tym rust-docker-adoption. Rzeczywisty PHP HTTP działał przed i po Bollard stop/start, a kernel potwierdził UID/GID1000, no-new-privileges, seccomp i cgroups v2 memory128MiB/swap0/CPU0,25/PIDs64. Docker potwierdził OomKillDisable=None; poprawka obsługuje ten format bez zezwolenia na true. Walidacja sieci śpiącego kontenera przeszła bez rozluźniania NetworkID. To test jednego środowiska, nie pojemności300 ani całej izolacji.
+
+Zebrano też read-only baseline fizycznego serwera: Ubuntu26.04.1, i5-4440/4CPU,13336MiB RAM, HDD465,8GiB, Docker29.10.1/cgroups v2. Nie zmieniano usług, danych, sieci ani konfiguracji. Instalacja /opt/zawertun-host nie ma metadanych Git; przed wdrożeniem wymagane są identyfikacja snapshotu, backup i sprawdzony rollback.
+
+## Idle supervisor — 4 grudnia 2026
+
+Opcjonalna biblioteka uruchamia pojedynczy bounded round-robin sweep; domyślnie32 wpisy co30s, próg idle600s, oczekiwanie stop do30s. Niedawne/manual-stopped/sleeping/unknown i projekty z HTTP/SFTP/terminal/background lease są pomijane bez Docker. Controller ponownie sprawdza aktywność przed mutacją. Missed ticks są pomijane; timeout/shutdown nie anuluje przyjętego stop ani nie zwalnia jego WriterLock/slotu/budżetu.10 regresji przechodzi; pełny workspace i CI opisuje raport docs/test-results/idle-supervisor-2026-12-04.md.
+
+Supervisor nie jest uruchomiony w executable/production. Korzysta z niezmiennego zaufanego inventory PHP: dodanie projektu wymaga kontrolowanego odświeżenia tego snapshotu. Próg600s nie jest gwarancją stop dokładnie w600. sekundzie: opóźnienie obejmuje ceil(N/batch)×interval i bounded waits. Pełny gateway i rzeczywiste leases wszystkich operacji, security inventory, DB/runtime handoff i realne Docker tests nadal są wymagane.
+
+## PHP / network adoption checks — 4 grudnia 2026
+
+Dodano czyste walidatory konfiguracji PHP i sieci: przypięty image/network ID, użytkownik1000:1000, read-only rootfs, CapDrop ALL/no-new-privileges, prywatne namespaces, brak devices/host portów, bezpieczne bind/tmpfs i baseline masked/readonly paths, zaufany profil AppArmor lub etykiety SELinux, rotacja logów. Restart policy musi być `no`; stare `unless-stopped` wymaga jawnego handoff, bez automatycznej zmiany danych/usług. Topologia sieci jest dokładna i uwzględnia brak endpoint śpiącego projektu.
+
+19 nowych regresji oraz144 testy całego Rust workspace, fmt i Clippy przeszły. To syntetyczne Docker inspect, nie test izolacji kernela. Walidatory nie są jeszcze podłączone do startup executable; pełne inventory, rzeczywiste fixtures Docker/LSM, efektywne cgroups/seccomp, izolacja host gateway i wyłączny writer nadal blokują aktywację. Szczegóły: docs/test-results/runtime-configuration-2026-12-04.md.
+
+## Immutable Docker targets — 4 grudnia 2026
+
+BollardOperations otrzymuje niezmienny bounded registry project/owner→pełny container ID z zaufanego inventory. Inspect/start/stop adresują wyłącznie ID. Inspekcja odmawia przy zmianie ID/name/labels/state, a nieznany projekt lub obcy właściciel nie powoduje zapytania do Dockera. Cztery testy przez lokalny fake-Docker Unix socket sprawdzają rzeczywiste ścieżki Bollard i odmowy. To test protokołu, nie prawdziwego demona ani izolacji kontenerów. Pełny security inventory i przekazanie wyłącznego prawa zapisu nadal blokują aktywację.
+
+## Docker resource profiles — 4 grudnia 2026
+
+Dodano czysty verifier resource profile: exact project/owner/name/labels, immutable 64-hex container ID, rzeczywiste dodatnie Memory/NanoCpus/PidsLimit poniżej zaufanych ceilings, swap równy RAM oraz jednoznaczny stan. MilliCPU jest zaokrąglane w górę bez overflow. Stare projekty nie otrzymują milcząco nowych defaults; inventory musi używać faktycznych limitów.
+
+To nie jest pełny security inventory ani aktywny writer. Nadal wymagane są sprawdzenia mountów, sieci, capabilities/seccomp, efektywnych cgroups, restart policy, kompletności listy oraz wyłączny handoff. BollardOperations używa teraz przypiętego immutable ID; nie uznaje samego resource profile za pełny security inventory. Nie włączono nowego runtime i nie zmieniono serwera.
+
+## Scheduler waiter admission — 4 grudnia 2026
+
+- [x] Osobne limity callerów globalnie/per projekt przed await, telemetry i regresje anulowania bez zwalniania przyjętej pracy.
+- [ ] Podłączyć licznik i overload odpowiedzi do prawdziwego gateway z osobnym limitem socketów i leases przez czas całego żądania.
+
+## Kontrole zależności i frontend — 4 grudnia 2026
+
+- [x] Poprawić faktyczny Monaco bundle (nie tylko npm metadata), zachować edytor i sprawdzić production workers/diagnostics/save.
+- [x] Osobny skan OSV i guard braku aktywnego SQLite; wynik opcjonalnego advisory pozostaje jawny.
+- [ ] Odebrać skan obrazów, pełny terminal/SFTP po aktualizacji i wydajność klienta na słabym sprzęcie.
+
+## Zawertun Engine — cel 200 statycznych + 100 PHP, 4 grudnia 2026
+
+- [x] Udokumentować docelowy pojedynczy węzeł, granice uprawnień i różnicę między limitem 30 PHP a faktycznym budżetem CPU/RAM.
+- [x] Połączyć biblioteczny controller z guard PostgreSQL i ledger adapterem; dodać testy konkurencji, anulowania i retry po odmowie.
+- [ ] Odebrać realny Docker inventory/recovery i wyłączne prawo mutacji; podłączyć durable commands i gateway utrzymujący leases.
+- [x] HTTP Range/validators i przekazywanie przez backend, test rzeczywistego Unix socket; nowe static bez kontenera.
+- [ ] SPA/error pages i cache/invalidation Static Engine; powtórzyć pomiary kolejek i keep-alive.
+- [x] Atomowe limity 300/200/100 i domyślnie jeden projekt nowego konta, zgodna konfiguracja i testy konkurencyjnego tworzenia.
+- [ ] Odebrać fizyczny budżet: 300×500MiB przekracza obecne120GiB; nie zwiększać bez testów dysku/backup/restore.
+- [ ] Wnioski, rezerwacje zatwierdzonych miejsc, ich wygasanie i pełny panel pojemności.
+- [ ] Porównać Docker ondemand z OCI oraz loop/ext4 z project quotas w VM, bez zmian filesystemu hosta.
+- [ ] Odbiór 200+100 z HDD / ograniczonym storage, 60 min i soak; kompletne restore/rollback przed release.
+
+## Gałąź rust-core — migracja etapami
+
+- [x] Kopia Git i oddzielna gałąź; pomiar lokalny obecnego odczytu statycznego.
+- [x] Workspace Rust, ograniczony odczyt i kolejka startów bez podłączenia do produkcji. Backend ma wyłączony domyślnie adapter Unix socket z testem procesu Rust.
+- [x] Wstępny pomiar 300 syntetycznych statycznych katalogów w scope 4 CPU/13 GiB; przy 300 klientach wystąpiły 503, a pełny stos i HDD nie były częścią testu.
+- [x] Eksperymentalny ledger cgroups i inspektor Bollard bez operacji sterowania; przed integracją wymaga pełnej kontroli brokera, odbioru z Dockerem i odzyskiwania stanu.
+- [x] Opcjonalny magazyn desired state w PostgreSQL, transakcyjny CAS i stronicowy odczyt 300 syntetycznych rekordów w jednorazowej bazie; bez przełączenia produkcji.
+- [x] Kooperacyjna blokada procesu, ograniczona kolejka round-robin per właściciel jako biblioteka oraz liczniki przyczyn 503 w Static Service.
+- [ ] Podłączyć kolejkę per właściciel, ledger i desired state do jednego rzeczywistego procesu wykonującego operacje Bollard; odłączyć wszystkie wcześniejsze ścieżki zapisu i uzgodnić Docker restart policy.
+- [ ] Bezpiecznie przełożyć istniejącą kwotę projektu, gdy obraz 1200 MiB blokuje dodatkowe strony w ramach pięciu projektów i 1200 MiB konta; wymaga kopii, offline resize ext4, testu rollbacku i zachowania danych.
+- [ ] Porównanie całych stosów na osobnej maszynie klasy docelowej: 300 kont, statycznych i PHP, mieszany ruch, CPU/RAM/HDD, RPS, p95/p99 i błędy.
+- [ ] Weryfikacja kompatybilności pełnego brokera plików, zapisów, archiwów, remountu, SELinux i odtwarzania.
+- [ ] Gateway PHP z kontrolą desired state, autoryzacją, pojedynczym cold startem i bezpiecznym idle stop; testy terminala, SFTP, długich żądań i awarii.
+- [ ] Integracja mierników RAM, CPU i I/O z atomowym przydziałem zasobów; test przeciążenia i odmowy.
+- [ ] Pełne API Axum/SQLx oraz Entra i zgodność bazy/sesji; przenosić komponenty po pomiarze i testach parytetu.
+- [ ] Broker Docker/Bollard dopiero po odtworzeniu i przetestowaniu wszystkich ograniczeń obecnego brokera.
+- [ ] Zweryfikowany instalator, migracja i rollback oraz testy AlmaLinux/Ubuntu przed osobną decyzją o wdrożeniu.
+
+## P0 — stabilne MVP i granice uprawnień
+
+- [x] Kopia Git i gałąź production-ready.
+- [x] Błąd remount, generowanie sekretów i domyślny runtime PHP.
+- [x] Rezerwacja dysku, quota aktywnych obrazów i odzyskiwanie nieudanego tworzenia.
+- [x] Implementacja szkolnego Entra OIDC oraz wiązania istniejących kont.
+- [x] Testy podpisów, claimów, jednorazowego callback i transakcji PostgreSQL.
+- [ ] Odbiór rzeczywistego Entra po wymianie ujawnionego sekretu i zatwierdzeniu aplikacji przez szkołę.
+- [x] Ograniczony runtime z usunięciem Docker Socket z backendu i testami protokołu.
+- [x] Odbiór brokera z rzeczywistym Dockerem i SELinux w pełnym stosie na AlmaLinux VM.
+- [x] Test izolacji dwóch użytkowników, ruchu do infrastruktury, ataków ścieżek/symlinków i limitu projektu w pełnym stosie.
+- [ ] Test wyczerpania całej kwoty dysku hosta i automatycznego odzyskiwania.
+- [ ] Rozwiązanie wspólnej kwoty fizycznej MariaDB.
+- [x] Budżet archiwów na właściciela, odporny na wielokrotne tworzenie i usuwanie projektów.
+- [ ] Bezpieczne uwierzytelnianie i CSRF net2ftp w odizolowanym iframe. Do odbioru funkcja jest wyłączona.
+
+## P1 — najpierw Ubuntu Server, potem AlmaLinux 9 i Rocky Linux 9
+
+- [x] Dodać osobny instalator Ubuntu Server 24.04/26.04 LTS z AppArmor, integracją iptables/DOCKER-USER i Docker Compose V2 2.40.3.
+- [x] Przygotować instrukcję instalacji, kontroli, migracji i rollback dla Ubuntu.
+- [x] Uruchomić testy planu, bramek wersji, składni skryptów i kolejności reguł zapory bez zmiany hosta.
+- [x] Przetestować czystą bazową instalację, start usług, reboot recovery, loop mount i dzienną kopię z weryfikacją sum w oddzielnej VM Ubuntu 24.04.
+- [ ] Dokończyć w VM testy izolacji ruchu kontenerów, pełnego restore migawki migracyjnej, Cloudflare Tunnel i rollback.
+- [ ] Przed zmianami na obecnym hoście Ubuntu utworzyć i sprawdzić kopię projektów, uprawnień, domen, baz i kluczy.
+
+- [x] Odbiór etapów prepare/start/check instalatora DNF, Docker Compose V2 i SELinux Enforcing na AlmaLinux 9.
+- [ ] Pełny odbiór instalatora i reboot recovery na Rocky Linux 9.
+- [ ] Próba montowań przed kontenerami i odtworzenia po reboot.
+- [ ] Odbiór firewalld i cgroups v2.
+- [x] Próba przeniesienia dumpów, obrazów projektów, kluczy SFTP i sekretów na czysty cel w AlmaLinux VM.
+- [x] Pełny backup/restore na czystym celu w jednorazowej VM AlmaLinux (roundtrip v6).
+- [ ] Powtórzyć roundtrip po zmianie kopii MariaDB na tenant-only dump z odtworzeniem ograniczonych kont z PostgreSQL.
+- [ ] Test rollback aktualizacji na obu dystrybucjach.
+- [x] Podstawowy CI, build frontend/backend i npm audit.
+- [x] Wymuszony szkolny e-mail jako alternatywa oraz administrator TOTP.
+- [ ] Test przeglądarkowy prawdziwego Microsoft, powiadomień i wylogowania.
+- [ ] Świeży re-auth Entra dla samoobsługowego usunięcia konta szkolnego.
+- [ ] Test adresu klienta i anty-spoofingu limitów przez Cloudflare Tunnel i Caddy.
+
+## P2 — kompletność serwisu
+
+- [ ] Weryfikacja i TLS własnych domen.
+- [x] Zgłoszenia nadużyć bez konta, obsługa przez administratora i test kontroli ról.
+- [x] Publiczna strona stanu usług i ograniczony czas prób zależności.
+- [x] Usunięcie czatu, połączeń i push na żądanie operatora, z zachowaniem historii w istniejących bazach.
+- [x] Zachowana pomoc z serwerowym limitem miejsca i liczby wiadomości.
+- [ ] Przegląd regulaminu, podstaw przetwarzania danych uczniów i retencji przez operatora i prawnika.
+- [x] Test transferu 20 MiB i sześciu równoczesnych logowań Argon2 w VM AlmaLinux (szczyt backendu 338 MiB przy limicie 384 MiB).
+- [ ] Testy częściowego braku usług na rzeczywistej infrastrukturze.
+- [x] Pełne scenariusze terminala, natywnego SFTP, MariaDB/phpMyAdmin, PHP i współpracy w izolowanym stacku.
+- [ ] Scenariusze bota Telegram w pełnym stacku. Webowy Net2FTP pozostaje osobno zablokowany do odbioru jego nowej granicy uwierzytelniania.
+
+## P3 — utrzymanie
+
+- [x] Usunięcie identycznych kopii kodu przy zachowaniu unikalnej historii.
+- [ ] Dalszy podział starszych, zagęszczonych komponentów.
+- [x] Bazowe obrazy aplikacji i usług przypięte do digestów.
+- [ ] Skanowanie obrazów, wersjonowanie pakietów i zweryfikowany proces odświeżania.
+- [ ] Uzgodnione progi monitoringu i dobór limitu równoczesnych projektów do pamięci serwera.
+
+Każde pole wymaga wyniku sprawdzenia. Odbiór nowego hosta i przełączenie istniejącego ruchu wymagają odrębnej autoryzacji operatora.

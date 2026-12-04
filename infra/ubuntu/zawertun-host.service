@@ -1,0 +1,17 @@
+[Unit]
+Description=Zawertun Host platform (Docker Compose)
+Requires=docker.service zawertun-network-guard.service
+After=docker.service network-online.target zawertun-network-guard.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/zawertun-host
+ExecStart=/usr/bin/docker compose up -d --wait --wait-timeout 180
+ExecStop=/usr/bin/docker compose stop
+TimeoutStartSec=0
+TimeoutStopSec=120
+
+[Install]
+WantedBy=multi-user.target

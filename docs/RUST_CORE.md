@@ -1,0 +1,153 @@
+# Rust core — etap eksperymentalny
+
+## Composed runtime startup — 4 grudnia 2026
+
+PreparedRuntime łączy jeden VerifiedFleet z pinned Bollard, ledgerem PHP + wszystkich running companions i dokładnym RecoveryPlan. Nie udostępnia operations/controller przed pełnym odzyskaniem stanu; PendingRecovery nadal wymaga jawnego potwierdzenia session quiescence. Writer lease pozostaje własnością przygotowanego/recovered managera. Nie uruchamia zatrzymanych SFTP/net2ftp; ich start wymaga nowego pełnego inventory i rezerwowania zasobów.
+
+Test integracyjny wykrył utratę ResourceDenied na granicy scheduler/controller. Dodano ograniczone klasy wyniku, wspólne dla wszystkich coalesced waiters; zachowano poprzednie API scheduler i wszystkie limity. Test wcześniejszego ogólnego OperationFailed teraz wymaga dokładnego ResourceDenied. Lokalnie198 Rust tests passed +1jawnie ignored Docker lab, fmt/Clippy OK. CI47319556955 dla fa1cba8 zakończyło się success we wszystkich16 jobs, w tym composed startup z rzeczywistym Docker/PSI/cgroups v2; executable nadal read-only. Szczegóły: docs/test-results/runtime-startup-2026-12-04.md.
+
+
+## Inventory graph integration — 2026-12-04
+
+`discovery` collects a bounded, timed, repeated Docker snapshot including stopped managed containers. Its output is explicitly unverified. `fleet_profile` checks the complete referenced graph against independently trusted project owners, immutable image/container/network IDs and deployment policy. `companion_profile` validates SFTP and all three net2ftp roles, resource ceilings, mounts, environment, commands, namespaces and security settings. A claimed container volume path cannot replace an independent volume inspection. Unknown resources, partial companion sets, conflicting ownership or topology fail closed.
+
+This is library integration, not the sole-writer executable. Legacy restart policies, image trust, host firewall enforcement and surviving session quiescence still require an explicit handoff. Unreferenced orphan networks/volumes are outside discovery coverage. Real net2ftp kernel fixtures remain gated. See docs/test-results/requests-fleet-2026-12-04.md.
+
+
+## Staged runtime recovery — 4 grudnia 2026
+
+RecoveryPlan sprawdza pełną, stronicowaną listę intents PostgreSQL względem niezależnie zweryfikowanego inventory PHP, następnie odtwarza stan przez inspekcje Docker. Limity rozmiaru/cursorów i timeouty są obowiązkowe; błąd nie ujawnia częściowego controller i nie wykonuje start/stop/zapisówDB. Zablokowane konto otrzymuje lokalny ManualStopped bez nadpisywania trwałego intent. Wynik PendingRecovery nie udostępnia controller przed jawnym activate_after_quiescence: sesje przeżywające restart managera wymagają niezależnego wygaszenia/odtworzenia.11 nowych testów; lokalny Rust workspace169 passed,1ignored Docker opt-in. Rozszerzono też jawny test PostgreSQL o recovery; jego realny wynik wymaga osobnego joba CI. Pełny executable/collector/handoff nadal nie jest gotowy.
+
+## Domknięcie ręcznego stop — 4 grudnia 2026
+
+Supervisor rozróżnia idle sleep i dokończenie istniejącego manual stop. Po opróżnieniu HTTP/SFTP/terminal/background leases dokańcza stop bez czekania600s i bez ponownego narzucania starego desired state. Nowe wake pozostają zabronione do jawnego enable; nowszy enable nie jest cofany przez zaległy drain. Zatrzymanie już przyjęte do wykonania zachowuje blokady po timeout; enable jest kolejkowany za operacją. Dodano3 regresje, dotychczasowe testy zachowano. Biblioteka nie jest jeszcze aktywowana na serwerze.
+
+## Potwierdzony realny Docker test — 4 grudnia 2026
+
+Commit48582c0: oba CI runs47308200984/47308215285 zakończyły się success, w tym rust-docker-adoption. Rzeczywisty PHP HTTP działał przed i po Bollard stop/start, a kernel potwierdził UID/GID1000, no-new-privileges, seccomp i cgroups v2 memory128MiB/swap0/CPU0,25/PIDs64. Docker potwierdził OomKillDisable=None; poprawka obsługuje ten format bez zezwolenia na true. Walidacja sieci śpiącego kontenera przeszła bez rozluźniania NetworkID. To test jednego środowiska, nie pojemności300 ani całej izolacji.
+
+Zebrano też read-only baseline fizycznego serwera: Ubuntu26.04.1, i5-4440/4CPU,13336MiB RAM, HDD465,8GiB, Docker29.10.1/cgroups v2. Nie zmieniano usług, danych, sieci ani konfiguracji. Instalacja /opt/zawertun-host nie ma metadanych Git; przed wdrożeniem wymagane są identyfikacja snapshotu, backup i sprawdzony rollback.
+
+## Disposable Docker CI — 4 grudnia 2026
+
+Dodano job rust-docker-adoption na jednorazowym GitHub-hosted Ubuntu24.04. Buduje istniejący PHP image i sprawdza realny HTTP, UID/GID, AppArmor/no-new-privileges/seccomp oraz efektywne cgroups v2 RAM/swap/CPU/PIDs przed i po teście Rust stop/start. Test wymaga jawnego opt-in, przypiętych lab IDs i etykiet; poza tym środowiskiem skrypt odmawia pracy. Zwykłe cargo test pokazuje ten przypadek jako ignored; osobny CI job uruchamia go jawnie z --ignored.
+
+Lokalnie sprawdzono kompilację, Clippy, format, składnię bash i odmowę poza CI. Wynik rzeczywistego demona musi być odczytany z osobnego joba; nie utożsamiać go z syntetycznymi154 testami ani testem300 witryn/HDD. Nie zmieniano production.
+
+## Idle supervisor — 4 grudnia 2026
+
+Opcjonalna biblioteka uruchamia pojedynczy bounded round-robin sweep; domyślnie32 wpisy co30s, próg idle600s, oczekiwanie stop do30s. Niedawne/manual-stopped/sleeping/unknown i projekty z HTTP/SFTP/terminal/background lease są pomijane bez Docker. Controller ponownie sprawdza aktywność przed mutacją. Missed ticks są pomijane; timeout/shutdown nie anuluje przyjętego stop ani nie zwalnia jego WriterLock/slotu/budżetu.10 regresji przechodzi; pełny workspace i CI opisuje raport docs/test-results/idle-supervisor-2026-12-04.md.
+
+Supervisor nie jest uruchomiony w executable/production. Korzysta z niezmiennego zaufanego inventory PHP: dodanie projektu wymaga kontrolowanego odświeżenia tego snapshotu. Próg600s nie jest gwarancją stop dokładnie w600. sekundzie: opóźnienie obejmuje ceil(N/batch)×interval i bounded waits. Pełny gateway i rzeczywiste leases wszystkich operacji, security inventory, DB/runtime handoff i realne Docker tests nadal są wymagane.
+
+## PHP / network adoption checks — 4 grudnia 2026
+
+Dodano czyste walidatory konfiguracji PHP i sieci: przypięty image/network ID, użytkownik1000:1000, read-only rootfs, CapDrop ALL/no-new-privileges, prywatne namespaces, brak devices/host portów, bezpieczne bind/tmpfs i baseline masked/readonly paths, zaufany profil AppArmor lub etykiety SELinux, rotacja logów. Restart policy musi być `no`; stare `unless-stopped` wymaga jawnego handoff, bez automatycznej zmiany danych/usług. Topologia sieci jest dokładna i uwzględnia brak endpoint śpiącego projektu.
+
+19 nowych regresji oraz144 testy całego Rust workspace, fmt i Clippy przeszły. To syntetyczne Docker inspect, nie test izolacji kernela. Walidatory nie są jeszcze podłączone do startup executable; pełne inventory, rzeczywiste fixtures Docker/LSM, efektywne cgroups/seccomp, izolacja host gateway i wyłączny writer nadal blokują aktywację. Szczegóły: docs/test-results/runtime-configuration-2026-12-04.md.
+
+## Immutable Docker targets — 4 grudnia 2026
+
+BollardOperations otrzymuje niezmienny bounded registry project/owner→pełny container ID z zaufanego inventory. Inspect/start/stop adresują wyłącznie ID. Inspekcja odmawia przy zmianie ID/name/labels/state, a nieznany projekt lub obcy właściciel nie powoduje zapytania do Dockera. Cztery testy przez lokalny fake-Docker Unix socket sprawdzają rzeczywiste ścieżki Bollard i odmowy. To test protokołu, nie prawdziwego demona ani izolacji kontenerów. Pełny security inventory i przekazanie wyłącznego prawa zapisu nadal blokują aktywację.
+
+## Docker resource profiles — 4 grudnia 2026
+
+Dodano czysty verifier resource profile: exact project/owner/name/labels, immutable 64-hex container ID, rzeczywiste dodatnie Memory/NanoCpus/PidsLimit poniżej zaufanych ceilings, swap równy RAM oraz jednoznaczny stan. MilliCPU jest zaokrąglane w górę bez overflow. Stare projekty nie otrzymują milcząco nowych defaults; inventory musi używać faktycznych limitów.
+
+To nie jest pełny security inventory ani aktywny writer. Nadal wymagane są sprawdzenia mountów, sieci, capabilities/seccomp, efektywnych cgroups, restart policy, kompletności listy oraz wyłączny handoff. BollardOperations używa teraz przypiętego immutable ID; nie uznaje samego resource profile za pełny security inventory. Nie włączono nowego runtime i nie zmieniono serwera.
+
+Weryfikacja: 6 testów resource profile, pełne `cargo test --locked --workspace`, `cargo fmt --all --check` i workspace Clippy z `-D warnings` przeszły. Testy są syntetycznymi odpowiedziami Docker inspect, nie pomiarem rzeczywistych kontenerów. CI poprawki frontend `78b609e`: run47244783549 zakończony success, w tym browser-interface oraz oba audyty npm.
+
+## Korekta po CI — 4 grudnia 2026
+
+CI `47242869771` ujawnił nową advisory GHSA-hrxw-jjj6-2g2j obejmującą także DOMPurify 3.4.18. Poprzedni wynik audytu był pomiarem w czasie, nie gwarancją braku późniejszych advisories. Sanitizer zaktualizowano do 3.5.1, a Vite do 7.3.8; verifier nadal odrzuca stare prebuilt Monaco i sprawdza emitted ESM. Naprawiono synchronizację testu przełączania modeli edytora. Pełny npm audit: 0 findings; production build i verifier przeszły. Nie wyłączono testów ani progów audytu.
+
+## Bounded waiters — 4 grudnia 2026
+
+Scheduler ma osobne limity384 globalnych callerów i64 na projekt, konfigurowalne przez trusted new_bounded. Pierwszy i duplikujący caller liczą się do limitu; globalny permit jest pobierany przed pierwszym await. Drop/timeout callerów nie anuluje przyjętego startu. Słabe pule utrzymują ten sam limit także po zakończeniu operacji, jeśli wcześniejszy caller jeszcze nie odebrał wyniku. Sześć regresji i50 wcześniejszych duplikatów przeszły; cały workspace/Clippy również. Sockety i wstępna obsługa HTTP przed scheduler wciąż wymagają osobnego gateway admission.
+
+## Kontrola zależności — 4 grudnia 2026
+
+Skan208 locked crate wykrył opcjonalny libsqlite3-sys z RUSTSEC-2026-0459. Nie ma go w aktywnym grafie obecnych features, w tym dla wszystkich targetów/dev/build. CI blokuje jego włączenie i sprawdza OSV aktywnego grafu; JSON nadal pokazuje locked finding. Nie wymieniamy publicznego API SQLx na wewnętrzne crate ani nie twierdzimy, że nieużywany SQLite został naprawiony. Skan nie obejmuje obrazów PHP i bibliotek systemowych. Szczegóły: [raport](test-results/dependency-audit-2026-12-04.md).
+
+## Static HTTP — 4 grudnia 2026
+
+Dodano weak validators i Last-Modified, conditional GET/HEAD i304, pojedyncze Range206/416 oraz konserwatywny If-Range. Backend przekazuje wyłącznie ograniczone nagłówki reprezentacji i statusy, a Host/status projektu są sprawdzane przed każdym odczytem, także304. Cookies/Authorization nie są przekazywane,503 zachowuje Retry-After1. Nowe static są bez kontenera; istniejące static/docker nie są zmieniane. [Raport](test-results/static-http-2026-12-04.md) i [polityka crate](../rust/crates/static-service/README.md) opisują słabe validators, same-inode-write i ograniczenia zakresów. Cache, SPA, kompresja i domyślny keepalive pozostają do odbioru; nie stosujemy TTL zastępującego prawidłowe unieważnienie zatrzymanej strony.
+
+## Integracja bibliotek — 4 grudnia 2026
+
+`RuntimeControl` wymaga `StartGuard` i WriterLock. `PostgresStartGuard` korzysta z `IntentStore`: sprawdza właściciela, Enabled i stan konta przed kolejką, po oczekiwaniu i przed wywołaniem start. Liczba zapytań i ich czas są ograniczone; nie ma fallbacku allow. Także nowe leases i enable wymagają guard. Zmiana manual stop podczas oczekiwania na odpowiedź bazy nie może zostać nadpisana starym enable. To snapshoty PostgreSQL, nie atomowa transakcja DB↔Docker ani zapis desired state przez controller.
+
+`BudgetedOperations` opakowuje `ContainerOperations` (w tym Bollard), otrzymuje ledger i kompletny, niezależnie zweryfikowany inventory/profil. Profile muszą odpowiadać rzeczywistym limitom Docker; konstruktor nie dokonuje tej inspekcji sam. Rezerwacja pobiera świeże metryki RAM/CPU/PSI/cgroups v2 wewnątrz ledger lock na ograniczonym blocking worker. Błąd/wyczerpanie zasobów przed mutacją pozostawia controller Stopped, więc wake można ponowić po zwolnieniu miejsca. Anulowanie podczas rezerwacji lub Docker nie gubi tokenu. Niepewny wynik wymaga `reconcile_project` po niezależnym potwierdzeniu końca operacji demona, a następnie reconcile controller. Potwierdzony stop zwalnia token. Companion resources muszą być ujęte w inventory i są zachowawczo rozliczane przez całe życie adaptera.
+
+Testy fake-adaptera obejmują rezerwacje, brak metryk, konkurencyjny start, anulowanie blocking read, niepewny stop, obcego właściciela i retry po zwolnieniu miejsca. Oddzielny test PostgreSQL sprawdza rzeczywisty guard SQLx z CAS, manual stop, blokadą konta, obcym owner, drift i zamkniętym poolem. `tests/runtime-store-postgres.sh` uruchamia obie integracje PostgreSQL na prywatnym Unix socket bez TCP. CI ma osobne zadanie z jednorazową bazą bez sieci TCP, żeby workspace bez zmiennej socketu nie był mylony z wykonaniem tych integracji.
+
+Executable wciąż wystawia tylko read-only inspector. Nie wdrożono pełnego recovery inventory, pojedynczego właściciela względem Node/Docker restart policy, trwałych poleceń start/stop ani gateway HTTP/SFTP/terminal. Nowe elementy są połączonymi bibliotekami i testami, nie produkcyjnym runtime. Aktualny cel i granice opisuje [ARCHITECTURE.md](../ARCHITECTURE.md); starsze sekcje poniżej dokumentują poprzednie przebiegi.
+
+## Stan po ostatnim przebiegu
+
+`zawertun-runtime-store` dodaje osobną tabelę PostgreSQL z trwałym stanem `enabled` / `manual_stopped`, wersją `epoch + revision`, transakcyjną zmianą dotychczasowego `projects.status` i stronicowym odczytem do odtwarzania po restarcie. Odmawia zmian przy niezgodności z dawnym statusem, dla obcego właściciela, starej wersji i zablokowanego konta. Migracja w `rust/crates/runtime-store/migrations/` jest **opcjonalna**, nie jest włączona do startu produkcyjnego backendu. Bootstrap wymaga wyłączenia starszych procesów zapisujących; sama tabela nie uruchamia Dockera. Test na oddzielnym PostgreSQL 17.12 przez prywatny Unix socket objął 300 syntetycznych rekordów, paginację, współbieżny CAS, blokadę konta i wykrycie rozjazdu. Nie były to prawdziwe konta uczniów ani test 300 kontenerów.
+
+`zawertun-runtime-inspector` ma współdzieloną blokadę jądra dla przyszłego właściciela zapisu, przetestowaną również po zabiciu procesu. Jest to mechanizm kooperacyjny: obecny broker Node, polityka restartu Dockera oraz administrator Dockera mogą go ominąć. **Jedyny właściciel operacji Docker, automatyczny start/stop PHP i rekoncyliacja Dockera nie są jeszcze wdrożone.** Nie wolno uruchamiać dwóch mutatorów w przekonaniu, że sama blokada je odizoluje. Executor `Scheduler` używa kolejki fair per właściciel, ogranicza backlog oraz odmawia współdzielenia wyniku między właścicielami. Zaufany caller musi przekazać prawidłowy owner UUID, a ACL/state/cgroup reservation przed Docker-em wciąż nie są podłączone. Maszyna stanów chroni również lease zadania w tle. Dla realnego idle stop każde wejście HTTP, SFTP, terminala i zadania musi faktycznie utrzymywać odpowiedni lease przez cały czas działania.
+
+Static Service pozwala wyłącznie w eksperymencie ustawić 1–16 slotów odczytu, 0–256 oczekujących i timeout 50–5000 ms; domyślne wartości 4/32/1000 ms, limit połączeń i wyłączony keep-alive nie zmieniły się. Prywatne `/_metrics` podaje dwa liczniki odmowy (`queue_full`, `queue_wait_timeout`); backend nie przekazuje tej trasy użytkownikom. [Macierz z pomiarami](test-results/static-queue-matrix-2026-12-02.md) potwierdziła, że badane 503 były skutkiem pełnej kolejki, a liczba błędów zmienia się między przebiegami. Keep-alive pozostaje wyłączony domyślnie. To nie jest wynik z HDD ani pełnego stosu.
+
+Gałąź `rust-core` zawiera samodzielny workspace `rust/`. Istniejące API Fastify, broker storage i ograniczony broker Docker pozostają źródłem prawdy; instalator i Compose ich nie zastępują. Migracja kont, projektów, haseł, obrazów i bazy nie jest wykonywana. Funkcjonalne Entra OIDC, TOTP, PostgreSQL, MariaDB, Caddy i frontend pozostają w obecnej implementacji.
+
+## Zawartość
+
+Timer kolejki scheduler sprawdza unikalną tożsamość wpisu, nie tylko owner/project: termin zakończonego zadania nie może wygasić kolejnego wake tego samego projektu. Regresja z wirtualnym czasem Tokio odtworzyła błąd przed poprawką i przeszła po niej.
+Konstruktor eksperymentalnego controller wymaga przejętego `WriterLock`; przyjęte zadania utrzymują guard także po anulowaniu klienta i usunięciu uchwytów. Testy start/stop sprawdzają, że drugi writer nie przejmie blokady przed zakończeniem zadania. Blokada nie obejmuje Node broker ani restart policies. Po błędzie transportu ponowne reconcile wymaga niezależnego potwierdzenia zakończenia operacji Docker: zakończenie future klienta nie dowodzi, że demon zakończył pracę. Pełny odbiór tego scenariusza z Dockerem pozostaje wymagany.
+- `zawertun-storage-read`: otwiera regularne pliki względnie do deskryptora projektu przez Linux `openat2`, bez symlinków, hardlinków i przejść przez montowania, z limitem 20 MiB. Wywołujący musi wybrać zaufany katalog projektu, sprawdzić dostęp i ograniczyć strumień do zweryfikowanego rozmiaru. Brak `openat2` powoduje odmowę. Katalog projektu nie może być kontrolowany przez użytkownika na poziomie katalogu nadrzędnego.
+- `zawertun-static-service`: eksperymentalny serwer Axum tylko dla GET/HEAD `/public/<uuid>/<ścieżka>` na osobnym sokecie Unix. Strumieniuje dane, ogranicza cztery jednoczesne odpowiedzi i odrzuca nadmiar. Nie implementuje API zapisu, archiwów, mountu ani uwierzytelniania; dlatego nie jest zamiennikiem obecnego brokera i nie wolno podłączać go do produkcyjnego backendu.
+- `zawertun-scheduler`: executor startów ogranicza kolejkę do `parallel + queued`, kolejkuje round-robin per authenticated owner, ogranicza backlog per owner, wygasza oczekiwanie i łączy identyczny projekt tylko dla tego samego owner UUID. Timeout/rozłączenie klienta nie anuluje przyjętej operacji. Po zamknięciu ostatniego uchwytu workerzy przestają przyjmować pracę i odrzucają zadania z kolejki po zakończeniu bieżącej operacji. Nie zarządza Dockerem i nie dokonuje rezerwacji zasobów. Rzeczywista operacja musi ponownie sprawdzić uprawnienia, stan projektu i zasoby po oczekiwaniu; gateway musi osobno ograniczyć liczbę oczekujących połączeń.
+- `zawertun-resource-policy`: pobiera dane pamięci, load average i Linux PSI dla CPU, pamięci i I/O oraz sprawdza jawne progi. Brak lub błąd metryki powoduje odmowę. Pomiar hosta jest tylko chwilowym odczytem; bez ledger i osobnej kontroli cgroups nie rezerwuje zasobów ani nie może samodzielnie podejmować decyzji o uruchomieniu kontenera. Odczyt jest blokujący i w Tokio wymaga wydzielonego zadania blokującego.
+- `zawertun-project-lifecycle`: [maszyna stanów](../rust/crates/lifecycle/README.md) rozdziela ręczne wyłączenie od uśpienia, koordynuje przejścia i chroni aktywne sesje HTTP/terminal/SFTP. Jest w pamięci, bez bazy i Docker; nie uruchamia ani nie zatrzymuje projektów.
+- `zawertun-runtime-inspector`: read-only proces Bollard na prywatnym Unix socket, weryfikuje tożsamość kontenera i zwraca jedynie wybrane informacje o stanie. Nie zastępuje obecnego brokera i nie jest jeszcze połączony z API.
+
+W `zawertun-runtime-inspector::control` operacje Bollard są połączone z lifecycle i bounded fair scheduler. Przed startem wymagane są jawna rejestracja projektu, owner UUID i desired state z zaufanego źródła oraz inspekcja Docker (`reconcile`). Rejestr jest ograniczony do 10 000 projektów; ponowna rejestracja nie resetuje stanu. Po restarcie projekty zaczynają od Unknown. `stop` natychmiast blokuje nowe leases, zwiększa generację i unieważnia wcześniejsze oczekujące wake nawet po ponownym `enable`. Stop podczas startu wykonuje następnie kompensujący stop. Przyjęty stop działa w ograniczonym (8 slotów) zadaniu supervisora także po anulowaniu klienta. Błąd lub panika podczas mutacji pozostawiają Unknown do jawnej inspekcji. Leases HTTP/SFTP/terminal/background blokują stop; po ich zakończeniu nadzorca musi ponowić próbę. `idle_stop` wymaga 600 sekund bez aktywności, zachowuje Enabled i dopuszcza późniejsze wake. Nie podłączono okresowego supervisora ani rzeczywistych sesji.
+
+Trzynaście testów koordynacji używa fałszywego adaptera; ścieżka sleep→wake korzysta z prywatnego helpera o krótkim okresie idle, podczas gdy publiczne API ma stałe 600 sekund. Moduł nie jest podłączony do executable, backendu, `runtime-store` ani resource ledger. PostgreSQL CAS i lokalna zmiana desired state nie stanowią jeszcze skoordynowanej operacji. Nie przeprowadzono odbioru z Dockerem. Kod pozostaje eksperymentalny do ukończenia koordynacji trwałego stanu, zasobów, recovery i wyłączenia starych zapisujących ścieżek. Wycofanie tego eksperymentu nie wymaga migracji danych: obecny backend i broker nadal obsługują cały ruch.
+
+Ledger w `resource-policy` dodaje atomową rezerwację w jednym procesie, kontrolę efektywnych limitów hierarchii cgroups v2 i PSI oraz obowiązkową rekoncyliację po starcie. Wszystkie operacje runtime muszą przechodzić przez jednego nadzorcę, a zwolnienie rezerwacji wymaga faktycznego i zweryfikowanego zatrzymania kontenera. Ledger nie jest rezerwacją jądra i nie jest połączony z Dockerem. Opisane wyżej zastrzeżenia dotyczące samej migawki nadal obowiązują.
+
+PHP-FPM w obecnym obrazie już korzysta z `ondemand`. Obecny broker runtime ma ograniczony interfejs do Docker Socket. Uruchamianie kontenerów na żądanie wymaga dodatkowego gateway, rozróżnienia ręcznie zatrzymanego projektu od projektu uśpionego, koordynacji żądań w trakcie zatrzymania oraz zasad dla terminala, SFTP i zadań w tle. Zmiana sposobu routingu ani restart policy bez tych elementów może naruszyć istniejące funkcje i izolację.
+
+## Testy i pomiary
+
+Wymagany Linux z obsługą `openat2` i testowany Rust 1.99.1. Na maszynie programisty, bez dostępu do stosu produkcyjnego:
+
+```sh
+cargo test --locked --workspace --manifest-path rust/Cargo.toml
+cargo clippy --locked --workspace --all-targets --manifest-path rust/Cargo.toml -- -D warnings
+python3 -m unittest discover -s tests -p test_storage.py
+POSTGRES_BIN_DIR=/ścieżka/do/bin tests/runtime-store-postgres.sh
+```
+
+[Porównanie odczytu](test-results/static-rust-comparison-2026-12-02.md) obejmuje tymczasowe dane i zawiera dokładne polecenia. Nie jest testem PHP, całego API, 300 kont, HDD ani targetu i5-4440. Wyniki pełnego stosu muszą zostać zebrane w oddzielnym środowisku na porównywalnym sprzęcie; `tests/php-300-load.mjs` wymaga oznaczonej jednorazowej VM.
+
+## Migracja i rollback
+
+Ta rewizja niczego nie migruje i nie wymaga zmiany produkcyjnej bazy. Przed każdą przyszłą integracją trzeba przygotować zweryfikowaną kopię migracyjną, utrzymać zgodność tabel i sesji Entra, przeprowadzić testy różnicowe protokołu, izolacji, zmian danych, rebootu i pełnego odtworzenia. Nowy komponent musi być domyślnie wyłączony i mieć możliwość wycofania ruchu do poprzedniego brokera. Wszelkie dane zapisane po przełączeniu należy uwzględnić przed odtwarzaniem starszej kopii. Szczegóły obecnych kopii i przywracania są w [MIGRATION.md](MIGRATION.md) i [BACKUPS.md](BACKUPS.md).
+
+## Eksperymentalne połączenie odczytu statycznego
+
+Backend przełącza transport zmienną `STATIC_DELIVERY_BACKEND=python|rust`; brak zmiennej oznacza dotychczasowy broker Python. `rust` korzysta wyłącznie ze stałej ścieżki `/run/zawertun-static/static.sock`. Autoryzacja projektu, sprawdzenie stanu `running`, runtime `static` i dokładnego hosta pozostają w backendzie, zanim zapytanie trafi do wybranego gniazda. Socket musi być dostępny wyłącznie zaufanemu backendowi: serwer tworzy go z trybem 0600 w prywatnym katalogu. Ścieżki i wybór socketa nie pochodzą z żądania użytkownika. Przy braku serwisu backend odmawia obsługi statycznej, a healthcheck zgłasza awarię zamiast niejawnie przełączać transport.
+
+Rust w trybie normalnym sprawdza, czy katalog projektu jest odrębnym zamontowanym systemem ext4. Tymczasowe fixture wymagają jawnych zmiennych `ZAWERTUN_EXPERIMENTAL_STATIC=1` oraz `ZAWERTUN_STATIC_ALLOW_UNMOUNTED=1`; drugiej zmiennej nie wolno ustawiać dla prawdziwych danych. Odczyt odrzuca hardlinki, które starszy broker mógł zaakceptować. To celowa zmiana polityki bezpieczeństwa i wymaga kontroli zgodności przed migracją.
+
+`infra/experimental/zawertun-static.service` i `infra/experimental/compose.rust-static.yaml` są wyłącznie materiałem do izolowanego odbioru. Nie są instalowane ani uruchamiane przez produkcyjne skrypty. Przykładowy proces musi zostać sprawdzony z rzeczywistymi mountami tworzonymi po jego starcie, z resetem po awarii i z SELinux Enforcing na RHEL; jednostka wymaga instalacji `rust/target/release/zawertun-static-service` pod `/opt/zawertun-host/bin/` i widoczności katalogu socketu w backendzie. Sam wynik testu na zwykłych katalogach nie potwierdza tych warunków.
+
+Na odizolowanym stosie do wycofania połączenia przywróć `STATIC_DELIVERY_BACKEND=python` w chronionym `.env` i uruchom backend ponownie bez eksperymentalnego pliku Compose. Przy zastosowaniu override użyj jawnie wyłącznie pliku bazowego, np. `docker compose -f docker-compose.yml up -d --force-recreate backend`. Następnie zweryfikuj `/api/health`, status projektu i dostępność jego statycznych plików. Nie odtwarzaj starych danych z kopii bez uwzględnienia późniejszych zapisów. Brak podłączenia przez feature flag pozwala zatrzymać eksperymentalną usługę bez migracji bazy lub plików.
+
+Do testu w prywatnym katalogu, bez Dockera i bez danych produkcyjnych:
+
+```sh
+cargo build --locked --manifest-path rust/Cargo.toml -p zawertun-static-service
+cd apps/backend
+ZAWERTUN_RUST_STATIC_TEST_BIN="$(pwd)/../../rust/target/debug/zawertun-static-service" node --import tsx --test test/staticRust.integration.ts
+```
+
+Serwer ogranicza cztery aktywne strumienie i 32 oczekujące operacje z limitem jednej sekundy, 384 przyjęte połączenia, nagłówki do 16 KiB oraz całkowity czas połączenia do 15 sekund. Testy na prywatnych socketach obejmują powolne nagłówki, nieczytane pliki oraz anulowanie zawieszonego handlera. Testy długotrwałego DoS i współpracy z rzeczywistym proxy nadal są wymagane. Nie podłączono runtime inspector ani ledger do zarządzania kontenerami; wszystkie zmiany uruchamiania i usypiania PHP pozostają w toku.
+
+Pierwszy realny CI run47248660709: PHPHTTP/kernel UID/AppArmor/seccomp/cgroups passed, Rust odrzucił Isolation. Przyczyną jest wymaganie jawnego OomKillDisable=false zamiast obsługi null/unset na cgroups v2; opcja nie jest tam wspierana. Walidator odrzuca true, akceptuje unset/default; limity memory/swap i test kernela pozostają obowiązkowe. Dodano regresję i ograniczoną diagnostykę tego pola. Źródło: https://docs.docker.com/engine/containers/runmetrics/ . Dalszy realny test pozostaje wymagany; nie wyłączono joba.

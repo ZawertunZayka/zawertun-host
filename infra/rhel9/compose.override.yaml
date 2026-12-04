@@ -1,0 +1,11 @@
+services:
+  runtime:
+    security_opt:
+      - label=type:zawertun_runtime_t
+    environment:
+      ZAWERTUN_NATIVE_SFTP_NETWORK: zawertun-sftp
+  backend:
+    security_opt:
+      - label=type:zawertun_backend_t
+    environment:
+      ZAWERTUN_NATIVE_SFTP_NETWORK: zawertun-sftp

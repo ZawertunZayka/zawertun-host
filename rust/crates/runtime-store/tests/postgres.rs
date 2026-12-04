@@ -1,0 +1,218 @@
+//! Runs only against an explicitly selected, disposable local PostgreSQL test DB.
+use sqlx::{
+    postgres::{PgConnectOptions, PgPoolOptions},
+    AssertSqlSafe, Row,
+};
+use uuid::Uuid;
+use zawertun_runtime_store::{Desired, Error, IntentStore};
+
+#[tokio::test]
+async fn desired_state_is_atomic_and_refuses_legacy_drift() {
+    let Ok(socket) = std::env::var("ZAWERTUN_RUNTIME_STORE_TEST_SOCKET") else {
+        eprintln!("skipped: set ZAWERTUN_RUNTIME_STORE_TEST_SOCKET for isolated PostgreSQL");
+        return;
+    };
+    assert!(socket.starts_with("/tmp/") && std::path::Path::new(&socket).is_dir());
+    let port: u16 = std::env::var("ZAWERTUN_RUNTIME_STORE_TEST_PORT")
+        .unwrap_or_else(|_| "5432".into())
+        .parse()
+        .unwrap();
+    let username = std::env::var("ZAWERTUN_RUNTIME_STORE_TEST_USER")
+        .unwrap_or_else(|_| std::env::var("USER").expect("set test user"));
+    let base = PgConnectOptions::new()
+        .host(&socket)
+        .port(port)
+        .username(&username)
+        .database("zawertun_runtime_store_test");
+    let admin = PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(base.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, String>("SELECT current_database()")
+            .fetch_one(&admin)
+            .await
+            .unwrap(),
+        "zawertun_runtime_store_test"
+    );
+    let schema = format!("runtime_test_{}", Uuid::new_v4().simple());
+    // Identifier is derived solely from a UUID generated in this process.
+    sqlx::query(AssertSqlSafe(format!("CREATE SCHEMA {schema}")))
+        .execute(&admin)
+        .await
+        .unwrap();
+    let options = base.options([("search_path", schema.as_str())]);
+    let pool = PgPoolOptions::new()
+        .max_connections(4)
+        .connect_with(options)
+        .await
+        .unwrap();
+    sqlx::raw_sql("CREATE TABLE users(id uuid PRIMARY KEY, disabled boolean NOT NULL DEFAULT false, banned boolean NOT NULL DEFAULT false, banned_until timestamptz); CREATE TABLE projects(id uuid PRIMARY KEY, user_id uuid NOT NULL REFERENCES users(id), runtime text NOT NULL, execution_mode text NOT NULL, status text NOT NULL); CREATE TABLE audit_logs(id uuid PRIMARY KEY, user_id uuid REFERENCES users(id), action text NOT NULL);")
+        .execute(&pool).await.unwrap();
+    sqlx::raw_sql(include_str!("../migrations/001_create_intents.sql"))
+        .execute(&pool)
+        .await
+        .unwrap();
+    let owner = Uuid::new_v4();
+    let outsider = Uuid::new_v4();
+    let project = Uuid::new_v4();
+    sqlx::query("INSERT INTO users(id) VALUES ($1),($2)")
+        .bind(owner)
+        .bind(outsider)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO projects(id,user_id,runtime,execution_mode,status) VALUES ($1,$2,'php','docker','running')")
+        .bind(project).bind(owner).execute(&pool).await.unwrap();
+    let store = IntentStore::new(pool.clone());
+    assert_eq!(store.load(project, owner).await, Err(Error::NeedsBootstrap));
+    assert_eq!(store.load(project, outsider).await, Err(Error::NotFound));
+    let initial = store.bootstrap(project, owner).await.unwrap();
+    assert_eq!(initial.desired, Desired::Enabled);
+    assert!(initial.eligible);
+    assert_eq!(
+        store.bootstrap(project, owner).await,
+        Err(Error::StaleVersion)
+    );
+    let stopped = store
+        .set_desired(
+            project,
+            owner,
+            owner,
+            initial.version,
+            Desired::ManualStopped,
+        )
+        .await
+        .unwrap();
+    assert_eq!(stopped.version.revision, initial.version.revision + 1);
+    assert_eq!(
+        store
+            .set_desired(project, owner, owner, initial.version, Desired::Enabled)
+            .await,
+        Err(Error::StaleVersion)
+    );
+    let unchanged = store
+        .set_desired(
+            project,
+            owner,
+            owner,
+            stopped.version,
+            Desired::ManualStopped,
+        )
+        .await
+        .unwrap();
+    assert_eq!(unchanged.version, stopped.version);
+    sqlx::query("UPDATE users SET banned=true WHERE id=$1")
+        .bind(owner)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .set_desired(project, owner, owner, stopped.version, Desired::Enabled)
+            .await,
+        Err(Error::AccountBlocked)
+    );
+    sqlx::query("UPDATE users SET banned=false WHERE id=$1")
+        .bind(owner)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (a, b) = tokio::join!(
+        store.set_desired(project, owner, owner, stopped.version, Desired::Enabled),
+        store.set_desired(project, owner, owner, stopped.version, Desired::Enabled)
+    );
+    assert!(matches!(
+        (&a, &b),
+        (Ok(_), Err(Error::StaleVersion)) | (Err(Error::StaleVersion), Ok(_))
+    ));
+    let enabled = store.load(project, owner).await.unwrap();
+    assert_eq!(enabled.desired, Desired::Enabled);
+    let status: String = sqlx::query("SELECT status FROM projects WHERE id=$1")
+        .bind(project)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+        .get("status");
+    assert_eq!(status, "running");
+    let audit_count: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_logs")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(audit_count, 2);
+    assert_eq!(
+        store.recovery_page(Uuid::nil(), 0).await,
+        Err(Error::InvalidPageSize)
+    );
+    for _ in 0..299 {
+        let account = Uuid::new_v4();
+        let site = Uuid::new_v4();
+        sqlx::query("INSERT INTO users(id) VALUES ($1)")
+            .bind(account)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO projects(id,user_id,runtime,execution_mode,status) VALUES ($1,$2,'php','docker','stopped')")
+            .bind(site).bind(account).execute(&pool).await.unwrap();
+        store.bootstrap(site, account).await.unwrap();
+    }
+    let mut cursor = Uuid::nil();
+    let mut recovered = Vec::new();
+    loop {
+        let page = store.recovery_page(cursor, 37).await.unwrap();
+        if page.is_empty() {
+            break;
+        }
+        cursor = page.last().unwrap().project;
+        recovered.extend(page);
+    }
+    assert_eq!(recovered.len(), 300);
+    assert!(recovered
+        .windows(2)
+        .all(|pair| pair[0].project < pair[1].project));
+    assert_eq!(
+        recovered
+            .iter()
+            .filter(|intent| intent.desired == Desired::Enabled)
+            .count(),
+        1
+    );
+    sqlx::query("UPDATE projects SET status='stopped' WHERE id=$1")
+        .bind(project)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(store.load(project, owner).await, Err(Error::LegacyDrift));
+    assert_eq!(
+        store
+            .set_desired(
+                project,
+                owner,
+                owner,
+                enabled.version,
+                Desired::ManualStopped
+            )
+            .await,
+        Err(Error::LegacyDrift)
+    );
+    let position = recovered
+        .iter()
+        .position(|intent| intent.project == project)
+        .unwrap();
+    let before = if position == 0 {
+        Uuid::nil()
+    } else {
+        recovered[position - 1].project
+    };
+    assert_eq!(
+        store.recovery_page(before, 1).await,
+        Err(Error::LegacyDrift)
+    );
+    pool.close().await;
+    sqlx::query(AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE")))
+        .execute(&admin)
+        .await
+        .unwrap();
+    admin.close().await;
+}

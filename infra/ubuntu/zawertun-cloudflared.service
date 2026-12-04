@@ -1,0 +1,17 @@
+[Unit]
+Description=Optional Zawertun Host Cloudflare Tunnel profile
+Requires=zawertun-host.service
+After=zawertun-host.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/zawertun-host
+ExecStart=/usr/bin/docker compose --profile tunnel up -d cloudflared
+ExecStop=/usr/bin/docker compose stop cloudflared
+TimeoutStartSec=180
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target

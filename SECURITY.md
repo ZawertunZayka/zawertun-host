@@ -1,0 +1,115 @@
+# Bezpieczeństwo ZSTI Host
+
+## Runtime startup integration — 2026-12-04
+
+Composed startup prevents accidental omission of running companion reservations or mismatch of recovery targets and pinned Docker IDs. The writer lock must be acquired before fresh inventory and retained across preparation; cooperative locking cannot stop legacy writers or Docker restart policies. Stopped companions have no admission path in this controller. Classified ResourceDenied/Busy is valid only before privileged mutation; uncertain errors still keep lifecycle/resources conservative.
+
+
+## Project reservations and runtime inventory (2026-12-04)
+
+Request mutations use existing authenticated/CSRF/admin-TOTP middleware, server role checks, bounded input/rates and an advisory transaction lock shared with project creation. Reservation ownership/type/name are validated; fulfilled retries cannot provision a second project. Cleanup failure keeps capacity charged. Approval cannot override physical or account budgets. Notification reads are owner scoped. New runtime discovery grants no mutation authority; independently trusted policies and complete fleet verification are required. No claim is made that metadata validation proves kernel or host firewall isolation.
+
+
+## Code-only release packages — 4 grudnia 2026
+
+Dodano create/verify dla deterministycznego archiwum kodu z niezmiennego commitu i SHA-256 każdego pliku. Odczyt pochodzi z Git objects, nie z working tree; .env, live data/backups, caches, dependencies i historyczne versions są wyłączone. Verifier czyta nagłówki po512B i payload strumieniowo; odrzuca links/PAX/GNU/traversal, duplikaty, uszkodzenia i dodatkowe gzip/tar dane przed ich użyciem.13 testów offline przechodzi; pełny Python suite67 passed. CI dodatkowo buduje i sprawdza realny pakiet repozytorium. To integralność/provenance, nie podpis wydawcy; wymagany jest zaufany expected-sha256. Brak extract/deploy/rollback i brak zmian serwera.
+
+## Fail-closed installer rollback — 4 grudnia 2026
+
+Usunięto ryzyko zdjęcia firewall guards przy istniejącym managed runtime. Automatyczny host-config rollback jest ograniczony do przygotowania hosta PRZED próbą startu platformy. Start zapisuje marker przez bezpieczne deskryptory i fsync pliku/katalogu przed Docker/systemd. Po próbie startu, nieznanej fazie, obecności writer/managed/restartable containers lub niepewnym Docker inventory rollback odmawia przed zmianami. Nie usuwa kontenerów użytkowników.21 sandboxcases i istniejące testy Ubuntu przeszły; dodano je do CI. To nie jest pełny rollback aplikacji/bazy; nie testowano go na produkcji.
+
+## Staged runtime recovery — 4 grudnia 2026
+
+RecoveryPlan sprawdza pełną, stronicowaną listę intents PostgreSQL względem niezależnie zweryfikowanego inventory PHP, następnie odtwarza stan przez inspekcje Docker. Limity rozmiaru/cursorów i timeouty są obowiązkowe; błąd nie ujawnia częściowego controller i nie wykonuje start/stop/zapisówDB. Zablokowane konto otrzymuje lokalny ManualStopped bez nadpisywania trwałego intent. Wynik PendingRecovery nie udostępnia controller przed jawnym activate_after_quiescence: sesje przeżywające restart managera wymagają niezależnego wygaszenia/odtworzenia.11 nowych testów; lokalny Rust workspace169 passed,1ignored Docker opt-in. Rozszerzono też jawny test PostgreSQL o recovery; jego realny wynik wymaga osobnego joba CI. Pełny executable/collector/handoff nadal nie jest gotowy.
+
+## Domknięcie ręcznego stop — 4 grudnia 2026
+
+Supervisor rozróżnia idle sleep i dokończenie istniejącego manual stop. Po opróżnieniu HTTP/SFTP/terminal/background leases dokańcza stop bez czekania600s i bez ponownego narzucania starego desired state. Nowe wake pozostają zabronione do jawnego enable; nowszy enable nie jest cofany przez zaległy drain. Zatrzymanie już przyjęte do wykonania zachowuje blokady po timeout; enable jest kolejkowany za operacją. Dodano3 regresje, dotychczasowe testy zachowano. Biblioteka nie jest jeszcze aktywowana na serwerze.
+
+## Idle supervisor — 4 grudnia 2026
+
+Opcjonalna biblioteka uruchamia pojedynczy bounded round-robin sweep; domyślnie32 wpisy co30s, próg idle600s, oczekiwanie stop do30s. Niedawne/manual-stopped/sleeping/unknown i projekty z HTTP/SFTP/terminal/background lease są pomijane bez Docker. Controller ponownie sprawdza aktywność przed mutacją. Missed ticks są pomijane; timeout/shutdown nie anuluje przyjętego stop ani nie zwalnia jego WriterLock/slotu/budżetu.10 regresji przechodzi; pełny workspace i CI opisuje raport docs/test-results/idle-supervisor-2026-12-04.md.
+
+Supervisor nie jest uruchomiony w executable/production. Korzysta z niezmiennego zaufanego inventory PHP: dodanie projektu wymaga kontrolowanego odświeżenia tego snapshotu. Próg600s nie jest gwarancją stop dokładnie w600. sekundzie: opóźnienie obejmuje ceil(N/batch)×interval i bounded waits. Pełny gateway i rzeczywiste leases wszystkich operacji, security inventory, DB/runtime handoff i realne Docker tests nadal są wymagane.
+
+## PHP / network adoption checks — 4 grudnia 2026
+
+Dodano czyste walidatory konfiguracji PHP i sieci: przypięty image/network ID, użytkownik1000:1000, read-only rootfs, CapDrop ALL/no-new-privileges, prywatne namespaces, brak devices/host portów, bezpieczne bind/tmpfs i baseline masked/readonly paths, zaufany profil AppArmor lub etykiety SELinux, rotacja logów. Restart policy musi być `no`; stare `unless-stopped` wymaga jawnego handoff, bez automatycznej zmiany danych/usług. Topologia sieci jest dokładna i uwzględnia brak endpoint śpiącego projektu.
+
+19 nowych regresji oraz144 testy całego Rust workspace, fmt i Clippy przeszły. To syntetyczne Docker inspect, nie test izolacji kernela. Walidatory nie są jeszcze podłączone do startup executable; pełne inventory, rzeczywiste fixtures Docker/LSM, efektywne cgroups/seccomp, izolacja host gateway i wyłączny writer nadal blokują aktywację. Szczegóły: docs/test-results/runtime-configuration-2026-12-04.md.
+
+## Immutable Docker targets — 4 grudnia 2026
+
+BollardOperations otrzymuje niezmienny bounded registry project/owner→pełny container ID z zaufanego inventory. Inspect/start/stop adresują wyłącznie ID. Inspekcja odmawia przy zmianie ID/name/labels/state, a nieznany projekt lub obcy właściciel nie powoduje zapytania do Dockera. Cztery testy przez lokalny fake-Docker Unix socket sprawdzają rzeczywiste ścieżki Bollard i odmowy. To test protokołu, nie prawdziwego demona ani izolacji kontenerów. Pełny security inventory i przekazanie wyłącznego prawa zapisu nadal blokują aktywację.
+
+## Docker resource profiles — 4 grudnia 2026
+
+Dodano czysty verifier resource profile: exact project/owner/name/labels, immutable 64-hex container ID, rzeczywiste dodatnie Memory/NanoCpus/PidsLimit poniżej zaufanych ceilings, swap równy RAM oraz jednoznaczny stan. MilliCPU jest zaokrąglane w górę bez overflow. Stare projekty nie otrzymują milcząco nowych defaults; inventory musi używać faktycznych limitów.
+
+To nie jest pełny security inventory ani aktywny writer. Nadal wymagane są sprawdzenia mountów, sieci, capabilities/seccomp, efektywnych cgroups, restart policy, kompletności listy oraz wyłączny handoff. BollardOperations używa teraz przypiętego immutable ID; nie uznaje samego resource profile za pełny security inventory. Nie włączono nowego runtime i nie zmieniono serwera.
+
+## Korekta po CI — 4 grudnia 2026
+
+CI `47242869771` ujawnił nową advisory GHSA-hrxw-jjj6-2g2j obejmującą także DOMPurify 3.4.18. Poprzedni wynik audytu był pomiarem w czasie, nie gwarancją braku późniejszych advisories. Sanitizer zaktualizowano do 3.5.1, a Vite do 7.3.8; verifier nadal odrzuca stare prebuilt Monaco i sprawdza emitted ESM. Naprawiono synchronizację testu przełączania modeli edytora. Pełny npm audit: 0 findings; production build i verifier przeszły. Nie wyłączono testów ani progów audytu.
+
+ZSTI Host uruchamia kod użytkowników, dlatego odbiór granic uprawnień jest warunkiem wydania. Lista aktywnych ustaleń i priorytetów znajduje się w `AUDIT.md` oraz `ROADMAP.md`.
+
+## Zgłaszanie problemów
+
+Zgłoszenia prywatne kieruj do operatora projektu pod istniejący adres `lekse2122@gmail.com`. Opisz wersję, warunki odtworzenia i wpływ. Nie wysyłaj danych uczniów, kluczy, tokenów sesji ani zawartości środowiska. Operator powinien uzgodnić ze szkołą docelowy kontakt techniczny i ścieżkę eskalacji.
+
+## Granice systemu
+
+- Sesje są tokenami losowymi z hashem w PostgreSQL, cookie Secure/HttpOnly/SameSite. Zmiana hasła lub powiązanie istniejącego konta odwołuje wcześniejsze sesje.
+- Nowe szkolne logowanie sprawdza tenant, podpisy OIDC i członkostwo. Administrator korzysta z osobnego lokalnego wejścia z TOTP.
+- Backend nie ma Docker Socket. Ograniczony runtime kontroluje szablony kontenerów, montowania, sieci, exec oraz pamięć hosta.
+- Projekt ma odrębny obraz ext4, bind mount oraz limity pamięci, CPU, procesów i logów. Broker blokuje ścieżki bezwzględne, przejścia `..`, symlinki w ścieżkach i specjalne pliki.
+- ZIP jest ograniczony liczbą wpisów, wielkością pliku i rozmiarem po rozpakowaniu. Upload zapisuje plik tymczasowy i wykonuje atomowe przemianowanie.
+- Zapytania SQL korzystają z parametrów, a identyfikatory baz z mechanizmu escapowania sterownika.
+- Odmowy dostępu do obcych projektów, wsparcia i terminala są sprawdzane na serwerze. Czat użytkowników i połączenia zostały usunięte z API oraz panelu. Istniejące dane pozostają objęte kopiami i wymagają uzgodnionej retencji.
+- Instalator RHEL wymaga SELinux Enforcing, cgroups v2 i dodatkowej izolacji mostów projektów. Zakres faktycznie odebrany w VM jest raportowany w STATUS.
+- Terminal projektu działa jako UID/GID 1000. Runtime projektu ma `CapDrop=ALL` bez dodatkowych capabilities; instalowanie pakietów przechodzi przez ograniczony builder.
+- Nowe archiwa są przypisane do właściciela i mają osobny budżet konta. Stare archiwa bez metadanych nie są automatycznie przypisywane ani usuwane przez mechanizm budżetu.
+
+## Sekrety i kopie
+
+Chronione środowisko ma prawa 0600. Klucz ENCRYPTION_KEY musi być zachowany razem z dumpem bazy, ponieważ szyfruje hasła baz projektów i klucze TOTP. Sekret Entra może być przekazany plikiem z katalogu `data/platform-secrets`. Kopie obejmują materiał uwierzytelniający i wymagają szyfrowania przy przenoszeniu i składowaniu poza serwerem.
+
+Sekret Entra przesłany w rozmowie należy unieważnić przed rzeczywistym użyciem. W tej gałęzi przechowywane są wyłącznie identyfikatory publiczne i przykładowe dane testowe.
+
+## Odbiór przed publikacją
+
+Sprawdź izolację dwóch użytkowników, rzeczywiste limity, awarię usług, restart hosta i pełne odtworzenie. Pełny test szkolnego OAuth wymaga administratora aplikacji, konta testowego, grupy uczniów i nowego poświadczenia. Wyniki lokalnego JWKS i PostgreSQL opisują zachowanie kodu, a odbiór rzeczywistego dostawcy należy zapisać osobno.
+
+Aktualizacja zależności npm usuwa wykryte podatności z locków. Oddzielny skan obrazów systemowych i vendored net2ftp nadal wymaga weryfikacji. Wspólne miejsce MariaDB i rzeczywista izolacja runtime pozostają objęte pracami do odbioru. Duże uploady mają osobne ograniczenie współbieżności, timeout odbioru oraz limity rozmiaru. Pomoc ma limit miejsca na konto.
+
+Przed publikacją trzeba potwierdzić anty-spoofing adresu klienta na całej ścieżce Cloudflare Tunnel → Caddy → backend. Samoobsługowe usunięcie konta Entra wymaga świeżego re-auth Microsoft; do czasu wdrożenia obowiązuje audytowana obsługa operatora, bez żądania hasła szkolnego.
+
+Nie ujawniaj luk z danymi użytkowników w publicznych issues.
+# Eksperymentalny Rust core
+
+Kandydat statycznego odczytu nie implementuje autoryzacji ani innych operacji brokera; jego gniazdo może służyć wyłącznie izolowanym próbom. Nie zastępuje produkcyjnego storage. `openat2` i brak hardlinków są jedynie elementami obrony; wybór właściwego zaufanego katalogu projektu i kontrola dostępu pozostają obowiązkiem integracji. Scheduler ogranicza obecnie384 callerów globalnie i64 na projekt, także duplikaty. Gateway musi osobno ograniczyć sockets/body i operacje przed scheduler oraz ponownie zweryfikować dostęp każdego klienta. Dokumentacja granic: [Rust core](docs/RUST_CORE.md).
+
+## Eksperymentalna integracja runtime — 4 grudnia 2026
+
+Guard PostgreSQL nie jest serwerem uwierzytelniania: backend musi ustalić rzeczywistego owner i uprawnienia aktora. Guard odmawia na DB failure, drift, timeout, ręczny stop lub blokadę konta, ale odczyt nie blokuje późniejszej zmiany w innej transakcji. Pełny supervisor musi skoordynować durable commands z Dockerem i odłączyć wszystkich starych mutatorów.
+
+Resource adapter wymaga kompletnego zweryfikowanego inventory i zgodności profili z rzeczywistymi limitami kontenerów. Token jest zachowywany po niepewnym błędzie/anulowaniu; nie wolno zwolnić go na podstawie timeoutu. Reconcile wymaga niezależnego upewnienia się, że operacja demona się zakończyła, nie tylko że zakończył się future klienta. Wyczerpanie metryk/budżetu nie uruchamia kontenera. Moduły nie są wystawione tenantom ani włączone w executable.
+
+## Miejsca i konta — 4 grudnia 2026
+
+Projekt otrzymuje rekord creating w transakcji pod wspólną blokadą pojemności przed operacjami uprzywilejowanymi. Provisioning jest poza transakcją; nieudany cleanup zachowuje rekord i miejsce do zweryfikowanego usunięcia zasobów. Sprawdzenie owner/quota nie korzysta ze starej kopii sesji. Zarówno school-email, jak i Entra serializują count+insert kont przez wspólny PostgreSQL lock. Przyszłe API restore/zmiany typu i zatwierdzenia wniosku muszą uczestniczyć w tym samym protokole; zwykła kontrola w frontendzie nie stanowi limitu.
+
+## Conditional/Range static — 4 grudnia 2026
+
+Preconditions i zakres są oceniane dopiero po bezpiecznym otwarciu pliku, sprawdzeniu mountu i limitów;304 nie obchodzi kontroli projektu/Host i bieżącej blokady właściciela (join users) w backendzie. Header allowlista nie zawiera cookies, Authorization ani Set-Cookie. Metadane służą słabemu ETag, nie gwarantują niemodyfikowalnego obrazu pliku przy zapisie w ten sam inode. Strumień nadal ma limit otwartego rozmiaru/zakresu i utrzymuje slot. Cache routingu i CDN pozostają niewłączone do odbioru unieważnień.
+
+## Skan zależności i bundling — 4 grudnia 2026
+
+Monaco bundlował własny DOMPurify3.4.17; samo nadpisanie pakietu npm nie poprawiało publikowanej kopii. Pełny lazy ESM jest teraz bundlowany z przypiętym3.4.18, blokadą importu starego źródła i weryfikacją dist. Potwierdzono poprawność w prawdziwym Chromium z lokalnymi workers. Szczegóły i źródła: docs/test-results/dependency-audit-2026-12-04.md.
+
+RUSTSEC-2026-0459 nadal dotyczy opcjonalnego libsqlite3-sys w lock, lecz pakiet nie jest w aktywnym grafie PostgreSQL. CI blokuje aktywowanie SQLite i wykonuje scan aktywnego grafu; JSON nadal pokazuje wszystkie locked findings. Nie wolno traktować tej klasyfikacji jako poprawki SQLite ani dowodu bezpieczeństwa obrazów PHP. Skaner domyślnie odrzuca dowolny locked finding; aktywny tryb wymaga jawnego grafu. Wynik niekompletny/błąd API nie daje sukcesu.
+
+## Granica waiterów scheduler
+
+Globalny permit przed await ogranicza także oczekiwanie na mutex admission. Slot projektu jest przyznawany po sprawdzeniu owner. Timeout/abort klienta nie zwalnia worker capacity ani tokenu zasobów. Słabe referencje pul są usuwane, ale dopóki starszy wynik ma callera, nowy start tego samego projektu nie resetuje jego limitu. Te gwarancje nie ograniczają automatycznie połączeń przyjętych wcześniej przez przyszły gateway.

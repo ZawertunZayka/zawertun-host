@@ -1,0 +1,203 @@
+name: CI
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  rust-docker-adoption:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tested Rust toolchain
+        run: rustup toolchain install 1.99.1 --profile minimal
+      - name: Real isolated PHP container and Rust adoption protocol
+        env:
+          ZAWERTUN_DISPOSABLE_DOCKER_TESTS: '1'
+        run: bash scripts/test-runtime-docker.sh
+  rust-experiments:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tested Rust toolchain
+        run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy
+      - name: Check experimental Rust workspace
+        run: |
+          cargo +1.99.1 fmt --manifest-path rust/Cargo.toml --all -- --check
+          cargo +1.99.1 tree --locked --manifest-path rust/Cargo.toml --workspace --target all --prefix none --format '{p}' > active-rust-dependencies.txt
+          if grep -Eq '^(libsqlite3-sys|sqlx-sqlite) ' active-rust-dependencies.txt; then
+            echo 'SQLite is not an approved runtime dependency; review RUSTSEC-2026-0459 before enabling it.'
+            exit 1
+          fi
+          python3 scripts/audit-rust-lock.py --resolved-tree active-rust-dependencies.txt --active-only --output rust-osv.json
+          cargo +1.99.1 clippy --locked --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings
+          cargo +1.99.1 test --locked --manifest-path rust/Cargo.toml --workspace
+          cargo +1.99.1 build --locked --manifest-path rust/Cargo.toml -p zawertun-static-service
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/backend/package-lock.json
+      - name: Backend to Rust Unix socket integration
+        working-directory: apps/backend
+        run: |
+          npm ci
+          ZAWERTUN_RUST_STATIC_TEST_BIN="$GITHUB_WORKSPACE/rust/target/debug/zawertun-static-service" node --import tsx --test test/staticRust.integration.ts
+  rust-postgres-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tested Rust toolchain
+        run: rustup toolchain install 1.99.1 --profile minimal
+      - name: Start disposable PostgreSQL without TCP networking
+        run: |
+          lab=$(mktemp -d /tmp/zh-runtime-state-XXXXXXXX)
+          chmod 700 "$lab"
+          mkdir -m 777 "$lab/socket"
+          echo "ZAWERTUN_RUNTIME_STORE_TEST_SOCKET=$lab/socket" >> "$GITHUB_ENV"
+          docker run -d --name zh-runtime-state-test --network none \
+            --mount "type=bind,src=$lab/socket,dst=/var/run/postgresql" \
+            --tmpfs /var/lib/postgresql/data:rw,nosuid,nodev,size=256m \
+            -e POSTGRES_PASSWORD=disposable-ci-only \
+            -e POSTGRES_DB=zawertun_runtime_store_test \
+            postgres:17-alpine \
+            -c listen_addresses='' -c unix_socket_permissions=0777 -c max_connections=12
+          for attempt in $(seq 1 60); do
+            if docker exec zh-runtime-state-test pg_isready -h /var/run/postgresql -U postgres -d zawertun_runtime_store_test; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs zh-runtime-state-test
+          exit 1
+      - name: Rust desired-state and PostgreSQL admission integration
+        env:
+          ZAWERTUN_RUNTIME_STORE_TEST_USER: postgres
+          ZAWERTUN_RUNTIME_STORE_TEST_PORT: '5432'
+        run: |
+          test -d "$ZAWERTUN_RUNTIME_STORE_TEST_SOCKET"
+          cargo +1.99.1 test --locked --manifest-path rust/Cargo.toml \
+            -p zawertun-runtime-store -p zawertun-runtime-inspector --test postgres -- --nocapture
+      - name: Remove disposable database
+        if: always()
+        run: docker rm -f zh-runtime-state-test || true
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/*/package-lock.json
+      - name: Backend check and tests
+        working-directory: apps/backend
+        run: |
+          npm ci
+          npm run check
+          npm test
+          node --test ../../apps/runtime/test/*.test.mjs
+      - name: Frontend check and bundle
+        working-directory: apps/frontend
+        run: |
+          npm ci
+          npm run typecheck
+          npm run build
+      - name: Storage, configuration and shell checks
+        run: |
+          bash tests/install-ubuntu.sh
+          python3 -m unittest discover -s tests -p 'test_*.py'
+          release_dir=$(mktemp -d)
+          python3 scripts/release-package.py create --repo . --ref HEAD --output "$release_dir/source.tar.gz"
+          python3 scripts/release-package.py verify "$release_dir/source.tar.gz" --expected-commit "$(git rev-parse HEAD)"
+          for script in scripts/*.sh; do bash -n "$script"; done
+          python3 scripts/init-env.py
+          docker compose config --quiet
+  dependency-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        app: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm audit --omit=dev --audit-level=moderate
+        working-directory: apps/${{ matrix.app }}
+  browser-interface:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix apps/frontend
+      - run: npm ci
+        working-directory: tests/browser
+      - run: npx playwright install --with-deps chromium
+        working-directory: tests/browser
+      - name: Polish interface with isolated API fixtures
+        run: npm test
+        working-directory: tests/browser
+      - name: Production Monaco bundle and real browser workers
+        run: |
+          npm run build --prefix apps/frontend
+          node tests/browser/monaco-esm.mjs
+  postgres-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        fixture: [accountSecurity, microsoftAuth, schoolEmail, support, retiredMessenger, publicApi, net2ftpGate, projectCapacity, projectRequests]
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: zawertun
+          POSTGRES_DB: zawertun
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U zawertun -d zawertun"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python3 scripts/init-env.py
+      - run: npm ci
+        working-directory: apps/backend
+      - name: Account security with isolated PostgreSQL
+        working-directory: apps/backend
+        env:
+          PG_HOST: 127.0.0.1
+          PG_PORT: ${{ job.services.postgres.ports[5432] }}
+          ZAWERTUN_DISPOSABLE_TEST_DB: 'true'
+          MESSAGE_STORAGE_MB: '1'
+          FIXTURE: ${{ matrix.fixture }}
+        run: |
+          if [ "$FIXTURE" = microsoftAuth ]; then
+            export AUTH_MODE=microsoft
+            export MICROSOFT_CLIENT_ID=11111111-2222-4333-8444-555555555555
+            export MICROSOFT_TENANT_ID=22222222-3333-4444-8555-666666666666
+            export MICROSOFT_REDIRECT_URI=https://www.zawertun.com/api/auth/microsoft/callback
+            export MICROSOFT_CLIENT_SECRET=local-test-provider-secret-only
+          fi
+          if [ "$FIXTURE" = schoolEmail ]; then
+            export AUTH_MODE=school_email REGISTRATION_OPEN=true
+            export SMTP_HOST=smtp.example.test SMTP_FROM=host@example.test
+          fi
+          node --env-file=../../.env --import tsx --test "test/$FIXTURE.postgres.ts"

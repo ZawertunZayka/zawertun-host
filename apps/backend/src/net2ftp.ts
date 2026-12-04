@@ -1,10 +1,8 @@
-import Docker from 'dockerode';
-import {mkdir,writeFile,chown,chmod,unlink,rmdir} from 'node:fs/promises';
-import {randomBytes} from 'node:crypto';
-import {createNet2FtpNetworks} from './net2ftpCredentials.js';
+import {docker} from './dockerClient.js';
+import {unlink,rmdir} from 'node:fs/promises';
+import {createNet2FtpNetworks,createNet2FtpSecret} from './net2ftpCredentials.js';
 import {logConfig} from './runtime.js';
 
-const docker=new Docker({socketPath:'/var/run/docker.sock'});
 const idPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const secretRoot='/run/zawertun-net2ftp-secrets';
 const hostRoot='/opt/zawertun-host/data';
@@ -23,16 +21,6 @@ async function disconnectCaddyFromNetwork(networkName:string){
  const caddy=await docker.getContainer('zh-caddy').inspect().catch((e:any)=>{if(e.statusCode===404)return null;throw e;});
  if(caddy?.NetworkSettings?.Networks?.[networkName])await docker.getNetwork(networkName).disconnect({Container:'zh-caddy',Force:true});
 }
-async function writeSecret(id:string):Promise<string>{
- const dir=`${secretRoot}/${id}`;
- await mkdir(dir,{recursive:true,mode:0o700});
- await chmod(dir,0o700);
- const file=`${dir}/sftp-password`;
- const secret=randomBytes(32).toString('base64url');
- await writeFile(file,`${secret}\n`,{mode:0o400,flag:'wx'});
- await chown(file,82,82);await chmod(file,0o400);
- return secret;
-}
 
 export async function ensureNet2Ftp(project:any,limits:{maxRunning:number}):Promise<{path:string}>{
  const id=String(project.id);const n=names(id);
@@ -47,19 +35,19 @@ export async function ensureNet2Ftp(project:any,limits:{maxRunning:number}):Prom
  if(active.length>=limits.maxRunning)throw Object.assign(new Error('Net2FTP capacity reached'),{statusCode:409});
  let secretCreated=false;
  try{
-  await writeSecret(id);secretCreated=true;
+  await createNet2FtpSecret(id);secretCreated=true;
   const secretPath=`${hostRoot}/net2ftp-secrets/${id}/sftp-password`;
   const secretBind=`${secretPath}:/run/secrets/sftp-password:ro`;
   const networks=await createNet2FtpNetworks(id,docker as any);
-  const keyVolume=await docker.createVolume({Name:n.keys,Labels:{'zawertun.project':id,'zawertun.net2ftp':'keys'}});
+  await docker.createVolume({Name:n.keys,Labels:{'zawertun.project':id,'zawertun.net2ftp':'keys'}});
   const sftp=await docker.createContainer({
    name:n.sftp,Image:'zawertun/net2ftp-sftp:local',Hostname:'zh-sftp',Env:[],Labels:{'zawertun.project':id,'zawertun.net2ftp':'sftp'},
-   ExposedPorts:{'2222/tcp':{}},HostConfig:{NetworkMode:'none',Binds:[`${hostRoot}/projects/${id}:/srv/files:rw`,`${keyVolume.Name}:/keys`,secretBind],ReadonlyRootfs:false,CapDrop:['ALL'],CapAdd:['CHOWN','DAC_OVERRIDE','SETUID','SETGID','SYS_CHROOT'],SecurityOpt:['no-new-privileges:true'],Memory:32*1024*1024,MemorySwap:32*1024*1024,NanoCpus:100000000,PidsLimit:24,Tmpfs:{'/tmp':'rw,nosuid,nodev,noexec,size=8m','/run/sshd':'rw,nosuid,nodev,noexec,size=1m'},LogConfig:logConfig,RestartPolicy:{Name:'no'}}
+   ExposedPorts:{'2222/tcp':{}},HostConfig:{NetworkMode:'none',Binds:[`${hostRoot}/projects/${id}:/srv/files:rw`,`${n.keys}:/keys`,secretBind],ReadonlyRootfs:true,CapDrop:['ALL'],CapAdd:['CHOWN','DAC_OVERRIDE','SETUID','SETGID','SYS_CHROOT'],SecurityOpt:['no-new-privileges:true'],Memory:32*1024*1024,MemorySwap:32*1024*1024,NanoCpus:100000000,PidsLimit:24,Tmpfs:{'/tmp':'rw,nosuid,nodev,noexec,size=8m','/run/sshd':'rw,nosuid,nodev,noexec,size=1m','/run/auth':'rw,nosuid,nodev,noexec,size=1m,mode=700'},LogConfig:logConfig,RestartPolicy:{Name:'no'}}
   });
   await docker.getNetwork(networks.privateName).connect({Container:sftp.id,EndpointConfig:{Aliases:['zh-sftp']}});await sftp.start();
   const app=await docker.createContainer({
    name:n.app,Image:'zawertun/net2ftp:local',Hostname:'net2ftp',Env:[`PROJECT_PATH=/_net2ftp/${id}`],Labels:{'zawertun.project':id,'zawertun.net2ftp':'app'},
-   ExposedPorts:{'8080/tcp':{}},HostConfig:{NetworkMode:'none',Binds:[secretBind],ReadonlyRootfs:true,CapDrop:['ALL'],SecurityOpt:['no-new-privileges:true'],Memory:96*1024*1024,MemorySwap:96*1024*1024,NanoCpus:250000000,PidsLimit:48,Tmpfs:{'/tmp':'rw,nosuid,nodev,noexec,size=16m,uid=82,gid=82','/var/www/html/temp':'rw,nosuid,nodev,noexec,size=8m,uid=82,gid=82','/var/www/html/logs':'rw,nosuid,nodev,noexec,size=4m,uid=82,gid=82'},LogConfig:logConfig,RestartPolicy:{Name:'no'}}
+   ExposedPorts:{'8080/tcp':{}},HostConfig:{NetworkMode:'none',Binds:[secretBind],ReadonlyRootfs:true,CapDrop:['ALL'],SecurityOpt:['no-new-privileges:true'],Memory:128*1024*1024,MemorySwap:128*1024*1024,NanoCpus:250000000,PidsLimit:48,Tmpfs:{'/tmp':'rw,nosuid,nodev,noexec,size=32m,uid=82,gid=82','/var/www/html/temp':'rw,nosuid,nodev,noexec,size=32m,uid=82,gid=82','/var/www/html/logs':'rw,nosuid,nodev,noexec,size=4m,uid=82,gid=82'},LogConfig:logConfig,RestartPolicy:{Name:'no'}}
   });
   await docker.getNetwork(networks.privateName).connect({Container:app.id,EndpointConfig:{Aliases:['net2ftp']}});await app.start();
   const gateway=await docker.createContainer({
@@ -84,8 +72,12 @@ async function removeSecret(id:string){
  await unlink(file).catch(()=>{});await rmdir(`${secretRoot}/${id}`).catch(()=>{});
 }
 
-export async function stopNet2Ftp(projectId:string):Promise<void>{
+export async function stopNet2Ftp(projectId:string):Promise<boolean>{
  const id=projectId,n=names(id);
+ const [app,gateway]=await Promise.all([containerIfPresent(n.app),containerIfPresent(n.gateway)]);
+ const proxyChanged=app?.State?.Running===true&&gateway?.State?.Running===true&&
+  app.Config?.Labels?.['zawertun.project']===id&&app.Config?.Labels?.['zawertun.net2ftp']==='app'&&
+  gateway.Config?.Labels?.['zawertun.project']===id&&gateway.Config?.Labels?.['zawertun.net2ftp']==='gateway';
  await disconnectCaddyFromNetwork(`zh-n2f-in-${id}`);
  await removeContainer(n.gateway,id,'gateway');await removeContainer(n.app,id,'app');await removeContainer(n.sftp,id,'sftp');
  for(const networkName of [`zh-n2f-${id}`,`zh-n2f-in-${id}`]){
@@ -97,6 +89,7 @@ export async function stopNet2Ftp(projectId:string):Promise<void>{
   if(info&&info.Labels?.['zawertun.project']===id)await volume.remove();
  }
  await removeSecret(id);
+ return proxyChanged;
 }
 
 export function net2FtpAvailable(project:any):boolean{return project?.runtime==='php'&&project?.execution_mode==='docker'&&project?.status==='running';}

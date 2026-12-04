@@ -1,13 +1,14 @@
 [Unit]
 Description=Daily Zawertun Host backup
-After=docker.service
-Wants=docker.service
+After=docker.service zawertun-host.service
+Wants=docker.service zawertun-host.service
 
 [Service]
 Type=oneshot
 User=root
 WorkingDirectory=/opt/zawertun-host
 ExecStart=/opt/zawertun-host/scripts/backup.sh
+EnvironmentFile=-/etc/zawertun/backup.env
 UMask=0077
 Nice=10
 TimeoutStartSec=6h

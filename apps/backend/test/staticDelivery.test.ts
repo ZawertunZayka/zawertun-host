@@ -20,7 +20,7 @@ test('serves only an enabled static no-container project on its exact Host',asyn
 
 test('wrong Host, status, runtime or mode fails closed without reading storage',async()=>{
  let calls=0;
- for(const [project,host] of [[site,'other.zawertun.com'],[{...site,status:'stopped'},'student-site.zawertun.com'],[{...site,execution_mode:'docker'},'student-site.zawertun.com'],[{...site,runtime:'php'},'student-site.zawertun.com'],[null,'student-site.zawertun.com']] as const){
+ for(const [project,host] of [[site,'other.zawertun.com'],[{...site,status:'stopped'},'student-site.zawertun.com'],[{...site,execution_mode:'docker'},'student-site.zawertun.com'],[{...site,runtime:'php'},'student-site.zawertun.com'],[{...site,ownerBlocked:true},'student-site.zawertun.com'],[null,'student-site.zawertun.com']] as const){
   const reply=response();await serveStaticProjectFile(project,host,'/index.html','zawertun.com',async()=>{calls++;throw new Error('must not read');},reply);assert.equal(reply.status,404);
  }
  assert.equal(calls,0);
@@ -41,4 +41,29 @@ test('HEAD forwards only headers and closes the storage response stream',async()
  const reply=response();const body=Readable.from(['must not be sent']);
  await serveStaticProjectFile(site,'student-site.zawertun.com','/index.html','zawertun.com',async()=>({statusCode:200,headers:{'content-type':'text/html','content-length':'16'},body}),reply,'HEAD');
  assert.equal(reply.status,200);assert.equal(reply.body,undefined);assert.equal(body.destroyed,true);
+});
+
+test('conditional and Range headers are bounded and only public representation headers pass through',async()=>{
+ const reply=response(),body=Readable.from(['bc']);let sent:unknown;
+ await serveStaticProjectFile(site,'student-site.zawertun.com','/file','zawertun.com',async(_id,_path,_method,headers)=>{
+  sent=headers;return {statusCode:206,headers:{'content-range':'bytes 1-2/4','content-length':'2',etag:'W/"fixture"','accept-ranges':'bytes','set-cookie':'fixture=must-not-pass','cache-control':'public,max-age=999'},body};
+ },reply,'GET',{range:'bytes=1-2','if-none-match':'W/"other"',cookie:'fixture-session',authorization:'fixture-token',host:'other.test'});
+ assert.deepEqual(sent,{range:'bytes=1-2','if-none-match':'W/"other"'});
+ assert.equal(reply.status,206);assert.equal(reply.headers['content-range'],'bytes 1-2/4');
+ assert.equal(reply.headers.etag,'W/"fixture"');assert.equal(reply.headers['cache-control'],'no-cache');assert.equal(reply.headers['set-cookie'],undefined);
+ for(const headers of [{range:'a'.repeat(1025)},{range:['bytes=1-2','bytes=3-4']},{'if-none-match':'bad\r\nvalue'}]){
+  const denied=response();let calls=0;
+  await serveStaticProjectFile(site,'student-site.zawertun.com','/file','zawertun.com',async()=>{calls++;throw new Error('must not read')},denied,'GET',headers);
+  assert.equal(denied.status,400);assert.equal(calls,0);
+ }
+});
+
+test('304 and 416 close upstream bodies while overload keeps 503 and Retry-After',async()=>{
+ for(const statusCode of [304,416,503]){
+  const body=Readable.from(['must not pass']),reply=response();
+  await serveStaticProjectFile(site,'student-site.zawertun.com','/file','zawertun.com',async()=>({statusCode,headers:{etag:'W/"fixture"','content-range':'bytes */4'},body}),reply,'GET',{range:'bytes=10-20'});
+  assert.equal(reply.status,statusCode);assert.equal(body.destroyed,true);
+  if(statusCode===503){assert.equal(reply.headers['retry-after'],'1');assert.equal(reply.headers['cache-control'],'no-store');}
+  else assert.equal(reply.body,undefined);
+ }
 });

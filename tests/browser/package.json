@@ -1,0 +1,13 @@
+{
+  "name": "zsti-frontend-smoke",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node run.mjs",
+    "test:real": "node real-stack.mjs",
+    "test:sandbox-cookie": "node sandbox-cookie.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.58.2"
+  }
+}

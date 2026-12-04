@@ -1,0 +1,100 @@
+# Zawertun Engine — architektura i granice odbioru
+
+## Runtime startup integration — 2026-12-04
+
+PreparedRuntime consumes a sealed VerifiedFleet once, derives the pinned Bollard targets, all PHP budget profiles, running companion reservations and recovery owner set together. The prepared object privately retains the writer lease and exposes only aggregate counts until recovery succeeds. PendingRecovery retains the separate session-quiescence activation gate. Scheduler failure classification distinguishes resource admission denial and pre-mutation busy from uncertain runtime failure.
+
+
+## Capacity requests and runtime graph boundary (2026-12-04)
+
+Fastify retains auth and provisioning. PostgreSQL project_requests/events store approval lifecycle,24h reservations, audit and notifications. Creation and approval share a capacity advisory lock; live projects plus approved unexpired reservations consume slots. Storage broker remains the final disk allocation authority. Failed provisioning restores an original unexpired reservation only after confirmed cleanup and fresh capacity validation.
+
+Rust inventory separates untrusted Docker discovery from independent policy attestation and verified fleet profiles. Fleet graph includes PHP endpoints, SFTP/net2ftp roles and key volumes. The manager executable remains read-only until sole-writer handoff, trusted policy collection and activity reconstruction are integrated.
+
+
+## Staged runtime recovery — 4 grudnia 2026
+
+RecoveryPlan sprawdza pełną, stronicowaną listę intents PostgreSQL względem niezależnie zweryfikowanego inventory PHP, następnie odtwarza stan przez inspekcje Docker. Limity rozmiaru/cursorów i timeouty są obowiązkowe; błąd nie ujawnia częściowego controller i nie wykonuje start/stop/zapisówDB. Zablokowane konto otrzymuje lokalny ManualStopped bez nadpisywania trwałego intent. Wynik PendingRecovery nie udostępnia controller przed jawnym activate_after_quiescence: sesje przeżywające restart managera wymagają niezależnego wygaszenia/odtworzenia.11 nowych testów; lokalny Rust workspace169 passed,1ignored Docker opt-in. Rozszerzono też jawny test PostgreSQL o recovery; jego realny wynik wymaga osobnego joba CI. Pełny executable/collector/handoff nadal nie jest gotowy.
+
+## Idle supervisor — 4 grudnia 2026
+
+Opcjonalna biblioteka uruchamia pojedynczy bounded round-robin sweep; domyślnie32 wpisy co30s, próg idle600s, oczekiwanie stop do30s. Niedawne/manual-stopped/sleeping/unknown i projekty z HTTP/SFTP/terminal/background lease są pomijane bez Docker. Controller ponownie sprawdza aktywność przed mutacją. Missed ticks są pomijane; timeout/shutdown nie anuluje przyjętego stop ani nie zwalnia jego WriterLock/slotu/budżetu.10 regresji przechodzi; pełny workspace i CI opisuje raport docs/test-results/idle-supervisor-2026-12-04.md.
+
+Supervisor nie jest uruchomiony w executable/production. Korzysta z niezmiennego zaufanego inventory PHP: dodanie projektu wymaga kontrolowanego odświeżenia tego snapshotu. Próg600s nie jest gwarancją stop dokładnie w600. sekundzie: opóźnienie obejmuje ceil(N/batch)×interval i bounded waits. Pełny gateway i rzeczywiste leases wszystkich operacji, security inventory, DB/runtime handoff i realne Docker tests nadal są wymagane.
+
+## PHP / network adoption checks — 4 grudnia 2026
+
+Dodano czyste walidatory konfiguracji PHP i sieci: przypięty image/network ID, użytkownik1000:1000, read-only rootfs, CapDrop ALL/no-new-privileges, prywatne namespaces, brak devices/host portów, bezpieczne bind/tmpfs i baseline masked/readonly paths, zaufany profil AppArmor lub etykiety SELinux, rotacja logów. Restart policy musi być `no`; stare `unless-stopped` wymaga jawnego handoff, bez automatycznej zmiany danych/usług. Topologia sieci jest dokładna i uwzględnia brak endpoint śpiącego projektu.
+
+19 nowych regresji oraz144 testy całego Rust workspace, fmt i Clippy przeszły. To syntetyczne Docker inspect, nie test izolacji kernela. Walidatory nie są jeszcze podłączone do startup executable; pełne inventory, rzeczywiste fixtures Docker/LSM, efektywne cgroups/seccomp, izolacja host gateway i wyłączny writer nadal blokują aktywację. Szczegóły: docs/test-results/runtime-configuration-2026-12-04.md.
+
+## Immutable Docker targets — 4 grudnia 2026
+
+BollardOperations otrzymuje niezmienny bounded registry project/owner→pełny container ID z zaufanego inventory. Inspect/start/stop adresują wyłącznie ID. Inspekcja odmawia przy zmianie ID/name/labels/state, a nieznany projekt lub obcy właściciel nie powoduje zapytania do Dockera. Cztery testy przez lokalny fake-Docker Unix socket sprawdzają rzeczywiste ścieżki Bollard i odmowy. To test protokołu, nie prawdziwego demona ani izolacji kontenerów. Pełny security inventory i przekazanie wyłącznego prawa zapisu nadal blokują aktywację.
+
+Stan: 4 grudnia 2026, gałąź `rust-core`. To opis implementacji i kierunku prac, nie potwierdzenie gotowości do wdrożenia.
+
+## Cel jednego węzła
+
+300 kont, 200 statycznych i 100 PHP, razem 300 projektów na i5-4440 / 4 CPU / 13 GiB / HDD 500 GB. Limit aktywnych PHP ma wynosić najwyżej 30; rzeczywista liczba może być niższa według ledger, cgroups i presji. 30 × 128 MiB = 3,75 GiB limitów pamięci; 30 × 0,25 CPU = 7,5 CPU sumy kwot. To nie jest gwarancja równoległej przepustowości na czterech rdzeniach. Ledger z CPU-overcommit 100% dopuści najwyżej 16 takich kwot przy czterech dostępnych CPU, jeszcze mniej przy niższym limicie wspólnego cgroup. Nie zwiększać overcommit bez pomiarów.
+
+## Obecny przepływ
+
+Cloudflare Tunnel → Caddy → istniejący Fastify / dostarczanie projektów. Entra, sesje, TOTP, frontend React/TypeScript i istniejące bazy pozostają w sprawdzonej implementacji. Statyczny projekt nie potrzebuje własnego runtime; opcjonalny prywatny Unix socket kieruje odczyt do Rust. Domyślna ścieżka pozostaje dotychczasowa.
+
+Rust workspace ma już moduły `storage-read`, `static-service`, `resource-policy`, `scheduler`, `lifecycle`, `runtime-store`, `runtime-manager`. Nie tworzymy pustych crate ani stale działających procesów dla każdej proponowanej nazwy. Moduły mogą zostać scalone w jeden nieuprzywilejowany proces dopiero po integracji. Dostęp do Docker, mountów i systemowych zasobów pozostaje osobną granicą uprawnień.
+
+## Runtime — nowa ścieżka biblioteczna
+
+`RuntimeControl` → bounded fair `Scheduler` → `PostgresStartGuard` → `BudgetedOperations` → `BollardOperations`.
+
+- Guard odczytuje PostgreSQL przed kolejką i po oczekiwaniu. Wymaga zgodnej tożsamości, Enabled i uprawnionego konta; błąd bazy, drift, timeout i brak bootstrapu odmawiają startu. Nie zastępuje uwierzytelnienia użytkownika w backendzie.
+- Adapter zasobów otrzymuje niezmienny, zaufany profil i kompletny zweryfikowany inventory. Rezerwuje pod jednym ledger lock na świeżych metrykach hosta/cgroups/PSI, na ograniczonym blocking worker. Nie przyjmuje limitów z żądania ucznia.
+- Token pozostaje po anulowaniu lub niepewnym błędzie. Dopiero zweryfikowana inspekcja po zakończeniu wcześniejszej operacji pozwala zmienić/release rezerwację. SFTP i inne companion resources muszą być ujęte w inventory; ich konserwatywne rezerwacje pozostają przez życie adaptera.
+- Lifecycle rozdziela manual stop i sleep; leases HTTP/SFTP/terminal/background blokują zatrzymanie. Stop unieważnia stare wake, a przyjęte operacje utrzymują WriterLock do końca.
+
+**Ta ścieżka nie jest jeszcze podłączona do executable ani produkcyjnego backendu.** Konstruktor inventory nie odkrywa ani nie weryfikuje limitów Docker samodzielnie. Guard PostgreSQL jest snapshotem, a nie transakcją obejmującą Docker. Nie wyłączono Node broker ani restart policies. Nie ma jeszcze pełnego handoff, okresowego supervisora, gateway utrzymującego wszystkie leases i rozstrzygania niepewnej operacji demona po awarii klienta. Sam flock nie gwarantuje wyłączności wobec starych mutatorów.
+
+## Wybór PHP i storage
+
+Na czas pomiarów zachowujemy Docker z izolacją i PHP-FPM ondemand. Porównanie z lekkim OCI wymaga oddzielnej VM i testów izolacji; brak wyników nie uzasadnia wymiany mechanizmu bezpieczeństwa. Nie budujemy własnego sandboxu PHP.
+
+Loop/ext4 pozostaje aktywnym sposobem twardej kwoty. XFS/ext4 project quotas są kandydatami do porównania, a nie włączoną migracją. Nie zmieniamy filesystemu hosta. Przeniesienie wymaga pomiaru HDD/inode, testów symlink/hardlink/TOCTOU, kopii, pełnego restore i rollbacku.
+
+## Konfiguracja i migracja
+
+Nazwy istniejących parametrów zachowujemy: `MAX_PROJECTS` jest domyślną liczbą projektów nowego konta, `MAX_RUNNING` limitem aktywnych projektów, `PROJECT_STORAGE_MB`, `PROJECT_MEMORY_MB`, `PROJECT_CPU`, `PROJECT_PIDS` mają istniejącą semantykę MiB/kwoty CPU. Nowe limity typu/całości mają odrębne nazwy. Nie dublować ich sprzecznymi aliasami. Zmiana domyślnych wartości nie zmniejsza istniejących obrazów ani indywidualnych uprawnień. Kwota 100 MiB bazy jest wymaganiem odbioru; wspólna MariaDB nie zapewnia jej obecnie jako twardej kwoty per baza.
+
+Nowa opcjonalna tabela intents jest addytywna. Wycofanie niewłączonego eksperymentu nie wymaga odtwarzania danych ani zmiany ruchu. Po rzeczywistym przełączeniu trzeba uzgodnić oba modele desired state i uwzględnić wszystkie późniejsze zapisy przed rollbackiem.
+
+## Kolejność odbioru
+
+1. Zakończyć testy integracji guard/ledger/controller i zapisu trwałego intent.
+2. HTTP semantics i pomiary Static Service; potem ograniczony cache routingu z kontrolowanym unieważnianiem.
+3. Wyłączny runtime writer, recovery inventory i PHP gateway; pełny test Docker/SELinux/AppArmor.
+4. Atomowe miejsca globalne, wnioski, bezpieczne zmiany limitów i UI.
+5. Porównanie storage/HDD, pełne backup/restore, testy mieszane 200+100, 60 min i soak w izolacji 4 CPU/13 GiB.
+
+Raporty z tmpfs i innego procesora są pomiarami komponentów. Nie stanowią potwierdzenia pojemności całej platformy, HDD lub 99,9% skuteczności.
+
+## Wykonane limity logiczne
+
+Nowy projekt rezerwuje miejsce przez PostgreSQL advisory lock i transakcję tworzącą rekord creating. Domyślne 300/200/100 są niezależne od kwoty właściciela. Wszystkie statusy są liczone. Runtime broker respektuje MAX_TOTAL_PROJECTS, a bez tej zmiennej zachowuje zgodność z dawnym iloczynem MAX_USERS×MAX_PROJECTS. Nowy szablon używa300 kont,1 projekt,30 aktywnych i500MiB; jawnych istniejących wartości nie zmieniamy. Bramka tworzenia nie zastępuje fizycznej alokacji: budżet120GiB nie pokrywa146,5GiB dla300×500MiB i jest nadal warunkiem odbioru. Wnioski oraz bezpieczne zmiany globalnych limitów w UI wymagają kolejnego etapu.
+
+## Static Engine — wykonany protokół
+
+Odczyt Rust ma conditional304 i single-byte Range206/416, przekazywane przez zaufany backend na prywatnym sockecie. Validators pochodzą z otwartego deskryptora; ETag jest słaby. Nie używamy jeszcze cache routingu ani TTL mogącego przedłużyć dostęp do zatrzymanego projektu. Każde żądanie jest nadal sprawdzane przez backend w PostgreSQL. Pooled keepalive istnieje jako opcjonalny eksperyment, lecz nie zmieniamy domyślnych wartości po wcześniejszych503 bez nowego pomiaru. Nowe static są bez kontenerów, a legacy static/docker zachowujemy do odrębnej migracji.
+
+## Edytor i granica zależności
+
+Monaco pozostaje częścią lazy frontend. Zamiast gotowych AMD assets jest budowany pełny ESM z lokalnymi workers i przypiętym DOMPurify3.5.1; alias oraz kontrola plików wynikowych uniemożliwiają przypadkowe opublikowanie starej wbudowanej kopii. Production-browser test sprawdza funkcje, nie tylko lockfile. Rust obecnie używa wyłącznie sterownika PostgreSQL; opcjonalny SQLite w lock nie jest aktywny i ma jawny CI guard do czasu przeglądu zgodnej poprawki.
+
+## Waiterzy i połączenia
+
+Scheduler przyjmuje najwyżej384 równoczesnych callerów,64 na projekt, z jawną konfiguracją i odmową nadmiaru. Limit jest niezależny od aktywnej pracy;50 wcześniejszych duplikatów nadal współdzieli jeden start. To nie jest pełny limit HTTP: przyszły gateway musi przyjąć własny permit przed odczytem/przetwarzaniem żądania, a leases muszą obejmować pełny czas streamu, SFTP/terminala/builda.
+
+## Docker resource profiles — 4 grudnia 2026
+
+Dodano czysty verifier resource profile: exact project/owner/name/labels, immutable 64-hex container ID, rzeczywiste dodatnie Memory/NanoCpus/PidsLimit poniżej zaufanych ceilings, swap równy RAM oraz jednoznaczny stan. MilliCPU jest zaokrąglane w górę bez overflow. Stare projekty nie otrzymują milcząco nowych defaults; inventory musi używać faktycznych limitów.
+
+To nie jest pełny security inventory ani aktywny writer. Nadal wymagane są sprawdzenia mountów, sieci, capabilities/seccomp, efektywnych cgroups, restart policy, kompletności listy oraz wyłączny handoff. BollardOperations używa teraz przypiętego immutable ID; nie uznaje samego resource profile za pełny security inventory. Nie włączono nowego runtime i nie zmieniono serwera.

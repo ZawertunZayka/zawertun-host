@@ -1,0 +1,11 @@
+# The table belongs only to Zawertun. Leave Docker and firewalld tables intact.
+add table inet zawertun_guard
+flush table inet zawertun_guard
+
+add chain inet zawertun_guard host_input { type filter hook input priority -100; policy accept; }
+add rule inet zawertun_guard host_input iifname "zh*" ct state established,related accept
+add rule inet zawertun_guard host_input iifname "zh*" counter drop
+
+add chain inet zawertun_guard tenant_forward { type filter hook forward priority -100; policy accept; }
+add rule inet zawertun_guard tenant_forward iifname "zh*" ct state established,related accept
+add rule inet zawertun_guard tenant_forward iifname "zh*" oifname != "zh*" counter drop

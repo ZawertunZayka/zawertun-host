@@ -1,20 +1,30 @@
-# Backup and restore
+# Kopie zapasowe i odtwarzanie
 
-The `zawertun-backup.timer` systemd timer runs `/opt/zawertun-host/scripts/backup.sh` daily at 03:00 UTC and catches up after downtime. Automatic snapshots are stored in `/opt/zawertun-host/backups/daily/<UTC timestamp>`; only completed automatic snapshots older than 48 hours are removed. Manual and system safety backups elsewhere under `backups/` are not touched.
+Timer `zawertun-backup.timer` uruchamia kopię codziennie o 03:00 UTC i nadrabia zadanie po przestoju. Domyślne miejsce to `/opt/zawertun-host/backups/daily/<czas UTC>`, a domyślna retencja wynosi siedem dni. Retencja dotyczy wyłącznie zakończonych kopii automatycznych. Zmień katalog lub retencję przez `ZAWERTUN_BACKUP_DIR` i `ZAWERTUN_BACKUP_DAYS`.
 
-Each snapshot contains PostgreSQL, MariaDB, every project file tree, SFTP host keys, `.env` for credential recovery, and the Compose file. The script briefly stops the backend, phpMyAdmin and currently running project/SFTP containers to get a consistent file snapshot, then restarts only containers that were running before the backup. This means a short nightly service interruption. Concurrent backups are prevented by `flock`. Backup files are root-only; they contain secrets and must be copied encrypted off-server for protection against disk/server loss.
+Kopia codzienna zawiera zrzuty PostgreSQL i MariaDB, pełne obrazy ext4 aktywnych projektów, stan kontenerów i usług, istniejące archiwa, wolumeny kluczy SFTP, konfigurację Compose i chroniony `.env`. Obejmuje również plikowy sekret Microsoft z katalogu `data/platform-secrets` oraz pasywną konfigurację operatora opisaną w instrukcji migracji. W archiwum operatora mieszczą się ustawienia restic wraz ze wskazanym plikiem hasła, plik tokenu systemowego Cloudflare i standardowe pliki jego konfiguracji oraz poświadczeń. Odtwarzanie zachowuje je w prywatnym katalogu do przeglądu operatora. Przez czas wykonywania kopii platforma zatrzymuje backend, czynne konsole baz i uruchomione kontenery projektów. `flock` blokuje równoległą kopię lub odtwarzanie. Znacznik `.complete` jest zapisywany po sprawdzeniu kompresji oraz sum SHA-256. Brak montowania aktywnego obrazu przerywa kopię.
 
-Run one manually: `/opt/zawertun-host/scripts/backup.sh`.
-Check schedule: `systemctl list-timers zawertun-backup.timer`.
-Check last result: `systemctl status zawertun-backup.service` and `journalctl -u zawertun-backup.service`.
-Check a snapshot: `cd /opt/zawertun-host/backups/daily/<timestamp> && sha256sum -c SHA256SUMS && gzip -t postgres.sql.gz mariadb.sql.gz projects.tar.gz`.
+Zrzuty i duże archiwa są zapisywane strumieniowo z kontrolą wolnego miejsca na każdym bloku 1 MiB. Kopia zatrzymuje się przed naruszeniem rezerwy 5 GiB systemu plików docelowego, usuwa niekompletny katalog i próbuje odmrozić oraz wznowić źródło. Zapewnij osobną pojemność na retencję kopii i monitoruj inne procesy zapisujące na ten sam dysk.
 
-Restore requires a maintenance window and an operator-selected backup. Do not blindly restore over live data:
-1. Stop backend, phpMyAdmin, all project and SFTP containers. Preserve current data/images and `.env` separately.
-2. Restore matching `.env` securely. Start shared DBs. Restore PostgreSQL SQL with `psql -U zawertun -d zawertun`; on an empty replacement database, pipe `gzip -dc postgres.sql.gz` into `docker compose exec -T postgres psql -U zawertun -d zawertun`.
-3. Restore MariaDB dump through `docker compose exec -T mariadb sh -c 'MYSQL_PWD="$MARIADB_ROOT_PASSWORD" exec mariadb -uroot'`. Dumps contain grants and credentials, never put them in Git.
-4. Recreate each project filesystem with the same UUID and size using the storage broker, then extract the corresponding project directory as root preserving uid 1000. Do not extract an untrusted tar archive. Restore archives onto mounted project filesystems, never an unmounted placeholder directory.
-5. A full replacement host needs runtime containers/networks recreated from project rows; this release does not automate disaster recovery. For a same-host data rollback keep the existing container metadata.
-6. Start previous projects and backend; test health, PHP routing, login, ownership and database grants.
+```sh
+sudo /opt/zawertun-host/scripts/backup.sh
+systemctl list-timers zawertun-backup.timer
+sudo systemctl status zawertun-backup.service
+sudo journalctl -u zawertun-backup.service
+```
 
-SFTP host-key volumes are included in the `sftp-hostkeys/` directory. Restore each archive into its matching root-owned `zh-sshkeys-*` Docker volume to preserve host fingerprints. Test restoration on an isolated spare environment before relying on this as production disaster recovery.
+Zaufaną migawkę sprawdź poleceniem `sha256sum -c SHA256SUMS` z jej katalogu. Pliki zawierają dane osobowe, konfigurację poświadczeń i prywatne klucze serwera. Dostęp do kopii oraz do plików konfiguracji ogranicz do administratorów systemu.
+
+Pełny zrzut PostgreSQL zachowuje także istniejące historyczne tabele wycofanego komunikatora i połączeń głosowych. Odtworzenie danych nie przywraca usuniętego API ani interfejsu tych funkcji. Zgłoszenia do pomocy technicznej nadal działają i są objęte kopią.
+
+## Szyfrowana kopia poza serwerem
+
+Zainstaluj restic na serwerze, przygotuj repozytorium i utwórz `/etc/zawertun/backup.env` z właścicielem root i trybem 0600. Ustaw `RESTIC_REPOSITORY` oraz `RESTIC_PASSWORD_FILE` wskazujący osobny chroniony plik. Jeśli repozytorium wymaga własnych poświadczeń transportu, przekaż je z tego samego chronionego środowiska. Backup zapisuje osobną zaszyfrowaną migawkę z tagiem `zawertun-host`. Retencję repozytorium ustal niezależnie od lokalnej i okresowo uruchamiaj `restic check` oraz próbne `restic restore`. Trzymaj klucz odtworzenia w bezpiecznym miejscu poza serwerem. [Dokumentacja repozytoriów restic](https://restic.readthedocs.io/en/stable/045_working_with_repos.html)
+
+## Odtwarzanie
+
+Nowe migawki codzienne i tryb `backup.sh --migration` mają ten sam pełny format odtwarzania. Oba zawierają obrazy ext4, dumpy oraz stan kontenerów. Tryb migracyjny zapisuje osobny punkt przekazania bez automatycznego usuwania przez dzienną retencję i opcjonalnie pozostawia źródło zatrzymane. Użyj `restore-migration.sh --verify`, a następnie odtwarzania na pustym celu opisanego w [instrukcji migracji i rollback](MIGRATION.md).
+
+Starsze migawki z plikiem `projects.tar.gz` zachowują projekty jako drzewa katalogów. Wymagają ręcznego odzyskiwania poszczególnych plików i logicznych danych bazy na izolowanej kopii. Do odzyskiwania ręcznego użyj bezpiecznego katalogu roboczego i narzędzi danej bazy. Przed jakąkolwiek podmianą zachowaj kopię aktualnych danych. Przy imporcie SQL nie kontynuuj po błędzie. Nie rozpakowuj niezaufanego archiwum jako root.
+
+Jeśli kopia zawiera pustą gałąź danych, sprawdź, czy obrazy były zamontowane w jej oknie wykonywania. Po odzyskaniu sprawdź uprawnienia plików, działanie logowania i współdzielonych projektów, a także dostęp do bazy z poprawnego projektu. Próba techniczna powinna się odbywać bez publicznego ruchu oraz bez aktywnego konektora Cloudflare.

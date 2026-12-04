@@ -16,7 +16,7 @@ const service=createAccountAdmin({
  containers:{
   stopProject:async(id)=>{const state=await inspect(id);if(state?.State.Running)await docker.getContainer(cname(id)).stop({t:3});},
   stopSftp,
-  stopNet2Ftp,
+  stopNet2Ftp:async(id)=>{await stopNet2Ftp(id);},
   stopStaticProject:async(id)=>{await db.update(projects).set({status:'stopped'}).where(eq(projects.id,id));await reloadProxy();}
  }
 });

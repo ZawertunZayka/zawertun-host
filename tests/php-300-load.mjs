@@ -1,0 +1,113 @@
+// Destructive load test: run ONLY on a disposable, isolated ZSTI Host VM.
+import assert from 'node:assert/strict';
+import {randomBytes,randomUUID,createHash} from 'node:crypto';
+import {spawn,spawnSync} from 'node:child_process';
+import {lstatSync,mkdirSync,mkdtempSync,writeFileSync,readFileSync,unlinkSync} from 'node:fs';
+import https from 'node:https';
+import http from 'node:http';
+import {performance} from 'node:perf_hooks';
+
+assert.equal(process.env.ZAWERTUN_DISPOSABLE_STACK,'true','Set ZAWERTUN_DISPOSABLE_STACK=true on the disposable VM');
+assert.equal(process.getuid?.(),0,'Run as root on the disposable VM');
+const marker=lstatSync('/etc/zsti-disposable-test');
+assert.ok(marker.isFile()&&marker.uid===0,'The disposable VM marker must be a root-owned regular file');
+const origin='https://localhost:8443';
+const count=300;
+const tag=randomBytes(6).toString('hex');
+const accounts=Array.from({length:count},(_,i)=>({id:randomUUID(),token:randomBytes(32).toString('hex'),username:`load_${tag}_${i}`,email:`load_${tag}_${i}@example.test`,slug:`load-${tag}-${i}`}));
+const created=[];
+const results={target:count,created:0,createFailures:[],http:{},samples:[],cleanupFailures:[],passed:false,limitations:['Synthetic database sessions bypass registration and Microsoft login','Each synthetic user owns one PHP project','Traffic is local and does not include Cloudflare or external network','The platform limits remain enabled; refusing creation is a test failure']};
+results.fixtureUsers=accounts.map(({id,username,slug})=>({id,username,slug}));
+mkdirSync('/var/lib/zawertun-test-evidence',{recursive:true,mode:0o700});
+const evidence=mkdtempSync('/var/lib/zawertun-test-evidence/php-300-');
+const report=()=>writeFileSync(`${evidence}/results.json`,JSON.stringify(results,null,2)+'\n',{mode:0o600});
+report();
+function docker(args,input){
+ const r=spawnSync('docker',args,{input,encoding:'utf8',timeout:180000,maxBuffer:2*1024*1024});
+ if(r.status!==0)throw new Error(`Docker operation failed (${r.status??r.error?.message??'unknown'})`);
+ return r.stdout;
+}
+function inside(source,payload){return docker(['exec','-i','zh-backend','node','--import','tsx','--input-type=module','-e',source],JSON.stringify(payload));}
+function api(path,{method='GET',body,cookie}={}){return new Promise((resolve,reject)=>{
+ const data=body===undefined?undefined:JSON.stringify(body);
+ const req=https.request(origin+'/api'+path,{method,rejectUnauthorized:false,timeout:120000,headers:{Origin:origin,...(cookie?{Cookie:`__Host-zh=${cookie}`}:{ }),...(data?{'Content-Type':'application/json','Content-Length':Buffer.byteLength(data)}:{})}},res=>{
+  const chunks=[];let size=0;res.on('data',chunk=>{size+=chunk.length;if(size<=65536)chunks.push(chunk);});
+  res.on('error',reject);res.on('end',()=>{let body;try{body=JSON.parse(Buffer.concat(chunks).toString())}catch{body={}}resolve({status:res.statusCode,body});});
+ });req.on('error',reject);req.on('timeout',()=>req.destroy(new Error('API request timeout')));req.end(data);
+});}
+function site(host){return new Promise(resolve=>{
+ const start=performance.now();
+ const req=http.get('http://127.0.0.1/',{headers:{Host:host},timeout:30000},res=>{
+  const chunks=[];let size=0;res.on('data',chunk=>{size+=chunk.length;if(size<=16384)chunks.push(chunk)});
+  res.on('end',()=>resolve({status:res.statusCode,valid:Buffer.concat(chunks).toString().includes('Zawertun Host works!'),ms:performance.now()-start}));
+  res.on('error',()=>resolve({status:'response-error',valid:false,ms:performance.now()-start}));
+ });req.on('error',()=>resolve({status:'request-error',valid:false,ms:performance.now()-start}));req.on('timeout',()=>req.destroy());
+});}
+function sample(label){
+ const r=spawnSync('docker',['stats','--no-stream','--format','{{.Name}} {{.CPUPerc}} {{.MemUsage}}'],{encoding:'utf8',timeout:30000,maxBuffer:1024*1024});
+ results.samples.push({label,at:new Date().toISOString(),dockerStats:r.status===0?r.stdout.trim().split('\n'):[],error:r.status===0?null:'docker stats failed',meminfo:readFileSync('/proc/meminfo','utf8').split('\n').filter(x=>/^(MemTotal|MemAvailable|SwapTotal|SwapFree):/.test(x))});
+}
+function sampleConcurrent(){return new Promise(resolve=>{
+ const child=spawn('docker',['stats','--no-stream','--format','{{.Name}} {{.CPUPerc}} {{.MemUsage}}']);
+ let output='',settled=false;
+ const timer=setTimeout(()=>child.kill('SIGKILL'),30000);
+ const done=(code)=>{if(settled)return;settled=true;clearTimeout(timer);results.samples.push({label:'during-concurrent-http',at:new Date().toISOString(),dockerStats:code===0?output.trim().split('\n'):[],error:code===0?null:'docker stats failed',meminfo:readFileSync('/proc/meminfo','utf8').split('\n').filter(x=>/^(MemTotal|MemAvailable|SwapTotal|SwapFree):/.test(x))});resolve();};
+ child.stdout.on('data',chunk=>{if(output.length<1024*1024)output+=chunk;});
+ child.on('error',()=>done(null));child.on('close',done);
+});}
+let seeded=false,interrupted=false;
+process.on('SIGINT',()=>{interrupted=true;});
+process.on('SIGTERM',()=>{interrupted=true;});
+try{
+ const options=await api('/auth/options');
+ assert.equal(options.status,200);assert.equal(options.body.mode,'legacy','Use legacy authentication on the isolated stack for synthetic sessions');assert.equal(options.body.registrationOpen,false,'Keep public registration closed');
+ const health=await api('/health');assert.equal(health.status,200,'Stack must be healthy before test');
+ const seed=`import {sql} from './src/db.ts';import {config} from './src/config.ts';import {CURRENT_TERMS_VERSION} from './src/terms.ts';import {createHash} from 'node:crypto';let input='';for await(const c of process.stdin)input+=c;const rows=JSON.parse(input);if(config.AUTH_MODE!=='legacy'||config.REGISTRATION_OPEN==='true')throw Error('Legacy closed fixture required');await sql.begin(async tx=>{for(const r of rows){await tx\`insert into users(id,username,email,password_hash,email_verified,terms_version,terms_accepted_at,max_projects) values (\${r.id},\${r.username},\${r.email},'fixture-no-password',true,\${CURRENT_TERMS_VERSION},now(),5)\`;await tx\`insert into sessions(id,user_id,expires_at,created_at,auth_method,mfa_verified) values(\${createHash('sha256').update(r.token).digest('hex')},\${r.id},now()+interval '12 hours',now(),'local',false)\`;}});await sql.end();`;
+ seeded=true;inside(seed,accounts);
+ sample('before');
+ const provisionStart=performance.now();
+ for(const a of accounts){
+  if(interrupted)throw new Error('Interrupted; starting fixture cleanup');
+  let response;try{response=await api('/projects',{method:'POST',cookie:a.token,body:{name:'Synthetic load fixture',slug:a.slug,runtime:'php',execution_mode:'docker'}});}catch(e){results.createFailures.push({index:created.length,error:String(e.message)});break;}
+  if(response.status!==201||!response.body?.id){results.createFailures.push({index:created.length,status:response.status,error:String(response.body?.error??'unexpected response').slice(0,200)});break;}
+  created.push({id:response.body.id,account:a});results.created=created.length;
+  if(created.length%25===0){console.log(`Created ${created.length}/${count} PHP projects`);report();}
+ }
+ results.provisionMs=Math.round(performance.now()-provisionStart);sample('after-provision');
+ if(created.length!==count)throw new Error(`Only ${created.length} of ${count} projects could be created; see createFailures`);
+ const start=performance.now();const requests=created.map(({account:a})=>site(`${a.slug}.zawertun.com`));
+ const concurrentSample=sampleConcurrent();const outcomes=await Promise.all(requests);const requestDuration=performance.now()-start;await concurrentSample;
+ const durations=outcomes.map(x=>x.ms).sort((a,b)=>a-b);const statuses={};for(const o of outcomes)statuses[o.status]=(statuses[o.status]??0)+1;
+ results.http={total:outcomes.length,statuses,matchingResponses:outcomes.filter(x=>x.valid).length,totalMs:Math.round(requestDuration),p50Ms:Math.round(durations[Math.floor(durations.length*.5)]),p95Ms:Math.round(durations[Math.floor(durations.length*.95)]),p99Ms:Math.round(durations[Math.floor(durations.length*.99)])};
+ sample('after-concurrent-http');assert.equal(outcomes.filter(x=>x.status===200&&x.valid).length,count,'All 300 PHP sites must return the expected HTTP response');
+ results.passed=true;
+}catch(e){results.error=String(e.message);console.error(`FAIL: ${results.error}`);}
+finally{
+ // A validation failure runs inside the same exclusive queue as creation.
+ // It establishes that any request whose response timed out has settled.
+ let cleanupSafe=seeded;
+ if(seeded){try{
+  const barrier=await api('/projects',{method:'POST',cookie:accounts[0].token,body:{}});
+  if(barrier.status!==400)throw Error(`barrier HTTP ${barrier.status}`);
+ }catch(e){cleanupSafe=false;results.cleanupFailures.push({error:`Provisioning barrier failed: ${e.message}; fixtures retained for manual cleanup`});}}
+ // Discover committed creates even when the response was lost to a timeout.
+ if(cleanupSafe){try{
+  const inventory=`import {sql} from './src/db.ts';let input='';for await(const c of process.stdin)input+=c;const rows=JSON.parse(input);const projects=[];for(const r of rows){const found=await sql\`select id,slug,user_id from projects where user_id=\${r.id}\`;for(const p of found)projects.push(p);}console.log(JSON.stringify(projects));await sql.end();`;
+  const found=JSON.parse(inside(inventory,accounts.map(({id})=>({id}))));
+  const known=new Set(created.map(p=>p.id));
+  for(const p of found){const account=accounts.find(a=>a.id===p.user_id);if(!account||p.slug!==account.slug)throw Error('Unexpected project for fixture account');if(!known.has(p.id)){created.push({id:p.id,account});known.add(p.id);}}
+ }catch(e){cleanupSafe=false;results.cleanupFailures.push({error:`Fixture inventory failed: ${e.message}`});}}
+ // Deletion is restricted to fixture-owned IDs and the owner's session.
+ for(const project of cleanupSafe?created:[]){try{const result=await api(`/projects/${project.id}`,{method:'DELETE',cookie:project.account.token});if(result.status!==200)throw Error(`HTTP ${result.status}`);
+  const marker=`/opt/zawertun-host/data/archived/${project.id}.retired`;const image=`/opt/zawertun-host/data/archived/${project.id}.img`;
+  const metadata=JSON.parse(readFileSync(marker,'utf8'));if(metadata.owner!==project.account.id)throw Error('Archive owner mismatch');unlinkSync(image);unlinkSync(marker);
+ }catch(e){results.cleanupFailures.push({id:project.id,error:String(e.message)});}}
+ if(cleanupSafe){try{
+  const cleanup=`import {sql} from './src/db.ts';let input='';for await(const c of process.stdin)input+=c;for(const r of JSON.parse(input)){await sql.begin(async tx=>{const [p]=await tx\`select count(*)::int as n from projects where user_id=\${r.id}\`;if(p.n)throw Error('fixture projects remain');await tx\`delete from audit_logs where user_id=\${r.id}\`;await tx\`delete from users where id=\${r.id} and username=\${r.username} and email=\${r.email}\`;});}await sql.end();`;
+  inside(cleanup,accounts.map(({id,username,email})=>({id,username,email})));
+ }catch(e){results.cleanupFailures.push({error:`Fixture account cleanup: ${e.message}`});}}
+ if(results.cleanupFailures.length)results.passed=false;
+ report();console.log(`Evidence: ${evidence}/results.json`);
+ if(results.cleanupFailures.length)console.error('Cleanup incomplete: inspect the listed fixture IDs on the disposable VM.');
+ process.exitCode=results.passed?0:1;
+}
