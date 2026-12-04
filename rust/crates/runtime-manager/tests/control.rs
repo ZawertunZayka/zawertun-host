@@ -8,6 +8,7 @@ use std::{
 use tokio::sync::{Notify, Semaphore};
 use uuid::Uuid;
 use zawertun_project_lifecycle::{Desired, LeaseKind, Next};
+use zawertun_runtime_inspector::intent::StartGuard;
 use zawertun_runtime_inspector::{
     control::{ContainerOperations, ControlError, RuntimeControl},
     ProjectState,
@@ -23,6 +24,11 @@ fn project() -> Uuid {
 }
 
 struct Fake {
+    authorized: AtomicBool,
+    guard_calls: AtomicUsize,
+    block_guard_call: AtomicUsize,
+    guard_entered: Notify,
+    guard_release: Semaphore,
     directory: tempfile::TempDir,
     running: AtomicBool,
     fail_start: AtomicBool,
@@ -40,6 +46,11 @@ struct Fake {
 impl Default for Fake {
     fn default() -> Self {
         Self {
+            authorized: AtomicBool::new(true),
+            guard_calls: AtomicUsize::new(0),
+            block_guard_call: AtomicUsize::new(0),
+            guard_entered: Notify::new(),
+            guard_release: Semaphore::new(0),
             directory: tempfile::tempdir().unwrap(),
             running: AtomicBool::new(false),
             fail_start: AtomicBool::new(false),
@@ -58,6 +69,22 @@ impl Default for Fake {
 }
 #[derive(Clone)]
 struct Adapter(Arc<Fake>);
+#[derive(Clone)]
+struct Guard(Arc<Fake>);
+impl StartGuard for Guard {
+    async fn authorize_start(&self, _: Uuid, _: Uuid) -> Result<(), ControlError> {
+        let call = self.0.guard_calls.fetch_add(1, Ordering::SeqCst) + 1;
+        if self.0.block_guard_call.load(Ordering::SeqCst) == call {
+            self.0.guard_entered.notify_one();
+            self.0.guard_release.acquire().await.unwrap().forget();
+        }
+        if self.0.authorized.load(Ordering::SeqCst) {
+            Ok(())
+        } else {
+            Err(ControlError::Disabled)
+        }
+    }
+}
 impl ContainerOperations for Adapter {
     async fn inspect(&self, _: Uuid, supplied_owner: Uuid) -> Result<ProjectState, ControlError> {
         if supplied_owner != owner() {
@@ -105,7 +132,7 @@ impl ContainerOperations for Adapter {
         }
     }
 }
-async fn setup() -> (RuntimeControl<Adapter>, Arc<Fake>, Scheduler) {
+async fn setup() -> (RuntimeControl<Adapter, Guard>, Arc<Fake>, Scheduler) {
     use std::os::unix::fs::PermissionsExt;
     let fake = Arc::new(Fake::default());
     std::fs::set_permissions(
@@ -116,7 +143,12 @@ async fn setup() -> (RuntimeControl<Adapter>, Arc<Fake>, Scheduler) {
     let scheduler = Scheduler::new_fair(1, 4, WAIT, 4).unwrap();
     let directory = std::fs::File::open(fake.directory.path()).unwrap();
     let writer = zawertun_runtime_inspector::writer_lock::WriterLock::acquire(&directory).unwrap();
-    let control = RuntimeControl::new(Adapter(fake.clone()), scheduler.clone(), writer);
+    let control = RuntimeControl::new(
+        Adapter(fake.clone()),
+        scheduler.clone(),
+        writer,
+        Guard(fake.clone()),
+    );
     control
         .register(owner(), project(), Desired::Enabled)
         .await
@@ -509,4 +541,143 @@ async fn writer_lock_survives_detached_stop_until_docker_work_finishes() {
     .await
     .unwrap();
     assert!(!fake.running.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn stale_enable_response_cannot_override_concurrent_manual_stop() {
+    let (control, fake, _) = setup().await;
+    control.reconcile(owner(), project()).await.unwrap();
+    // The enabled database response is delayed while a newer local stop arrives.
+    fake.block_guard_call.store(1, Ordering::SeqCst);
+    let enable = tokio::spawn({
+        let control = control.clone();
+        async move { control.enable(owner(), project()).await }
+    });
+    fake.guard_entered.notified().await;
+    let stop = tokio::spawn({
+        let control = control.clone();
+        async move { control.stop(owner(), project()).await }
+    });
+    tokio::time::timeout(WAIT, async {
+        loop {
+            if matches!(
+                control.acquire(owner(), project(), LeaseKind::Http).await,
+                Err(ControlError::Disabled)
+            ) {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    fake.guard_release.add_permits(1);
+    assert_eq!(enable.await.unwrap(), Err(ControlError::Disabled));
+    stop.await.unwrap().unwrap();
+    assert_eq!(
+        control.start(owner(), project(), WAIT).await,
+        Err(ControlError::Disabled)
+    );
+    assert_eq!(fake.starts.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn final_guard_denial_before_mutation_keeps_verified_stopped_state() {
+    let (control, fake, _) = setup().await;
+    control.reconcile(owner(), project()).await.unwrap();
+    // Third check runs after a lifecycle ticket exists but before Docker start.
+    fake.block_guard_call.store(3, Ordering::SeqCst);
+    let wake = tokio::spawn({
+        let control = control.clone();
+        async move { control.start(owner(), project(), WAIT).await }
+    });
+    fake.guard_entered.notified().await;
+    fake.authorized.store(false, Ordering::SeqCst);
+    fake.guard_release.add_permits(1);
+    assert_eq!(wake.await.unwrap(), Err(ControlError::OperationFailed));
+    assert_eq!(fake.starts.load(Ordering::SeqCst), 0);
+    fake.authorized.store(true, Ordering::SeqCst);
+    // No reconcile is necessary: no privileged mutation was attempted.
+    control.start(owner(), project(), WAIT).await.unwrap();
+    assert_eq!(fake.starts.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn manual_stop_during_final_guard_prevents_docker_mutation() {
+    let (control, fake, _) = setup().await;
+    control.reconcile(owner(), project()).await.unwrap();
+    fake.block_guard_call.store(3, Ordering::SeqCst);
+    let wake = tokio::spawn({
+        let control = control.clone();
+        async move { control.start(owner(), project(), WAIT).await }
+    });
+    fake.guard_entered.notified().await;
+    let stop = tokio::spawn({
+        let control = control.clone();
+        async move { control.stop(owner(), project()).await }
+    });
+    tokio::time::timeout(WAIT, async {
+        loop {
+            if matches!(
+                control.acquire(owner(), project(), LeaseKind::Http).await,
+                Err(ControlError::Disabled)
+            ) {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    fake.guard_release.add_permits(1);
+    assert_eq!(wake.await.unwrap(), Err(ControlError::OperationFailed));
+    stop.await.unwrap().unwrap();
+    assert_eq!(fake.starts.load(Ordering::SeqCst), 0);
+    assert_eq!(fake.stops.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        control.start(owner(), project(), WAIT).await,
+        Err(ControlError::Disabled)
+    );
+}
+
+#[tokio::test]
+async fn changed_durable_intent_during_queue_wait_denies_docker_start() {
+    let (control, fake, scheduler) = setup().await;
+    control.reconcile(owner(), project()).await.unwrap();
+    let blocker = Arc::new(Semaphore::new(0));
+    let entered = Arc::new(Notify::new());
+    let task = tokio::spawn({
+        let scheduler = scheduler.clone();
+        let blocker = blocker.clone();
+        let entered = entered.clone();
+        async move {
+            scheduler
+                .start_for(owner(), Uuid::from_u128(10), WAIT, move || async move {
+                    entered.notify_one();
+                    blocker.acquire().await.unwrap().forget();
+                    Ok(())
+                })
+                .await
+        }
+    });
+    entered.notified().await;
+    let wake = tokio::spawn({
+        let control = control.clone();
+        async move { control.start(owner(), project(), WAIT).await }
+    });
+    tokio::time::timeout(WAIT, async {
+        while scheduler.pending().await != 1 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    fake.authorized.store(false, Ordering::SeqCst);
+    blocker.add_permits(1);
+    task.await.unwrap().unwrap();
+    assert_eq!(wake.await.unwrap(), Err(ControlError::OperationFailed));
+    assert_eq!(fake.starts.load(Ordering::SeqCst), 0);
+    fake.authorized.store(true, Ordering::SeqCst);
+    control.start(owner(), project(), WAIT).await.unwrap();
+    assert_eq!(fake.starts.load(Ordering::SeqCst), 1);
 }

@@ -30,6 +30,45 @@ jobs:
         run: |
           npm ci
           ZAWERTUN_RUST_STATIC_TEST_BIN="$GITHUB_WORKSPACE/rust/target/debug/zawertun-static-service" node --import tsx --test test/staticRust.integration.ts
+  rust-postgres-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tested Rust toolchain
+        run: rustup toolchain install 1.99.1 --profile minimal
+      - name: Start disposable PostgreSQL without TCP networking
+        run: |
+          lab=$(mktemp -d /tmp/zh-runtime-state-XXXXXXXX)
+          chmod 700 "$lab"
+          mkdir -m 777 "$lab/socket"
+          echo "ZAWERTUN_RUNTIME_STORE_TEST_SOCKET=$lab/socket" >> "$GITHUB_ENV"
+          docker run -d --name zh-runtime-state-test --network none \
+            --mount "type=bind,src=$lab/socket,dst=/var/run/postgresql" \
+            --tmpfs /var/lib/postgresql/data:rw,nosuid,nodev,size=256m \
+            -e POSTGRES_PASSWORD=disposable-ci-only \
+            -e POSTGRES_DB=zawertun_runtime_store_test \
+            postgres:17-alpine \
+            -c listen_addresses='' -c unix_socket_permissions=0777 -c max_connections=12
+          for attempt in $(seq 1 60); do
+            if docker exec zh-runtime-state-test pg_isready -h /var/run/postgresql -U postgres -d zawertun_runtime_store_test; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs zh-runtime-state-test
+          exit 1
+      - name: Rust desired-state and PostgreSQL admission integration
+        env:
+          ZAWERTUN_RUNTIME_STORE_TEST_USER: postgres
+          ZAWERTUN_RUNTIME_STORE_TEST_PORT: '5432'
+        run: |
+          test -d "$ZAWERTUN_RUNTIME_STORE_TEST_SOCKET"
+          cargo +1.99.1 test --locked --manifest-path rust/Cargo.toml \
+            -p zawertun-runtime-store -p zawertun-runtime-inspector --test postgres -- --nocapture
+      - name: Remove disposable database
+        if: always()
+        run: docker rm -f zh-runtime-state-test || true
   checks:
     runs-on: ubuntu-latest
     timeout-minutes: 15

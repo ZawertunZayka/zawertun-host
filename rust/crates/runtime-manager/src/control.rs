@@ -5,6 +5,7 @@
 //! Do not enable it until the startup reconciliation and legacy-writer handoff
 //! are in place.
 
+use crate::intent::StartGuard;
 use crate::{writer_lock::WriterLock, InspectError, Inspector, ProjectState};
 use bollard::Docker;
 use std::{collections::HashMap, sync::Arc, time::Duration};
@@ -21,6 +22,7 @@ struct Project {
     owner: Uuid,
     lifecycle: Lifecycle,
     operation: Mutex<()>,
+    intent_gate: std::sync::Mutex<()>,
     epoch: std::sync::atomic::AtomicU64,
 }
 
@@ -62,9 +64,13 @@ pub enum ControlError {
     NeedsReconcile,
     RegistryFull,
     IdleTooSoon,
+    AuthorizationUnavailable,
+    ResourceDenied,
 }
 
 /// Restricted surface used by the control layer and deterministic tests.
+/// A start returning ResourceDenied or Busy must not have attempted a Docker
+/// mutation. All other errors are treated as an uncertain operation outcome.
 pub trait ContainerOperations: Send + Sync + 'static {
     fn inspect(
         &self,
@@ -128,14 +134,15 @@ fn map_inspect(error: InspectError) -> ControlError {
     }
 }
 
-pub struct RuntimeControl<O: ContainerOperations> {
+pub struct RuntimeControl<O: ContainerOperations, G: StartGuard> {
     operations: Arc<O>,
     scheduler: Scheduler,
     projects: Registry,
     stop_slots: Arc<Semaphore>,
     writer: Arc<WriterLock>,
+    guard: Arc<G>,
 }
-impl<O: ContainerOperations> Clone for RuntimeControl<O> {
+impl<O: ContainerOperations, G: StartGuard> Clone for RuntimeControl<O, G> {
     fn clone(&self) -> Self {
         Self {
             operations: self.operations.clone(),
@@ -143,18 +150,20 @@ impl<O: ContainerOperations> Clone for RuntimeControl<O> {
             projects: self.projects.clone(),
             stop_slots: self.stop_slots.clone(),
             writer: self.writer.clone(),
+            guard: self.guard.clone(),
         }
     }
 }
 
-impl<O: ContainerOperations> RuntimeControl<O> {
-    pub fn new(operations: O, scheduler: Scheduler, writer: WriterLock) -> Self {
+impl<O: ContainerOperations, G: StartGuard> RuntimeControl<O, G> {
+    pub fn new(operations: O, scheduler: Scheduler, writer: WriterLock, guard: G) -> Self {
         Self {
             operations: Arc::new(operations),
             scheduler,
             projects: Arc::new(Mutex::new(HashMap::new())),
             stop_slots: Arc::new(Semaphore::new(8)),
             writer: Arc::new(writer),
+            guard: Arc::new(guard),
         }
     }
 
@@ -181,6 +190,7 @@ impl<O: ContainerOperations> RuntimeControl<O> {
                 owner,
                 lifecycle: Lifecycle::new(project, desired, Observed::Unknown),
                 operation: Mutex::new(()),
+                intent_gate: std::sync::Mutex::new(()),
                 epoch: std::sync::atomic::AtomicU64::new(0),
             }),
         );
@@ -213,8 +223,24 @@ impl<O: ContainerOperations> RuntimeControl<O> {
     /// Explicit enable, called only after the trusted backend persists intent.
     /// This does not start Docker or bypass an Unknown runtime state.
     pub async fn enable(&self, owner: Uuid, project: Uuid) -> Result<(), ControlError> {
+        use std::sync::atomic::Ordering;
         let entry = self.project(owner, project).await?;
         let _guard = entry.operation.lock().await;
+        let epoch = {
+            let _intent = entry
+                .intent_gate
+                .lock()
+                .map_err(|_| ControlError::InvalidState)?;
+            entry.epoch.load(Ordering::SeqCst)
+        };
+        self.guard.authorize_start(project, owner).await?;
+        let _intent = entry
+            .intent_gate
+            .lock()
+            .map_err(|_| ControlError::InvalidState)?;
+        if entry.epoch.load(Ordering::SeqCst) != epoch {
+            return Err(ControlError::Disabled);
+        }
         entry.lifecycle.manual_enable().map_err(map_lifecycle)?;
         Ok(())
     }
@@ -225,11 +251,9 @@ impl<O: ContainerOperations> RuntimeControl<O> {
         project: Uuid,
         kind: LeaseKind,
     ) -> Result<Lease, ControlError> {
-        self.project(owner, project)
-            .await?
-            .lifecycle
-            .acquire(kind)
-            .map_err(map_lifecycle)
+        let entry = self.project(owner, project).await?;
+        self.guard.authorize_start(project, owner).await?;
+        entry.lifecycle.acquire(kind).map_err(map_lifecycle)
     }
 
     /// A queued wake captures an epoch. Manual stop invalidates it even if the
@@ -250,8 +274,10 @@ impl<O: ContainerOperations> RuntimeControl<O> {
         if snapshot.runtime == Runtime::Unknown {
             return Err(ControlError::NeedsReconcile);
         }
+        self.guard.authorize_start(project, owner).await?;
         let operations = self.operations.clone();
         let writer = self.writer.clone();
+        let guard = self.guard.clone();
         self.scheduler
             .start_for(owner, project, wait, move || async move {
                 let _writer = writer;
@@ -262,6 +288,10 @@ impl<O: ContainerOperations> RuntimeControl<O> {
                 if entry.lifecycle.snapshot().map_err(|_| ())?.runtime == Runtime::Unknown {
                     return Err(());
                 }
+                guard
+                    .authorize_start(project, owner)
+                    .await
+                    .map_err(|_| ())?;
                 // Reinspect immediately before starting. Identity/drift errors close
                 // admissions; a stale local Running value must never grant a lease.
                 entry
@@ -283,9 +313,29 @@ impl<O: ContainerOperations> RuntimeControl<O> {
                     lifecycle: entry.lifecycle.clone(),
                     ticket: Some(ticket),
                 };
+                if guard.authorize_start(project, owner).await.is_err() {
+                    // This operation has not touched Docker; the verified
+                    // stopped state remains known even when admission fails.
+                    transition.finish(Observed::Stopped).map_err(|_| ())?;
+                    return Err(());
+                }
+                let enabled = {
+                    let _intent = entry.intent_gate.lock().map_err(|_| ())?;
+                    entry.epoch.load(Ordering::SeqCst) == epoch
+                        && entry.lifecycle.snapshot().map_err(|_| ())?.desired == Desired::Enabled
+                };
+                if !enabled {
+                    transition.finish(Observed::Stopped).map_err(|_| ())?;
+                    return Err(());
+                }
                 // A transport error may mean Docker accepted the mutation. Do not
                 // release the transition or retry without a later verified reconcile.
-                operations.start(project).await.map_err(|_| ())?;
+                if let Err(error) = operations.start(project).await {
+                    if matches!(error, ControlError::ResourceDenied | ControlError::Busy) {
+                        transition.finish(Observed::Stopped).map_err(|_| ())?;
+                    }
+                    return Err(());
+                }
                 let after = observe(operations.inspect(project, owner).await).map_err(|_| ())?;
                 match transition.finish(after).map_err(|_| ())? {
                     Next::Ready => Ok(()),
@@ -302,11 +352,19 @@ impl<O: ContainerOperations> RuntimeControl<O> {
     pub async fn stop(&self, owner: Uuid, project: Uuid) -> Result<(), ControlError> {
         use std::sync::atomic::Ordering;
         let entry = self.project(owner, project).await?;
-        entry.lifecycle.manual_stop().map_err(map_lifecycle)?;
-        entry
-            .epoch
-            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_add(1))
-            .map_err(|_| ControlError::InvalidState)?;
+        {
+            // This short gate makes a stop atomic against the final enable
+            // check after an awaited database response. It never spans await.
+            let _intent = entry
+                .intent_gate
+                .lock()
+                .map_err(|_| ControlError::InvalidState)?;
+            entry.lifecycle.manual_stop().map_err(map_lifecycle)?;
+            entry
+                .epoch
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_add(1))
+                .map_err(|_| ControlError::InvalidState)?;
+        }
         let slot = self
             .stop_slots
             .clone()
@@ -423,6 +481,12 @@ mod tests {
 
     #[derive(Clone)]
     struct Operations(Arc<AtomicBool>);
+    struct Guard;
+    impl StartGuard for Guard {
+        async fn authorize_start(&self, _: Uuid, _: Uuid) -> Result<(), ControlError> {
+            Ok(())
+        }
+    }
     impl ContainerOperations for Operations {
         async fn inspect(&self, _: Uuid, _: Uuid) -> Result<ProjectState, ControlError> {
             let running = self.0.load(Ordering::SeqCst);
@@ -455,6 +519,7 @@ mod tests {
             Operations(running.clone()),
             Scheduler::new(1, 1, Duration::from_secs(1)).unwrap(),
             writer,
+            Guard,
         );
         controller
             .register(owner, project, Desired::Enabled)

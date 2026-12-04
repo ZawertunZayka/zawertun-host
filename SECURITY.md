@@ -37,3 +37,9 @@ Nie ujawniaj luk z danymi użytkowników w publicznych issues.
 # Eksperymentalny Rust core
 
 Kandydat statycznego odczytu nie implementuje autoryzacji ani innych operacji brokera; jego gniazdo może służyć wyłącznie izolowanym próbom. Nie zastępuje produkcyjnego storage. `openat2` i brak hardlinków są jedynie elementami obrony; wybór właściwego zaufanego katalogu projektu i kontrola dostępu pozostają obowiązkiem integracji. Kolejka scheduler nie ogranicza liczby klientów czekających na ten sam projekt — gateway musi wprowadzić osobny limit i ponownie zweryfikować dostęp każdego klienta. Dokumentacja granic: [Rust core](docs/RUST_CORE.md).
+
+## Eksperymentalna integracja runtime — 4 grudnia 2026
+
+Guard PostgreSQL nie jest serwerem uwierzytelniania: backend musi ustalić rzeczywistego owner i uprawnienia aktora. Guard odmawia na DB failure, drift, timeout, ręczny stop lub blokadę konta, ale odczyt nie blokuje późniejszej zmiany w innej transakcji. Pełny supervisor musi skoordynować durable commands z Dockerem i odłączyć wszystkich starych mutatorów.
+
+Resource adapter wymaga kompletnego zweryfikowanego inventory i zgodności profili z rzeczywistymi limitami kontenerów. Token jest zachowywany po niepewnym błędzie/anulowaniu; nie wolno zwolnić go na podstawie timeoutu. Reconcile wymaga niezależnego upewnienia się, że operacja demona się zakończyła, nie tylko że zakończył się future klienta. Wyczerpanie metryk/budżetu nie uruchamia kontenera. Moduły nie są wystawione tenantom ani włączone w executable.

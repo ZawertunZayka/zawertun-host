@@ -1,5 +1,11 @@
 # Historia zmian
 
+## Integracja budżetu i intent — 4 grudnia 2026
+
+- Połączono controller z ograniczonym guard PostgreSQL i adapterem ledger dla operacji kontenerów. Token nie znika po anulowaniu i jest zwalniany po potwierdzeniu stopu.
+- Dodano testy wyścigu enable/stop, zmiany intent w kolejce, odmowy zasobów/retry i integrację SQLx guard z jednorazową bazą.
+- Dodano osobny PostgreSQL job CI oraz ARCHITECTURE.md dla celu 200 statycznych + 100 PHP. Nie przełączono produkcyjnego runtime.
+
 ## Rust runtime coordination — 3 grudnia 2026
 
 - Naprawiono timer scheduler, który mógł usunąć nowe oczekujące zadanie tego samego projektu po zakończeniu poprzedniego. Dodano regresję z kontrolowanym czasem Tokio.

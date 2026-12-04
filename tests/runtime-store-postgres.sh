@@ -35,4 +35,4 @@ trap cleanup EXIT
 ZAWERTUN_RUNTIME_STORE_TEST_SOCKET="$lab/socket" \
   ZAWERTUN_RUNTIME_STORE_TEST_PORT=5432 \
   ZAWERTUN_RUNTIME_STORE_TEST_USER="$(id -un)" \
-  cargo test --locked --manifest-path "$repo/rust/Cargo.toml" -p zawertun-runtime-store --test postgres -- --nocapture
+  cargo test --locked --manifest-path "$repo/rust/Cargo.toml" -p zawertun-runtime-store -p zawertun-runtime-inspector --test postgres -- --nocapture

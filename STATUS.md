@@ -1,6 +1,14 @@
 # Bieżący stan ZSTI Host
 
-Stan prac na 3 grudnia 2026, gałąź `rust-core` oparta na `production-ready`.
+Stan prac na 4 grudnia 2026, gałąź `rust-core` oparta na `production-ready`.
+
+## Integracja intent i budżetu — 4 grudnia 2026
+
+- Nowy cel: 300 kont, 200 statycznych i 100 PHP, do 30 aktywnych PHP z obniżeniem według budżetu. Nie potwierdzono pojemności całego stosu. Zależności i ograniczenia są w ARCHITECTURE.md; nie tworzymy pustych crate ani mikroserwisów dla każdej nazwy modułu.
+- Controller wymaga guard PostgreSQL z bounded queries/timeouts przed kolejką i po oczekiwaniu. Leases i enable również sprawdzają intent. Dodano testy zmiany intent podczas kolejki, odrzucenia przed mutacją i starej odpowiedzi enable kontra nowszy stop.
+- BudgetedOperations łączy ledger z operacjami kontenera: świeże metryki na ograniczonych blocking workers, zatrzymanie tokenu po anulowaniu/błędzie i release dopiero po potwierdzonym stopie. Test kompozycji controller+adapter sprawdza odmowę i ponowne uruchomienie po zwolnieniu miejsca bez zbędnego reconcile.
+- Nowy test SQLx guard działa wyłącznie na jawnie wskazanej jednorazowej bazie; CI otrzymał osobny job dla obu integracji PostgreSQL. Wyniki realnego przebiegu są zapisywane w docs/test-results/runtime-budget-2026-12-04.md.
+- Biblioteki nie są podłączone do executable/backendu. Nadal brak pełnego inventory/recovery, atomowej koordynacji zapisu DB↔Docker, odłączenia Node broker, gateway i testu z rzeczywistym Dockerem. Nie zmieniano serwera.
 
 ## Koordynacja runtime — 3 grudnia 2026
 

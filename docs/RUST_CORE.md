@@ -1,5 +1,15 @@
 # Rust core — etap eksperymentalny
 
+## Integracja bibliotek — 4 grudnia 2026
+
+`RuntimeControl` wymaga `StartGuard` i WriterLock. `PostgresStartGuard` korzysta z `IntentStore`: sprawdza właściciela, Enabled i stan konta przed kolejką, po oczekiwaniu i przed wywołaniem start. Liczba zapytań i ich czas są ograniczone; nie ma fallbacku allow. Także nowe leases i enable wymagają guard. Zmiana manual stop podczas oczekiwania na odpowiedź bazy nie może zostać nadpisana starym enable. To snapshoty PostgreSQL, nie atomowa transakcja DB↔Docker ani zapis desired state przez controller.
+
+`BudgetedOperations` opakowuje `ContainerOperations` (w tym Bollard), otrzymuje ledger i kompletny, niezależnie zweryfikowany inventory/profil. Profile muszą odpowiadać rzeczywistym limitom Docker; konstruktor nie dokonuje tej inspekcji sam. Rezerwacja pobiera świeże metryki RAM/CPU/PSI/cgroups v2 wewnątrz ledger lock na ograniczonym blocking worker. Błąd/wyczerpanie zasobów przed mutacją pozostawia controller Stopped, więc wake można ponowić po zwolnieniu miejsca. Anulowanie podczas rezerwacji lub Docker nie gubi tokenu. Niepewny wynik wymaga `reconcile_project` po niezależnym potwierdzeniu końca operacji demona, a następnie reconcile controller. Potwierdzony stop zwalnia token. Companion resources muszą być ujęte w inventory i są zachowawczo rozliczane przez całe życie adaptera.
+
+Testy fake-adaptera obejmują rezerwacje, brak metryk, konkurencyjny start, anulowanie blocking read, niepewny stop, obcego właściciela i retry po zwolnieniu miejsca. Oddzielny test PostgreSQL sprawdza rzeczywisty guard SQLx z CAS, manual stop, blokadą konta, obcym owner, drift i zamkniętym poolem. `tests/runtime-store-postgres.sh` uruchamia obie integracje PostgreSQL na prywatnym Unix socket bez TCP. CI ma osobne zadanie z jednorazową bazą bez sieci TCP, żeby workspace bez zmiennej socketu nie był mylony z wykonaniem tych integracji.
+
+Executable wciąż wystawia tylko read-only inspector. Nie wdrożono pełnego recovery inventory, pojedynczego właściciela względem Node/Docker restart policy, trwałych poleceń start/stop ani gateway HTTP/SFTP/terminal. Nowe elementy są połączonymi bibliotekami i testami, nie produkcyjnym runtime. Aktualny cel i granice opisuje [ARCHITECTURE.md](../ARCHITECTURE.md); starsze sekcje poniżej dokumentują poprzednie przebiegi.
+
 ## Stan po ostatnim przebiegu
 
 `zawertun-runtime-store` dodaje osobną tabelę PostgreSQL z trwałym stanem `enabled` / `manual_stopped`, wersją `epoch + revision`, transakcyjną zmianą dotychczasowego `projects.status` i stronicowym odczytem do odtwarzania po restarcie. Odmawia zmian przy niezgodności z dawnym statusem, dla obcego właściciela, starej wersji i zablokowanego konta. Migracja w `rust/crates/runtime-store/migrations/` jest **opcjonalna**, nie jest włączona do startu produkcyjnego backendu. Bootstrap wymaga wyłączenia starszych procesów zapisujących; sama tabela nie uruchamia Dockera. Test na oddzielnym PostgreSQL 17.12 przez prywatny Unix socket objął 300 syntetycznych rekordów, paginację, współbieżny CAS, blokadę konta i wykrycie rozjazdu. Nie były to prawdziwe konta uczniów ani test 300 kontenerów.

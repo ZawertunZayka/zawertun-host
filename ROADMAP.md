@@ -1,5 +1,16 @@
 # Plan wydania ZSTI Host v1.0
 
+## Zawertun Engine — cel 200 statycznych + 100 PHP, 4 grudnia 2026
+
+- [x] Udokumentować docelowy pojedynczy węzeł, granice uprawnień i różnicę między limitem 30 PHP a faktycznym budżetem CPU/RAM.
+- [x] Połączyć biblioteczny controller z guard PostgreSQL i ledger adapterem; dodać testy konkurencji, anulowania i retry po odmowie.
+- [ ] Odebrać realny Docker inventory/recovery i wyłączne prawo mutacji; podłączyć durable commands i gateway utrzymujący leases.
+- [ ] Zakończyć HTTP Range/validators, SPA/error pages i cache/invalidation Static Engine; powtórzyć pomiary kolejek i keep-alive.
+- [ ] Atomowe limity 300/200/100 i domyślnie jeden projekt nowego konta, zgodna konfiguracja i testy konkurencyjnego tworzenia.
+- [ ] Wnioski, rezerwacje zatwierdzonych miejsc, ich wygasanie i pełny panel pojemności.
+- [ ] Porównać Docker ondemand z OCI oraz loop/ext4 z project quotas w VM, bez zmian filesystemu hosta.
+- [ ] Odbiór 200+100 z HDD / ograniczonym storage, 60 min i soak; kompletne restore/rollback przed release.
+
 ## Gałąź rust-core — migracja etapami
 
 - [x] Kopia Git i oddzielna gałąź; pomiar lokalny obecnego odczytu statycznego.
