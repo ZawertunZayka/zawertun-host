@@ -10,6 +10,7 @@ pub mod intent;
 pub mod inventory;
 pub mod network_profile;
 pub mod php_profile;
+pub mod recovery;
 pub mod supervisor;
 pub mod writer_lock;
 

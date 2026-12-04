@@ -11,6 +11,86 @@ use zawertun_runtime_inspector::{
 };
 use zawertun_runtime_store::{Desired, IntentStore};
 
+use std::{
+    fs::File,
+    os::unix::fs::PermissionsExt,
+    sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Arc,
+    },
+};
+use zawertun_runtime_inspector::{
+    control::ContainerOperations,
+    recovery::{PendingRecovery, RecoveryConfig, RecoveryError, RecoveryPlan, RecoveryTarget},
+    writer_lock::WriterLock,
+    ProjectState,
+};
+use zawertun_scheduler::Scheduler;
+
+struct RecoveryCounters {
+    running: AtomicBool,
+    inspected: AtomicUsize,
+    mutations: AtomicUsize,
+}
+#[derive(Clone)]
+struct RecoveryOperations(Arc<RecoveryCounters>);
+impl ContainerOperations for RecoveryOperations {
+    async fn inspect(&self, _: Uuid, _: Uuid) -> Result<ProjectState, ControlError> {
+        self.0.inspected.fetch_add(1, Ordering::SeqCst);
+        let running = self.0.running.load(Ordering::SeqCst);
+        Ok(ProjectState {
+            running,
+            status: if running { "running" } else { "exited" }.into(),
+            exit_code: 0,
+        })
+    }
+    async fn start(&self, _: Uuid) -> Result<(), ControlError> {
+        self.0.mutations.fetch_add(1, Ordering::SeqCst);
+        Err(ControlError::OperationFailed)
+    }
+    async fn stop(&self, _: Uuid) -> Result<(), ControlError> {
+        self.0.mutations.fetch_add(1, Ordering::SeqCst);
+        Err(ControlError::OperationFailed)
+    }
+}
+async fn recover_pg(
+    store: IntentStore,
+    project: Uuid,
+    owner: Uuid,
+    running: bool,
+) -> (
+    tempfile::TempDir,
+    Result<PendingRecovery<RecoveryOperations, PostgresStartGuard>, RecoveryError>,
+    Arc<RecoveryCounters>,
+) {
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let writer = WriterLock::acquire(&File::open(directory.path()).unwrap()).unwrap();
+    let counters = Arc::new(RecoveryCounters {
+        running: AtomicBool::new(running),
+        inspected: AtomicUsize::new(0),
+        mutations: AtomicUsize::new(0),
+    });
+    let guard = PostgresStartGuard::new(store.clone(), 2, Duration::from_secs(2)).unwrap();
+    let pending = RecoveryPlan::new(
+        vec![RecoveryTarget { project, owner }],
+        RecoveryConfig {
+            page_size: 1,
+            ..RecoveryConfig::default()
+        },
+    )
+    .unwrap()
+    .recover(
+        RecoveryOperations(counters.clone()),
+        Scheduler::new(1, 4, Duration::from_secs(2)).unwrap(),
+        writer,
+        guard,
+        store,
+    )
+    .await;
+    (directory, pending, counters)
+}
+
 #[tokio::test]
 async fn postgres_guard_rechecks_durable_stop_owner_lockout_and_database_failure() {
     let Ok(socket) = std::env::var("ZAWERTUN_RUNTIME_STORE_TEST_SOCKET") else {
@@ -90,6 +170,23 @@ async fn postgres_guard_rechecks_durable_stop_owner_lockout_and_database_failure
         guard.authorize_start(project, owner).await,
         Err(ControlError::Disabled)
     );
+    // Actual SQLx paging restores manual intent, without physical mutations.
+    let (_directory, pending, counters) = recover_pg(store.clone(), project, owner, false).await;
+    let pending = pending.unwrap();
+    assert_eq!(
+        (pending.summary().projects, pending.summary().running),
+        (1, 0)
+    );
+    let recovered = pending.activate_after_quiescence(); // Fake lab has no surviving sessions.
+    assert_eq!(
+        recovered
+            .start(owner, project, Duration::from_secs(1))
+            .await,
+        Err(ControlError::Disabled)
+    );
+    assert_eq!(counters.mutations.load(Ordering::SeqCst), 0);
+    assert_eq!(counters.inspected.load(Ordering::SeqCst), 1);
+    drop(recovered);
     store
         .set_desired(project, owner, owner, stopped.version, Desired::Enabled)
         .await
@@ -104,6 +201,33 @@ async fn postgres_guard_rechecks_durable_stop_owner_lockout_and_database_failure
         guard.authorize_start(project, owner).await,
         Err(ControlError::Disabled)
     );
+    let (_directory, pending, counters) = recover_pg(store.clone(), project, owner, true).await;
+    let pending = pending.unwrap();
+    assert_eq!(
+        (
+            pending.summary().suspended,
+            pending.summary().manual_stop_pending
+        ),
+        (1, 1)
+    );
+    let recovered = pending.activate_after_quiescence();
+    assert_eq!(
+        recovered.enable(owner, project).await,
+        Err(ControlError::Disabled)
+    );
+    assert_eq!(
+        recovered
+            .start(owner, project, Duration::from_secs(1))
+            .await,
+        Err(ControlError::Disabled)
+    );
+    assert_eq!(
+        store.load(project, owner).await.unwrap().desired,
+        Desired::Enabled,
+        "recovery must not rewrite persistent user intent"
+    );
+    assert_eq!(counters.mutations.load(Ordering::SeqCst), 0);
+    drop(recovered);
     sqlx::query("UPDATE users SET disabled=false,banned=true,banned_until=NULL WHERE id=$1")
         .bind(owner)
         .execute(&pool)
@@ -128,6 +252,19 @@ async fn postgres_guard_rechecks_durable_stop_owner_lockout_and_database_failure
         guard.authorize_start(project, owner).await,
         Err(ControlError::AuthorizationUnavailable)
     );
+    let (_directory, pending, counters) = recover_pg(store.clone(), project, owner, false).await;
+    assert!(matches!(
+        pending,
+        Err(RecoveryError::Source(
+            zawertun_runtime_store::Error::LegacyDrift
+        ))
+    ));
+    assert_eq!(
+        counters.inspected.load(Ordering::SeqCst),
+        0,
+        "validate all PostgreSQL pages before Docker inspection"
+    );
+    assert_eq!(counters.mutations.load(Ordering::SeqCst), 0);
     pool.close().await;
     assert_eq!(
         guard.authorize_start(project, owner).await,
