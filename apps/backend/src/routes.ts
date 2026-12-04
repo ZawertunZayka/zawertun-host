@@ -24,6 +24,7 @@ import {visibleProjectAccess} from './projectAccessPolicy.js';
 import {enforceTerminalProjectAccess} from './terminalAccess.js';
 import {ensureNet2Ftp,net2FtpAvailable,stopNet2Ftp} from './net2ftp.js';
 import {applyBan,liftBan} from './accountAdminRuntime.js';
+import {isUserBlocked} from './accountAccess.js';
 import {presentActivity} from './activityFeed.js';
 import {adminProjectSnapshots} from './adminProjectSnapshot.js';
 const params=(req:any)=>req.params as {id:string};
@@ -74,10 +75,11 @@ export async function routes(app:FastifyInstance){
  });
  app.route({method:['GET','HEAD'],url:'/_public/:id/*',config:{rateLimit:{max:6000,timeWindow:'1 minute'}},handler:async(req:any,reply:any)=>{
   const parsed=z.uuid().safeParse(params(req).id);if(!parsed.success)return reply.code(404).send();
-  const id=parsed.data,[project]=await db.select().from(projects).where(eq(projects.id,id)).limit(1);
+  const id=parsed.data,[row]=await db.select({project:projects,disabled:users.disabled,banned:users.banned,bannedUntil:users.banned_until}).from(projects).innerJoin(users,eq(projects.user_id,users.id)).where(eq(projects.id,id)).limit(1);
+  const project=row?{...row.project,ownerBlocked:isUserBlocked(row)}:null;
   const requestPath=String(req.raw.url??'').split('?',1)[0],prefix=`/_public/${id}`;
   if(requestPath!==prefix&&!requestPath.startsWith(prefix+'/'))return reply.code(404).send();
-  return serveStaticProjectFile(project??null,req.headers.host,requestPath.slice(prefix.length)||'/',config.BASE_DOMAIN,staticFileTransport,reply,req.method==='HEAD'?'HEAD':'GET');
+  return serveStaticProjectFile(project??null,req.headers.host,requestPath.slice(prefix.length)||'/',config.BASE_DOMAIN,staticFileTransport,reply,req.method==='HEAD'?'HEAD':'GET',req.headers);
  }});
  app.get('/api/health',async(req,reply)=>{
   const snapshot=await healthSnapshot();

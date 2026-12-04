@@ -27,6 +27,19 @@ test('backend reads the actual Rust service through a private socket with host a
  const transport=createStaticFileTransport('rust',{rustSocket:socket});
  const good=reply();await serveStaticProjectFile(project,'student-site.zawertun.com','/','zawertun.com',transport,good);
  assert.equal(good.status,200);assert.equal(await consume(good.body),'project safe content');
+ const etag=good.headers.etag;assert.match(etag,/^W\//);assert.ok(good.headers['last-modified']);
+ const notModified=reply();await serveStaticProjectFile(project,'student-site.zawertun.com','/','zawertun.com',transport,notModified,'GET',{'if-none-match':etag});
+ assert.equal(notModified.status,304);assert.equal(notModified.body,undefined);
+ const partial=reply();await serveStaticProjectFile(project,'student-site.zawertun.com','/','zawertun.com',transport,partial,'GET',{range:'bytes=0-6'});
+ assert.equal(partial.status,206);assert.equal(await consume(partial.body),'project');assert.equal(partial.headers['content-range'],'bytes 0-6/20');
+ const unsatisfied=reply();await serveStaticProjectFile(project,'student-site.zawertun.com','/','zawertun.com',transport,unsatisfied,'GET',{range:'bytes=200-300'});
+ assert.equal(unsatisfied.status,416);assert.equal(unsatisfied.headers['content-range'],'bytes */20');
+ const staleIfRange=reply();await serveStaticProjectFile(project,'student-site.zawertun.com','/','zawertun.com',transport,staleIfRange,'GET',{range:'bytes=0-6','if-range':etag});
+ assert.equal(staleIfRange.status,200);assert.equal(await consume(staleIfRange.body),'project safe content');
+ const conditionalStopped=reply();await serveStaticProjectFile({...project,status:'stopped'},'student-site.zawertun.com','/','zawertun.com',transport,conditionalStopped,'GET',{'if-none-match':'*'});
+ assert.equal(conditionalStopped.status,404);
+ const blockedOwner=reply();await serveStaticProjectFile({...project,ownerBlocked:true},'student-site.zawertun.com','/','zawertun.com',transport,blockedOwner,'GET',{'if-none-match':etag});assert.equal(blockedOwner.status,404);
+
  const badHost=reply();await serveStaticProjectFile(project,'other.zawertun.com','/','zawertun.com',transport,badHost);assert.equal(badHost.status,404);
  const stopped=reply();await serveStaticProjectFile({...project,status:'stopped'},'student-site.zawertun.com','/','zawertun.com',transport,stopped);assert.equal(stopped.status,404);
  const escape=reply();await serveStaticProjectFile(project,'student-site.zawertun.com','/escape','zawertun.com',transport,escape);assert.equal(escape.status,404);

@@ -6,6 +6,7 @@ export function normalizeExecutionMode(runtime:'static'|'php',input?:unknown):Ex
  const mode=input===undefined||input===null||input===''?(runtime==='php'?'docker':'static'):input;
  if(mode!=='docker'&&mode!=='static')throw invalid('Invalid or unavailable execution mode');
  if(mode==='static'&&runtime!=='static')throw invalid('Static hosting requires Static runtime');
+ if(runtime==='static'&&mode!=='static')throw invalid('Nowe strony statyczne korzystają z hostingu bez kontenera.');
  return mode;
 }
 

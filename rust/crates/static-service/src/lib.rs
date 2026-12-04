@@ -1,16 +1,18 @@
 //! Experimental read-only Unix-socket service for isolated comparisons.
 //! It does not implement the storage broker's write, mount or lifecycle API.
 pub mod listener;
+mod representation;
 
 use axum::{
     body::Body,
     extract::{OriginalUri, State},
-    http::{header, Method, Response, StatusCode},
+    http::{header, HeaderMap, Method, Response, StatusCode},
     routing::any,
     Router,
 };
 use futures_util::StreamExt;
 use percent_encoding::percent_decode_str;
+use representation::{byte_range, ByteRange, Validators};
 use std::{
     ffi::CString,
     fs::File,
@@ -23,7 +25,7 @@ use std::{
     },
     time::Duration,
 };
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::io::ReaderStream;
 use uuid::Uuid;
 use zawertun_storage_read::open_static;
@@ -163,6 +165,7 @@ fn empty(status: StatusCode) -> Response<Body> {
 async fn serve(
     State(root): State<StaticRoot>,
     method: Method,
+    headers: HeaderMap,
     OriginalUri(uri): OriginalUri,
 ) -> Response<Body> {
     if method != Method::GET && method != Method::HEAD {
@@ -264,34 +267,79 @@ async fn serve(
                     return Err(io::Error::other("project filesystem is not ext4"));
                 }
             }
-            open_static(directory.as_fd(), &relative)
+            let file = open_static(directory.as_fd(), &relative)?;
+            let metadata = file.file.metadata()?;
+            if metadata.len() != file.size || metadata.nlink() != 1 {
+                return Err(io::Error::other("static file changed during open"));
+            }
+            let validators = Validators::from_metadata(&metadata);
+            Ok((file, validators))
         })();
         (opened, permit, admitted)
     })
     .await;
-    let Ok((Ok(file), permit, admitted)) = opened else {
+    let Ok((Ok((file, validators)), permit, admitted)) = opened else {
         return empty(StatusCode::NOT_FOUND);
+    };
+    let mut response = Response::builder()
+        .header(header::ETAG, &validators.etag)
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .header(header::CACHE_CONTROL, "no-cache");
+    if let Some(date) = &validators.last_modified {
+        response = response.header(header::LAST_MODIFIED, date);
+    }
+    if validators.not_modified(&headers) {
+        return response
+            .status(StatusCode::NOT_MODIFIED)
+            .header(header::CONTENT_LENGTH, file.size)
+            .body(Body::empty())
+            .unwrap();
+    }
+    // Range is defined for GET. HEAD reports the complete representation size.
+    let range = if method == Method::GET && validators.allows_range(&headers) {
+        byte_range(&headers, file.size)
+    } else {
+        ByteRange::Full
+    };
+    let (status, start, length) = match range {
+        ByteRange::Full => (StatusCode::OK, 0, file.size),
+        ByteRange::Partial { start, length } => {
+            response = response.header(
+                header::CONTENT_RANGE,
+                format!("bytes {}-{}/{}", start, start + length - 1, file.size),
+            );
+            (StatusCode::PARTIAL_CONTENT, start, length)
+        }
+        ByteRange::Unsatisfiable => {
+            return response
+                .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                .header(header::CONTENT_RANGE, format!("bytes */{}", file.size))
+                .header(header::CONTENT_LENGTH, 0)
+                .body(Body::empty())
+                .unwrap();
+        }
     };
     let body = if method == Method::HEAD {
         Body::empty()
     } else {
-        // Hold the permit until the response stream is closed or cancelled.
-        let stream = ReaderStream::with_capacity(
-            tokio::fs::File::from_std(file.file).take(file.size),
-            64 * 1024,
-        )
-        .map(move |chunk| {
-            let _held = (&permit, &admitted);
-            chunk
-        });
+        let mut source = tokio::fs::File::from_std(file.file);
+        if start != 0 && source.seek(std::io::SeekFrom::Start(start)).await.is_err() {
+            return empty(StatusCode::INTERNAL_SERVER_ERROR);
+        }
+        // Hold both permits and the original descriptor through the bounded
+        // stream. Growth or rename cannot expand/reopen the selected range.
+        let stream =
+            ReaderStream::with_capacity(source.take(length), 64 * 1024).map(move |chunk| {
+                let _held = (&permit, &admitted);
+                chunk
+            });
         Body::from_stream(stream)
     };
-    Response::builder()
-        .status(StatusCode::OK)
+    response
+        .status(status)
         .header(header::CONTENT_TYPE, media)
-        .header(header::CONTENT_LENGTH, file.size)
-        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
-        .header(header::CACHE_CONTROL, "no-cache")
+        .header(header::CONTENT_LENGTH, length)
         .body(body)
         .unwrap()
 }

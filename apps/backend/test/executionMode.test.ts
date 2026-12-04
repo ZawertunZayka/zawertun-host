@@ -7,8 +7,8 @@ test('omitted execution mode uses lightweight hosting for Static and isolated Do
  assert.equal(normalizeExecutionMode('php'), 'docker');
 });
 
-test('explicit Docker mode accepts Static and PHP',()=>{
- assert.equal(normalizeExecutionMode('static','docker'), 'docker');
+test('new static projects cannot create Docker containers while PHP stays isolated',()=>{
+ assert.throws(()=>normalizeExecutionMode('static','docker'),(error:any)=>error.statusCode===400);
  assert.equal(normalizeExecutionMode('php','docker'), 'docker');
 });
 

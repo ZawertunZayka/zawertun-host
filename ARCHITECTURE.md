@@ -48,3 +48,7 @@ Raporty z tmpfs i innego procesora są pomiarami komponentów. Nie stanowią pot
 ## Wykonane limity logiczne
 
 Nowy projekt rezerwuje miejsce przez PostgreSQL advisory lock i transakcję tworzącą rekord creating. Domyślne 300/200/100 są niezależne od kwoty właściciela. Wszystkie statusy są liczone. Runtime broker respektuje MAX_TOTAL_PROJECTS, a bez tej zmiennej zachowuje zgodność z dawnym iloczynem MAX_USERS×MAX_PROJECTS. Nowy szablon używa300 kont,1 projekt,30 aktywnych i500MiB; jawnych istniejących wartości nie zmieniamy. Bramka tworzenia nie zastępuje fizycznej alokacji: budżet120GiB nie pokrywa146,5GiB dla300×500MiB i jest nadal warunkiem odbioru. Wnioski oraz bezpieczne zmiany globalnych limitów w UI wymagają kolejnego etapu.
+
+## Static Engine — wykonany protokół
+
+Odczyt Rust ma conditional304 i single-byte Range206/416, przekazywane przez zaufany backend na prywatnym sockecie. Validators pochodzą z otwartego deskryptora; ETag jest słaby. Nie używamy jeszcze cache routingu ani TTL mogącego przedłużyć dostęp do zatrzymanego projektu. Każde żądanie jest nadal sprawdzane przez backend w PostgreSQL. Pooled keepalive istnieje jako opcjonalny eksperyment, lecz nie zmieniamy domyślnych wartości po wcześniejszych503 bez nowego pomiaru. Nowe static są bez kontenerów, a legacy static/docker zachowujemy do odrębnej migracji.

@@ -1,5 +1,9 @@
 # Rust core — etap eksperymentalny
 
+## Static HTTP — 4 grudnia 2026
+
+Dodano weak validators i Last-Modified, conditional GET/HEAD i304, pojedyncze Range206/416 oraz konserwatywny If-Range. Backend przekazuje wyłącznie ograniczone nagłówki reprezentacji i statusy, a Host/status projektu są sprawdzane przed każdym odczytem, także304. Cookies/Authorization nie są przekazywane,503 zachowuje Retry-After1. Nowe static są bez kontenera; istniejące static/docker nie są zmieniane. [Raport](test-results/static-http-2026-12-04.md) i [polityka crate](../rust/crates/static-service/README.md) opisują słabe validators, same-inode-write i ograniczenia zakresów. Cache, SPA, kompresja i domyślny keepalive pozostają do odbioru; nie stosujemy TTL zastępującego prawidłowe unieważnienie zatrzymanej strony.
+
 ## Integracja bibliotek — 4 grudnia 2026
 
 `RuntimeControl` wymaga `StartGuard` i WriterLock. `PostgresStartGuard` korzysta z `IntentStore`: sprawdza właściciela, Enabled i stan konta przed kolejką, po oczekiwaniu i przed wywołaniem start. Liczba zapytań i ich czas są ograniczone; nie ma fallbacku allow. Także nowe leases i enable wymagają guard. Zmiana manual stop podczas oczekiwania na odpowiedź bazy nie może zostać nadpisana starym enable. To snapshoty PostgreSQL, nie atomowa transakcja DB↔Docker ani zapis desired state przez controller.

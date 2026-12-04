@@ -1,5 +1,11 @@
 # Historia zmian
 
+## Static HTTP — 4 grudnia 2026
+
+- Dodano ETag/Last-Modified, conditional304 i single-byte Range206/416 ze strumieniowaniem deskryptora.
+- Backend przekazuje allowlistę nagłówków, zachowuje statusy i503/Retry-After; cookies/tokens nie trafiają do storage.
+- Nowe statyczne projekty korzystają wyłącznie z trybu bez kontenera; dotychczasowe static/docker są zachowane. Dodano testy protokołu i rzeczywistego Unix socket.
+
 ## Atomowa pojemność — 4 grudnia 2026
 
 - Dodano transakcyjne miejsca projektów 300/200/100, świeże limity właściciela, rezerwację creating i endpoint capacity.

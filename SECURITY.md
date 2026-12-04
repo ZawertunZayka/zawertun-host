@@ -47,3 +47,7 @@ Resource adapter wymaga kompletnego zweryfikowanego inventory i zgodności profi
 ## Miejsca i konta — 4 grudnia 2026
 
 Projekt otrzymuje rekord creating w transakcji pod wspólną blokadą pojemności przed operacjami uprzywilejowanymi. Provisioning jest poza transakcją; nieudany cleanup zachowuje rekord i miejsce do zweryfikowanego usunięcia zasobów. Sprawdzenie owner/quota nie korzysta ze starej kopii sesji. Zarówno school-email, jak i Entra serializują count+insert kont przez wspólny PostgreSQL lock. Przyszłe API restore/zmiany typu i zatwierdzenia wniosku muszą uczestniczyć w tym samym protokole; zwykła kontrola w frontendzie nie stanowi limitu.
+
+## Conditional/Range static — 4 grudnia 2026
+
+Preconditions i zakres są oceniane dopiero po bezpiecznym otwarciu pliku, sprawdzeniu mountu i limitów;304 nie obchodzi kontroli projektu/Host i bieżącej blokady właściciela (join users) w backendzie. Header allowlista nie zawiera cookies, Authorization ani Set-Cookie. Metadane służą słabemu ETag, nie gwarantują niemodyfikowalnego obrazu pliku przy zapisie w ten sam inode. Strumień nadal ma limit otwartego rozmiaru/zakresu i utrzymuje slot. Cache routingu i CDN pozostają niewłączone do odbioru unieważnień.

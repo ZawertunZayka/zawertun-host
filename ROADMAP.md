@@ -5,7 +5,8 @@
 - [x] Udokumentować docelowy pojedynczy węzeł, granice uprawnień i różnicę między limitem 30 PHP a faktycznym budżetem CPU/RAM.
 - [x] Połączyć biblioteczny controller z guard PostgreSQL i ledger adapterem; dodać testy konkurencji, anulowania i retry po odmowie.
 - [ ] Odebrać realny Docker inventory/recovery i wyłączne prawo mutacji; podłączyć durable commands i gateway utrzymujący leases.
-- [ ] Zakończyć HTTP Range/validators, SPA/error pages i cache/invalidation Static Engine; powtórzyć pomiary kolejek i keep-alive.
+- [x] HTTP Range/validators i przekazywanie przez backend, test rzeczywistego Unix socket; nowe static bez kontenera.
+- [ ] SPA/error pages i cache/invalidation Static Engine; powtórzyć pomiary kolejek i keep-alive.
 - [x] Atomowe limity 300/200/100 i domyślnie jeden projekt nowego konta, zgodna konfiguracja i testy konkurencyjnego tworzenia.
 - [ ] Odebrać fizyczny budżet: 300×500MiB przekracza obecne120GiB; nie zwiększać bez testów dysku/backup/restore.
 - [ ] Wnioski, rezerwacje zatwierdzonych miejsc, ich wygasanie i pełny panel pojemności.

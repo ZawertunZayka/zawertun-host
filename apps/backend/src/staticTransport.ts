@@ -1,5 +1,5 @@
 import http from 'node:http';
-import type {StaticFileTransport} from './staticDelivery.js';
+import {selectStaticHeaders,type StaticFileTransport} from './staticDelivery.js';
 
 export type StaticDeliveryMode='python'|'rust';
 export const pythonStaticSocket='/run/zawertun-storage/storage.sock';
@@ -14,12 +14,12 @@ export function readStaticDeliveryMode(env:NodeJS.ProcessEnv):StaticDeliveryMode
 /** Only the host administrator selects the fixed socket; no request controls it. */
 export function createStaticFileTransport(mode:StaticDeliveryMode,{pythonSocket=pythonStaticSocket,rustSocket=rustStaticSocket,timeoutMs=30000}={}):StaticFileTransport{
  const socketPath=mode==='rust'?rustSocket:pythonSocket;
- return (id,path,method)=>new Promise((resolve,reject)=>{
+ return (id,path,method,headers={})=>new Promise((resolve,reject)=>{
   if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id)||
     !path.startsWith(`/public/${id}/`)||!['GET','HEAD'].includes(method)){
    reject(new Error('Invalid static transport request'));return;
   }
-  const request=http.request({socketPath,path,method,timeout:timeoutMs},response=>{
+  const request=http.request({socketPath,path,method,headers:selectStaticHeaders(headers),timeout:timeoutMs},response=>{
    if(!response.statusCode){response.destroy();reject(new Error('Storage response missing status'));return;}
    resolve({statusCode:response.statusCode,headers:response.headers,body:response});
   });

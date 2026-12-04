@@ -2,6 +2,13 @@
 
 Stan prac na 4 grudnia 2026, gałąź `rust-core` oparta na `production-ready`.
 
+## HTTP Static Engine — 4 grudnia 2026
+
+- Rust obsługuje weak ETag, Last-Modified, conditional304 i pojedyncze Range206/416 z bezpiecznego deskryptora, bez pełnego buforowania pliku. Backend przekazuje wyłącznie dozwolone nagłówki i statusy; Host/status projektu i blokada właściciela są sprawdzane także dla żądań warunkowych.503 zachowuje backpressure i otrzymuje Retry-After.
+- 24 testy static crate oraz rzeczywista integracja backend→Rust na prywatnym socket przeszły. Raport i ograniczenia: docs/test-results/static-http-2026-12-04.md.
+- Nowe statyczne projekty nie mogą wybierać osobnego Docker; istniejące static/docker nie są migrowane i zachowują dotychczasowe operacje.
+- Brak cache routingu/metadanych, SPA/custom errors i kompresji. Keepalive/limity kolejek pozostają bez zmian do kolejnego pomiaru; nie wyłączano ochrony503. Feature flag nadal domyślnie Python i nie była przełączana na serwerze.
+
 ## Atomowa pojemność — 4 grudnia 2026
 
 - Tworzenie rezerwuje rekord creating pod PostgreSQL advisory lock wraz z limitami total/static/PHP, świeżym max_projects właściciela, blokadą konta i alokacją dysku. Wszystkie statusy zajmują miejsce do faktycznego usunięcia. `/api/capacity` zwraca dostępność logiczną.
