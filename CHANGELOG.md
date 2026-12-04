@@ -1,5 +1,11 @@
 # Historia zmian
 
+## Atomowa pojemność — 4 grudnia 2026
+
+- Dodano transakcyjne miejsca projektów 300/200/100, świeże limity właściciela, rezerwację creating i endpoint capacity.
+- Uzgodniono domyślne wartości dla nowych instalacji i wspólną PostgreSQL blokadę pojemności kont dla school-email i Microsoft.
+- Dodano testy PostgreSQL z konkurencyjnymi pulami oraz rejestracją dwóch kont na jedno miejsce; istniejące obrazy i prawa nie są zmieniane.
+
 ## Integracja budżetu i intent — 4 grudnia 2026
 
 - Połączono controller z ograniczonym guard PostgreSQL i adapterem ledger dla operacji kontenerów. Token nie znika po anulowaniu i jest zwalniany po potwierdzeniu stopu.

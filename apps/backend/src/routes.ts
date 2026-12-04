@@ -9,7 +9,7 @@ import {verifyPassword} from './passwords.js';
 import {owned,ownedForManagement,admin,fail,authenticatedUser} from './auth.js';
 import {slug,packages,safePath,allowedOrigin,projectTerminalOptions} from './security.js';
 import {storage} from './storage.js';
-import {allocateProjectStorage,minimumProjectStorageMb} from './storageQuota.js';
+import {reserveProject,readProjectCapacity} from './projectCapacity.js';
 import {config,net2FtpEnabled} from './config.js';
 import {docker,cname,inspect,exclusive,createRuntime,removeRuntime,reloadProxy,runningSlot,setupSftp,stopSftp} from './runtime.js';
 import {removeProjectRuntime,rollbackProvision} from './projectProvisioning.js';
@@ -37,6 +37,8 @@ async function removeProjectData(p:any){
  await storage({op:'archive',id:p.id,archive_owner:p.user_id,archive_limit_mb:config.USER_STORAGE_MB});await db.delete(projects).where(eq(projects.id,p.id));
 }
 export async function routes(app:FastifyInstance){
+ const projectCapacityLimits={total:config.MAX_TOTAL_PROJECTS,static:config.MAX_STATIC_PROJECTS,php:config.MAX_PHP_PROJECTS};
+ app.get('/api/capacity',async()=>readProjectCapacity(sql,projectCapacityLimits));
  const memberStore:ProjectMemberStore={
   findProject:async id=>{const [p]=await db.select({id:projects.id,user_id:projects.user_id}).from(projects).where(eq(projects.id,id)).limit(1);return p??null;},
   listMembers:async projectId=>db.select({project_id:project_members.project_id,user_id:users.id,username:users.username,permissions:project_members.permissions,created_at:project_members.created_at}).from(project_members).innerJoin(users,eq(project_members.user_id,users.id)).where(eq(project_members.project_id,projectId)),
@@ -114,14 +116,9 @@ export async function routes(app:FastifyInstance){
  app.post('/api/projects',async(req:any,reply)=>exclusive(async()=>{
   const input=z.object({name:z.string().min(1).max(60),slug,runtime:z.enum(['static','php']),execution_mode:z.unknown().optional()}).parse(req.body);
   const {execution_mode:modeInput,...b}=input;const execution_mode=normalizeExecutionMode(b.runtime,modeInput);
-  const [{count,allocated}]=await sql`select count(*)::int as count,coalesce(sum(storage_mb),0)::int as allocated from projects where user_id=${req.user.id}`;
-  if(count>=req.user.max_projects)throw fail(409,'Project quota reached');
-  const projectStorage=allocateProjectStorage({quotaMb:config.USER_STORAGE_MB,projectCapMb:config.PROJECT_STORAGE_MB,maxProjects:req.user.max_projects,projectCount:count,allocatedMb:allocated});
-  if(projectStorage<minimumProjectStorageMb)throw fail(409,'Account storage quota reached');
-  const p={id:randomUUID(),user_id:req.user.id,...b,execution_mode,status:'creating',memory_mb:config.PROJECT_MEMORY_MB,storage_mb:projectStorage};
-  await withProjectContainer(p,()=>runningSlot());
-  await db.insert(projects).values(p);
+  const p=await reserveProject(sql,{ownerId:req.user.id,name:b.name,slug:b.slug,runtime:b.runtime,executionMode:execution_mode,memoryMb:config.PROJECT_MEMORY_MB,userStorageMb:config.USER_STORAGE_MB,projectStorageMb:config.PROJECT_STORAGE_MB},projectCapacityLimits);
   try{
+   await withProjectContainer(p,()=>runningSlot());
    await storage({op:'allocate',id:p.id,size:p.storage_mb});
    await storage({op:'write',id:p.id,path:b.runtime==='php'?'index.php':'index.html',content:b.runtime==='php'?'<?php echo "Zawertun Host works!"; ?>':'<!doctype html><title>Zawertun Host</title><h1>Zawertun Host works!</h1>'});
    await withProjectContainer(p,()=>createRuntime(p));

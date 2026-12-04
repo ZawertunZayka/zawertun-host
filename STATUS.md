@@ -2,6 +2,13 @@
 
 Stan prac na 4 grudnia 2026, gałąź `rust-core` oparta na `production-ready`.
 
+## Atomowa pojemność — 4 grudnia 2026
+
+- Tworzenie rezerwuje rekord creating pod PostgreSQL advisory lock wraz z limitami total/static/PHP, świeżym max_projects właściciela, blokadą konta i alokacją dysku. Wszystkie statusy zajmują miejsce do faktycznego usunięcia. `/api/capacity` zwraca dostępność logiczną.
+- Nowe domyślne wartości są zgodne w backendzie, przykładzie .env i brokerze/Compose: 300 kont, 300/200/100 miejsc, jeden projekt nowego konta, 30 aktywnych i 500MiB. Istniejące środowisko, max_projects i obrazy nie są migrowane. School-email i Entra używają tej samej blokady pojemności kont.
+- Test realnego PostgreSQL z dwoma pulami potwierdził 12 prób przy dwóch miejscach →2 przyjęte; sprawdzono również limity konta, dysk, blokady, statusy i retry. Wyniki: docs/test-results/project-capacity-2026-12-04.md.
+- Pełne300 kwot po500MiB nie mieszczą się w istniejącym twardym budżecie120GiB. Nie zwiększono go bez odbioru. System wniosków i administracja rezerwacjami pozostają nieukończone.
+
 ## Integracja intent i budżetu — 4 grudnia 2026
 
 - Nowy cel: 300 kont, 200 statycznych i 100 PHP, do 30 aktywnych PHP z obniżeniem według budżetu. Nie potwierdzono pojemności całego stosu. Zależności i ograniczenia są w ARCHITECTURE.md; nie tworzymy pustych crate ani mikroserwisów dla każdej nazwy modułu.

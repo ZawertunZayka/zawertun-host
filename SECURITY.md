@@ -43,3 +43,7 @@ Kandydat statycznego odczytu nie implementuje autoryzacji ani innych operacji br
 Guard PostgreSQL nie jest serwerem uwierzytelniania: backend musi ustalić rzeczywistego owner i uprawnienia aktora. Guard odmawia na DB failure, drift, timeout, ręczny stop lub blokadę konta, ale odczyt nie blokuje późniejszej zmiany w innej transakcji. Pełny supervisor musi skoordynować durable commands z Dockerem i odłączyć wszystkich starych mutatorów.
 
 Resource adapter wymaga kompletnego zweryfikowanego inventory i zgodności profili z rzeczywistymi limitami kontenerów. Token jest zachowywany po niepewnym błędzie/anulowaniu; nie wolno zwolnić go na podstawie timeoutu. Reconcile wymaga niezależnego upewnienia się, że operacja demona się zakończyła, nie tylko że zakończył się future klienta. Wyczerpanie metryk/budżetu nie uruchamia kontenera. Moduły nie są wystawione tenantom ani włączone w executable.
+
+## Miejsca i konta — 4 grudnia 2026
+
+Projekt otrzymuje rekord creating w transakcji pod wspólną blokadą pojemności przed operacjami uprzywilejowanymi. Provisioning jest poza transakcją; nieudany cleanup zachowuje rekord i miejsce do zweryfikowanego usunięcia zasobów. Sprawdzenie owner/quota nie korzysta ze starej kopii sesji. Zarówno school-email, jak i Entra serializują count+insert kont przez wspólny PostgreSQL lock. Przyszłe API restore/zmiany typu i zatwierdzenia wniosku muszą uczestniczyć w tym samym protokole; zwykła kontrola w frontendzie nie stanowi limitu.

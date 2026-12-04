@@ -23,10 +23,12 @@ export function runtimeLimits(env=process.env){
  return {
   memoryMb:integer(env.PROJECT_MEMORY_MB,128,32,4096),cpu,
   pids:integer(env.PROJECT_PIDS,64,8,512),
-  running:integer(env.MAX_RUNNING,60,1,300),
+  running:integer(env.MAX_RUNNING,30,1,300),
   net2ftp:integer(env.NET2FTP_MAX_RUNNING,4,1,90),
   hostMemoryReserveMb:integer(env.HOST_MEMORY_RESERVE_MB,3072,512,1048576),
-  projects:Math.max(1,integer(env.MAX_USERS,30,1,10000)*integer(env.MAX_PROJECTS,12,0,100)),
+  projects:Math.max(1,env.MAX_TOTAL_PROJECTS===undefined
+   ? integer(env.MAX_USERS,300,1,10000)*integer(env.MAX_PROJECTS,1,0,100)
+   : integer(env.MAX_TOTAL_PROJECTS,300,0,10000)),
   sftpNetwork,
  };
 }

@@ -44,3 +44,7 @@ Nowa opcjonalna tabela intents jest addytywna. Wycofanie niewłączonego ekspery
 5. Porównanie storage/HDD, pełne backup/restore, testy mieszane 200+100, 60 min i soak w izolacji 4 CPU/13 GiB.
 
 Raporty z tmpfs i innego procesora są pomiarami komponentów. Nie stanowią potwierdzenia pojemności całej platformy, HDD lub 99,9% skuteczności.
+
+## Wykonane limity logiczne
+
+Nowy projekt rezerwuje miejsce przez PostgreSQL advisory lock i transakcję tworzącą rekord creating. Domyślne 300/200/100 są niezależne od kwoty właściciela. Wszystkie statusy są liczone. Runtime broker respektuje MAX_TOTAL_PROJECTS, a bez tej zmiennej zachowuje zgodność z dawnym iloczynem MAX_USERS×MAX_PROJECTS. Nowy szablon używa300 kont,1 projekt,30 aktywnych i500MiB; jawnych istniejących wartości nie zmieniamy. Bramka tworzenia nie zastępuje fizycznej alokacji: budżet120GiB nie pokrywa146,5GiB dla300×500MiB i jest nadal warunkiem odbioru. Wnioski oraz bezpieczne zmiany globalnych limitów w UI wymagają kolejnego etapu.

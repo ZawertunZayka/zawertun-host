@@ -84,10 +84,11 @@ services:
       PROJECT_MEMORY_MB: ${PROJECT_MEMORY_MB:-128}
       PROJECT_CPU: ${PROJECT_CPU:-0.25}
       PROJECT_PIDS: ${PROJECT_PIDS:-64}
-      MAX_RUNNING: ${MAX_RUNNING:-60}
+      MAX_RUNNING: ${MAX_RUNNING:-30}
       NET2FTP_MAX_RUNNING: ${NET2FTP_MAX_RUNNING:-4}
-      MAX_USERS: ${MAX_USERS:-30}
-      MAX_PROJECTS: ${MAX_PROJECTS:-12}
+      MAX_USERS: ${MAX_USERS:-300}
+      MAX_PROJECTS: ${MAX_PROJECTS:-1}
+      MAX_TOTAL_PROJECTS: ${MAX_TOTAL_PROJECTS:-300}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - runtime_socket:/run/zawertun-runtime

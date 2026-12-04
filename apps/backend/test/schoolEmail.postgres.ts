@@ -7,6 +7,7 @@ import argon2 from 'argon2';
 import {auth,hashToken} from '../src/auth.js';
 import {migrate,sql} from '../src/db.js';
 import {CURRENT_TERMS_VERSION} from '../src/terms.js';
+import {config} from '../src/config.js';
 
 test('school email mode requires fresh verification and preserves legacy ownership',async()=>{
  assert.equal(process.env.ZAWERTUN_DISPOSABLE_TEST_DB,'true');
@@ -56,6 +57,37 @@ test('school email mode requires fresh verification and preserves legacy ownersh
   assert.equal((await post('login',{identifier:'new_'+suffix,password})).statusCode,403);
   assert.equal((await post('verify-email',{token:delivered.get(createdEmail)})).statusCode,200);
   assert.equal((await post('login',{identifier:'new_'+suffix,password})).statusCode,200);
+  // Keep the shared Microsoft/email capacity lock held while two registration
+  // requests finish hashing. Both must wait on PostgreSQL, proving the guard
+  // is cross-process rather than the old in-memory exclusive queue.
+  const savedMaxUsers=config.MAX_USERS;
+  const [{count:before}]=await sql`select count(*)::int as count from users`;
+  config.MAX_USERS=before+1;
+  let first:Promise<any>|undefined,second:Promise<any>|undefined;
+  try{
+   await sql.begin(async tx=>{
+    await tx`select pg_advisory_xact_lock(1539869213)`;
+    const body=(tag:string)=>({username:tag+'_'+suffix,email:tag+'_'+email,password,termsAccepted:true,termsVersion:CURRENT_TERMS_VERSION});
+    first=Promise.resolve(post('register',body('racea')));
+    second=Promise.resolve(post('register',body('raceb')));
+    const deadline=Date.now()+5000;
+    let waiting=0;
+    while(Date.now()<deadline){
+     const [row]=await sql`select count(*)::int as count from pg_locks where locktype='advisory' and classid=0::oid and objid=1539869213::oid and not granted and database=(select oid from pg_database where datname=current_database())`;
+     waiting=row.count;
+     if(waiting>=2)break;
+     await new Promise(resolve=>setTimeout(resolve,10));
+    }
+    assert.equal(waiting,2,'both requests must wait on the same PostgreSQL account-capacity lock');
+   });
+   const results=await Promise.all([first!,second!]);
+   assert.deepEqual(results.map(r=>r.statusCode).sort(),[201,409]);
+   const [{count:after}]=await sql`select count(*)::int as count from users`;
+   assert.equal(after,before+1,'parallel registrations must not exceed the final free account slot');
+  }finally{
+   await Promise.allSettled([first,second].filter((p):p is Promise<any>=>!!p));
+   config.MAX_USERS=savedMaxUsers;
+  }
  }finally{
   await app.close();
   await sql.end();

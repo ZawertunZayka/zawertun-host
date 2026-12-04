@@ -16,12 +16,15 @@ const limits={memoryMb:128,cpu:0.25,pids:64,running:60,net2ftp:4,projects:360,
  hostMemoryReserveMb:2048,sftpNetwork:'zawertun-egress'};
 
 test('runtime configuration rejects invalid resource limits and unexpected SFTP networks',()=>{
- assert.deepEqual(runtimeLimits({}),{...limits,hostMemoryReserveMb:3072});
+ assert.deepEqual(runtimeLimits({}),{...limits,running:30,projects:300,hostMemoryReserveMb:3072});
+ assert.equal(runtimeLimits({MAX_USERS:'30',MAX_PROJECTS:'12'}).projects,360);
+ assert.equal(runtimeLimits({MAX_TOTAL_PROJECTS:'300',MAX_USERS:'30',MAX_PROJECTS:'12'}).projects,300);
+ assert.equal(runtimeLimits({MAX_RUNNING:'60'}).running,60);
  assert.equal(runtimeLimits({ZAWERTUN_NATIVE_SFTP_NETWORK:'zawertun-sftp'}).sftpNetwork,'zawertun-sftp');
  for(const [name,values] of Object.entries({
   PROJECT_MEMORY_MB:['0','4097','Infinity'],PROJECT_CPU:['0','4.1','NaN'],
   PROJECT_PIDS:['-1','513','1.5'],MAX_RUNNING:['0','301'],NET2FTP_MAX_RUNNING:['0','91'],
-  HOST_MEMORY_RESERVE_MB:['0','511','NaN'],MAX_USERS:['0','10001'],MAX_PROJECTS:['-1','101'],
+  HOST_MEMORY_RESERVE_MB:['0','511','NaN'],MAX_USERS:['0','10001'],MAX_PROJECTS:['-1','101'],MAX_TOTAL_PROJECTS:['-1','10001'],
   ZAWERTUN_NATIVE_SFTP_NETWORK:['','host','zawertun-sfpt'],
  }))for(const value of values)assert.throws(()=>runtimeLimits({[name]:value}),Error,`${name}=${value}`);
 });

@@ -132,7 +132,7 @@ jobs:
     timeout-minutes: 10
     strategy:
       matrix:
-        fixture: [accountSecurity, microsoftAuth, schoolEmail, support, retiredMessenger, publicApi, net2ftpGate]
+        fixture: [accountSecurity, microsoftAuth, schoolEmail, support, retiredMessenger, publicApi, net2ftpGate, projectCapacity]
     services:
       postgres:
         image: postgres:17-alpine

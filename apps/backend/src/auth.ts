@@ -9,7 +9,6 @@ import {config,microsoftConfig} from './config.js';
 import {isSchoolEmail,schoolDomain,microsoftCallbackPath} from './schoolAuthConfig.js';
 import {registerMicrosoftAuth,type IdentityProvider} from './microsoftAuth.js';
 import {accountUsername,allowedOrigin,loginIdentifier} from './security.js';
-import {exclusive} from './runtime.js';
 import {isUserBlocked} from './accountAccess.js';
 import {recordFailedLogin} from './securityEventStore.js';
 import {resolveProjectAccess} from './projectAccessPolicy.js';
@@ -88,9 +87,16 @@ export async function auth(app:FastifyInstance,microsoftProvider?:IdentityProvid
   if(!isSchoolEmail(body.email))throw fail(400,'SCHOOL_EMAIL_REQUIRED');
   if(!verificationEmailConfigured())throw fail(503,'EMAIL_VERIFICATION_UNAVAILABLE');
   const userId=randomUUID();
-  await exclusive(async()=>{const [{count}]=await sql`select count(*)::int as count from users`;if(count>=config.MAX_USERS)throw fail(409,'Registration capacity reached');
-   const password_hash=await hashPassword(body.password);
-   await db.insert(users).values({id:userId,username:body.username,email:body.email,password_hash,email_verified:false,terms_version:CURRENT_TERMS_VERSION,terms_accepted_at:new Date(),max_projects:config.MAX_PROJECTS});});
+  // Hash before entering the shared account-capacity transaction. Microsoft
+  // and email admission must serialize across processes, not just this backend.
+  const password_hash=await hashPassword(body.password);
+  await sql.begin(async tx=>{
+   await tx`select pg_advisory_xact_lock(1539869213)`;
+   const [{count}]=await tx`select count(*)::int as count from users`;
+   if(count>=config.MAX_USERS)throw fail(409,'Registration capacity reached');
+   await tx`insert into users(id,username,email,password_hash,email_verified,terms_version,terms_accepted_at,max_projects)
+    values(${userId},${body.username},${body.email},${password_hash},false,${CURRENT_TERMS_VERSION},now(),${config.MAX_PROJECTS})`;
+  });
   await audit(userId,`terms.accepted:${CURRENT_TERMS_VERSION}`);
   try{await sendEmailVerification({id:userId,email:body.email,username:body.username},verificationSender);}
   catch{app.log.warn('Verification email delivery failed');throw fail(503,'EMAIL_DELIVERY_FAILED');}
