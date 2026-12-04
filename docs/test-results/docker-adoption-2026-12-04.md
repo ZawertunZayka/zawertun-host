@@ -13,3 +13,9 @@ Harness: scripts/test-runtime-docker.sh. It refuses inherited remote Docker cont
 Not covered: complete managed inventory/companion accounting, multi-user isolation, external host/infrastructure packet denial, loop/ext4 quota enforcement, RHEL SELinux Enforcing, fault recovery/sole-writer handoff, load300/soak/backup restore. Inspect validation remains insufficient as kernel or topology attestation on a production host.
 
 Pierwszy realny CI run47248660709: PHPHTTP/kernel UID/AppArmor/seccomp/cgroups passed, Rust odrzucił Isolation. Przyczyną jest wymaganie jawnego OomKillDisable=false zamiast obsługi null/unset na cgroups v2; opcja nie jest tam wspierana. Walidator odrzuca true, akceptuje unset/default; limity memory/swap i test kernela pozostają obowiązkowe. Dodano regresję i ograniczoną diagnostykę tego pola. Źródło: https://docs.docker.com/engine/containers/runmetrics/ . Dalszy realny test pozostaje wymagany; nie wyłączono joba.
+
+## Confirmed execution
+
+[CI47308200984](https://github.com/ZawertunZayka/zawertun-host/actions/runs/47308200984) and its paired run47308215285 both completed successfully at commit48582c0. The real Docker job144956505799 passed its explicitly enabled test: actual running/stopped/restarted PHP configuration, pinned-ID Bollard stop/start and exact active/detached network membership. HTTP and kernel UID/GID1000, AppArmor/no-new-privileges/seccomp and effective cgroups v2 limits were verified before and after the Rust test. The daemon reported OomKillDisable=None. No stopped-network normalization exception was necessary.
+
+This closes the initial real-daemon configuration compatibility regression for the tested Ubuntu24.04 CI environment only. It does not enable the manager on production, prove full inventory/recovery or establish300-site capacity.
