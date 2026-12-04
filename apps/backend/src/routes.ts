@@ -19,6 +19,7 @@ import {applyStaticProjectAction,hasProjectContainer,projectStatus,requireProjec
 import {serveStaticProjectFile} from './staticDelivery.js';
 import {createStaticFileTransport,readStaticDeliveryMode} from './staticTransport.js';
 import {registerProjectMembersApi,type ProjectMemberStore} from './projectMembersApi.js';
+import {registerProjectRequestsApi} from './projectRequestsApi.js';
 import {registerSupportWebApi} from './supportWebApi.js';
 import {visibleProjectAccess} from './projectAccessPolicy.js';
 import {enforceTerminalProjectAccess} from './terminalAccess.js';
@@ -39,6 +40,7 @@ async function removeProjectData(p:any){
 }
 export async function routes(app:FastifyInstance){
  const projectCapacityLimits={total:config.MAX_TOTAL_PROJECTS,static:config.MAX_STATIC_PROJECTS,php:config.MAX_PHP_PROJECTS};
+ registerProjectRequestsApi(app,sql,{limits:projectCapacityLimits,userStorageMb:config.USER_STORAGE_MB,projectStorageMb:config.PROJECT_STORAGE_MB});
  app.get('/api/capacity',async()=>readProjectCapacity(sql,projectCapacityLimits));
  const memberStore:ProjectMemberStore={
   findProject:async id=>{const [p]=await db.select({id:projects.id,user_id:projects.user_id}).from(projects).where(eq(projects.id,id)).limit(1);return p??null;},
@@ -116,9 +118,10 @@ export async function routes(app:FastifyInstance){
   reply.clearCookie('__Host-zh',{path:'/',secure:true,httpOnly:true,sameSite:'strict'});return {ok:true};
  }));
  app.post('/api/projects',async(req:any,reply)=>exclusive(async()=>{
-  const input=z.object({name:z.string().min(1).max(60),slug,runtime:z.enum(['static','php']),execution_mode:z.unknown().optional()}).parse(req.body);
-  const {execution_mode:modeInput,...b}=input;const execution_mode=normalizeExecutionMode(b.runtime,modeInput);
-  const p=await reserveProject(sql,{ownerId:req.user.id,name:b.name,slug:b.slug,runtime:b.runtime,executionMode:execution_mode,memoryMb:config.PROJECT_MEMORY_MB,userStorageMb:config.USER_STORAGE_MB,projectStorageMb:config.PROJECT_STORAGE_MB},projectCapacityLimits);
+  const input=z.object({name:z.string().min(1).max(60),slug,runtime:z.enum(['static','php']),execution_mode:z.unknown().optional(),capacity_request_id:z.uuid().optional()}).parse(req.body);
+  const {execution_mode:modeInput,capacity_request_id,...b}=input;const execution_mode=normalizeExecutionMode(b.runtime,modeInput);
+  const p=await reserveProject(sql,{ownerId:req.user.id,name:b.name,slug:b.slug,runtime:b.runtime,executionMode:execution_mode,memoryMb:config.PROJECT_MEMORY_MB,userStorageMb:config.USER_STORAGE_MB,projectStorageMb:config.PROJECT_STORAGE_MB,capacityRequestId:capacity_request_id},projectCapacityLimits);
+  if(p.reservation_replay){const {reservation_replay,...result}=p;reply.code(200);return result;}
   try{
    await withProjectContainer(p,()=>runningSlot());
    await storage({op:'allocate',id:p.id,size:p.storage_mb});

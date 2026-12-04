@@ -1,5 +1,8 @@
 import {eq,inArray} from 'drizzle-orm';
-import {db} from './db.js';
+import {db,sql} from './db.js';
+import {config} from './config.js';
+import {ProjectRequestStore} from './projectRequests.js';
+import {physicalCapacitySnapshot} from './projectRequestCore.js';
 import {projects} from './schema.js';
 import {storage} from './storage.js';
 import {hasProjectContainer} from './projectLifecycle.js';
@@ -23,7 +26,8 @@ export async function rollbackProvision(project:{id:string;execution_mode:string
  await db.update(projects).set({status:'provision_failed'}).where(eq(projects.id,project.id));
  if(hasProjectContainer(project))await removeProjectRuntime(project.id);
  await storage({op:'discard',id:project.id});
- await db.delete(projects).where(eq(projects.id,project.id));
+ const physical=physicalCapacitySnapshot(await storage({op:'host-usage'}).catch(()=>null));
+ await new ProjectRequestStore(sql,{limits:{total:config.MAX_TOTAL_PROJECTS,static:config.MAX_STATIC_PROJECTS,php:config.MAX_PHP_PROJECTS},userStorageMb:config.USER_STORAGE_MB,projectStorageMb:config.PROJECT_STORAGE_MB}).finalizeFailedProvision(project.id,physical);
 }
 
 export function recoverProvisioning(onFailure:(projectId:string)=>void){

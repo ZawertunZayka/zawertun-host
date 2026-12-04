@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import postgres from 'postgres';
+import {projectRequestMigration} from '../src/projectRequestSchema.js';
 import {reserveProject,readProjectCapacity,type ProjectReservationInput} from '../src/projectCapacity.js';
 
 test('project slots, fresh owner quota and disk allocation are reserved atomically across independent pools',async()=>{
@@ -16,6 +17,7 @@ test('project slots, fresh owner quota and disk allocation are reserved atomical
  try{
   await admin`create schema ${admin(schema)}`;
   await first.unsafe(`CREATE TABLE users(id uuid PRIMARY KEY,max_projects integer NOT NULL,disabled boolean NOT NULL DEFAULT false,banned boolean NOT NULL DEFAULT false,banned_until timestamptz); CREATE TABLE projects(id uuid PRIMARY KEY,user_id uuid NOT NULL REFERENCES users(id),name text NOT NULL,slug text UNIQUE NOT NULL,runtime text NOT NULL,execution_mode text NOT NULL,status text NOT NULL,memory_mb integer NOT NULL,storage_mb integer NOT NULL);`);
+  await first.unsafe(projectRequestMigration);
   await first`insert into users(id,max_projects) values(${owner},10),(${other},10)`;
   const attempts=await Promise.allSettled(Array.from({length:12},(_,i)=>reserveProject(i%2?first:second,input('static'),limits)));
   assert.equal(attempts.filter(x=>x.status==='fulfilled').length,2,'global type limit must hold across independent connection pools');
