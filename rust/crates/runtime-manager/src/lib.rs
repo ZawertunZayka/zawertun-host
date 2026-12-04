@@ -7,6 +7,7 @@
 pub mod budget;
 pub mod control;
 pub mod intent;
+pub mod inventory;
 pub mod writer_lock;
 
 use std::{sync::Arc, time::Duration};

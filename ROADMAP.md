@@ -1,5 +1,11 @@
 # Plan wydania ZSTI Host v1.0
 
+## Docker resource profiles — 4 grudnia 2026
+
+Dodano czysty verifier resource profile: exact project/owner/name/labels, immutable 64-hex container ID, rzeczywiste dodatnie Memory/NanoCpus/PidsLimit poniżej zaufanych ceilings, swap równy RAM oraz jednoznaczny stan. MilliCPU jest zaokrąglane w górę bez overflow. Stare projekty nie otrzymują milcząco nowych defaults; inventory musi używać faktycznych limitów.
+
+To nie jest pełny security inventory ani aktywny writer. Nadal wymagane są sprawdzenia mountów, sieci, capabilities/seccomp, efektywnych cgroups, restart policy, kompletności listy oraz wyłączny handoff. Obecne BollardOperations nadal używa nazw: przed aktywacją musi przejść na zweryfikowany immutable ID. Nie włączono nowego runtime i nie zmieniono serwera.
+
 ## Scheduler waiter admission — 4 grudnia 2026
 
 - [x] Osobne limity callerów globalnie/per projekt przed await, telemetry i regresje anulowania bez zwalniania przyjętej pracy.

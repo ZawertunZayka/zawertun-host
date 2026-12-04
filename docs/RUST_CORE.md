@@ -1,5 +1,13 @@
 # Rust core — etap eksperymentalny
 
+## Docker resource profiles — 4 grudnia 2026
+
+Dodano czysty verifier resource profile: exact project/owner/name/labels, immutable 64-hex container ID, rzeczywiste dodatnie Memory/NanoCpus/PidsLimit poniżej zaufanych ceilings, swap równy RAM oraz jednoznaczny stan. MilliCPU jest zaokrąglane w górę bez overflow. Stare projekty nie otrzymują milcząco nowych defaults; inventory musi używać faktycznych limitów.
+
+To nie jest pełny security inventory ani aktywny writer. Nadal wymagane są sprawdzenia mountów, sieci, capabilities/seccomp, efektywnych cgroups, restart policy, kompletności listy oraz wyłączny handoff. Obecne BollardOperations nadal używa nazw: przed aktywacją musi przejść na zweryfikowany immutable ID. Nie włączono nowego runtime i nie zmieniono serwera.
+
+Weryfikacja: 6 testów resource profile, pełne `cargo test --locked --workspace`, `cargo fmt --all --check` i workspace Clippy z `-D warnings` przeszły. Testy są syntetycznymi odpowiedziami Docker inspect, nie pomiarem rzeczywistych kontenerów. CI poprawki frontend `78b609e`: run47244783549 zakończony success, w tym browser-interface oraz oba audyty npm.
+
 ## Korekta po CI — 4 grudnia 2026
 
 CI `47242869771` ujawnił nową advisory GHSA-hrxw-jjj6-2g2j obejmującą także DOMPurify 3.4.18. Poprzedni wynik audytu był pomiarem w czasie, nie gwarancją braku późniejszych advisories. Sanitizer zaktualizowano do 3.5.1, a Vite do 7.3.8; verifier nadal odrzuca stare prebuilt Monaco i sprawdza emitted ESM. Naprawiono synchronizację testu przełączania modeli edytora. Pełny npm audit: 0 findings; production build i verifier przeszły. Nie wyłączono testów ani progów audytu.
