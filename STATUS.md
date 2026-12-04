@@ -204,3 +204,5 @@ Testowy PostgreSQL działał w tymczasowym katalogu i na prywatnym Unix-sokecie.
 Nie sprawdzono jeszcze rzeczywistego adresu klienta i anty-spoofingu przez Cloudflare Tunnel. DNS i domena pozostały bez zmian; tunel jest wyłączony. Konto utworzone wyłącznie przez Entra nie ma jeszcze samoobsługowego usunięcia z ponownym uwierzytelnieniem Microsoft; do czasu wdrożenia wymaga audytowanej obsługi administracyjnej.
 
 Projekt nie jest jeszcze gotowy do publicznego uruchomienia i wymaga dalszego odbioru P0/P1 z `ROADMAP.md`.
+
+Pierwszy realny CI run47248660709: PHPHTTP/kernel UID/AppArmor/seccomp/cgroups passed, Rust odrzucił Isolation. Przyczyną jest wymaganie jawnego OomKillDisable=false zamiast obsługi null/unset na cgroups v2; opcja nie jest tam wspierana. Walidator odrzuca true, akceptuje unset/default; limity memory/swap i test kernela pozostają obowiązkowe. Dodano regresję i ograniczoną diagnostykę tego pola. Źródło: https://docs.docker.com/engine/containers/runmetrics/ . Dalszy realny test pozostaje wymagany; nie wyłączono joba.

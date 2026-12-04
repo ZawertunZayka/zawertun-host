@@ -500,3 +500,17 @@ fn rejects_oom_protection_and_realtime_cpu_privileges() {
         );
     }
 }
+
+#[test]
+fn accepts_unset_oom_disable_from_cgroups_v2_but_never_enabled() {
+    for value in [Value::Null, json!(false)] {
+        let mut input = fixture();
+        input["HostConfig"]["OomKillDisable"] = value;
+        assert!(verify_php_configuration(&decode(input), project(), owner(), &policy()).is_ok());
+    }
+    rejects(
+        "/HostConfig/OomKillDisable",
+        json!(true),
+        PhpProfileError::Isolation,
+    );
+}

@@ -52,7 +52,7 @@ raw=json.load(sys.stdin)
 host=raw.get("HostConfig") or {}
 fields=("ReadonlyRootfs","Privileged","CapAdd","CapDrop","SecurityOpt","Binds","Mounts","Tmpfs",
         "PidMode","IpcMode","UtsMode","UsernsMode","CgroupnsMode","MaskedPaths","ReadonlyPaths",
-        "Runtime","RestartPolicy","LogConfig","Memory","MemorySwap","NanoCpus","PidsLimit")
+        "Runtime","OomKillDisable","OomScoreAdj","CpuRealtimePeriod","CpuRealtimeRuntime","RestartPolicy","LogConfig","Memory","MemorySwap","NanoCpus","PidsLimit")
 config=raw.get("Config") or {}
 state=raw.get("State") or {}
 networks=(raw.get("NetworkSettings") or {}).get("Networks") or {}

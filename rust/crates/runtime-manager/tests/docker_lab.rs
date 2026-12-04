@@ -57,6 +57,13 @@ async fn real_php_configuration_network_and_pinned_stop_start() {
         Some("php-adoption-v1"),
         "refusing mutation of a container outside the disposable lab"
     );
+    eprintln!(
+        "Docker inspect OomKillDisable={:?}",
+        inspected
+            .host_config
+            .as_ref()
+            .and_then(|h| h.oom_kill_disable)
+    );
     let profile = verify_php_configuration(&inspected, project, owner, &policy)
         .unwrap_or_else(|error| panic!("real running PHP configuration rejected: {error:?}"));
     assert!(profile.project.running);

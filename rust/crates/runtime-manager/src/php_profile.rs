@@ -139,7 +139,9 @@ pub fn verify_php_configuration(
         || config.working_dir.as_deref() != Some("/var/www/html")
         || host.readonly_rootfs != Some(true)
         || host.privileged != Some(false)
-        || host.oom_kill_disable != Some(false)
+        // Docker reports this unsupported cgroups-v2 flag as null/unset.
+        // Unset uses the daemon default (OOM killer enabled); never allow true.
+        || host.oom_kill_disable == Some(true)
         || host.cap_drop.as_deref() != Some(&["ALL".to_owned()][..])
         || !empty(&host.cap_add)
         || host.security_opt.as_deref() != Some(&["no-new-privileges:true".to_owned()][..])
