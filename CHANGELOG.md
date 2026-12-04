@@ -1,5 +1,11 @@
 # Historia zmian
 
+## Disposable Docker CI — 4 grudnia 2026
+
+Dodano job rust-docker-adoption na jednorazowym GitHub-hosted Ubuntu24.04. Buduje istniejący PHP image i sprawdza realny HTTP, UID/GID, AppArmor/no-new-privileges/seccomp oraz efektywne cgroups v2 RAM/swap/CPU/PIDs przed i po teście Rust stop/start. Test wymaga jawnego opt-in, przypiętych lab IDs i etykiet; poza tym środowiskiem skrypt odmawia pracy. Zwykłe cargo test pokazuje ten przypadek jako ignored; osobny CI job uruchamia go jawnie z --ignored.
+
+Lokalnie sprawdzono kompilację, Clippy, format, składnię bash i odmowę poza CI. Wynik rzeczywistego demona musi być odczytany z osobnego joba; nie utożsamiać go z syntetycznymi154 testami ani testem300 witryn/HDD. Nie zmieniano production.
+
 ## Idle supervisor — 4 grudnia 2026
 
 Opcjonalna biblioteka uruchamia pojedynczy bounded round-robin sweep; domyślnie32 wpisy co30s, próg idle600s, oczekiwanie stop do30s. Niedawne/manual-stopped/sleeping/unknown i projekty z HTTP/SFTP/terminal/background lease są pomijane bez Docker. Controller ponownie sprawdza aktywność przed mutacją. Missed ticks są pomijane; timeout/shutdown nie anuluje przyjętego stop ani nie zwalnia jego WriterLock/slotu/budżetu.10 regresji przechodzi; pełny workspace i CI opisuje raport docs/test-results/idle-supervisor-2026-12-04.md.

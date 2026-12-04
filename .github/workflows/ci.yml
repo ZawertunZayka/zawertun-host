@@ -7,6 +7,17 @@ permissions:
   contents: read
 
 jobs:
+  rust-docker-adoption:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tested Rust toolchain
+        run: rustup toolchain install 1.99.1 --profile minimal
+      - name: Real isolated PHP container and Rust adoption protocol
+        env:
+          ZAWERTUN_DISPOSABLE_DOCKER_TESTS: '1'
+        run: bash scripts/test-runtime-docker.sh
   rust-experiments:
     runs-on: ubuntu-latest
     timeout-minutes: 15
