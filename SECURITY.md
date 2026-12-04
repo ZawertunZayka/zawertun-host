@@ -1,5 +1,9 @@
 # Bezpieczeństwo ZSTI Host
 
+## Korekta po CI — 4 grudnia 2026
+
+CI `47242869771` ujawnił nową advisory GHSA-hrxw-jjj6-2g2j obejmującą także DOMPurify 3.4.18. Poprzedni wynik audytu był pomiarem w czasie, nie gwarancją braku późniejszych advisories. Sanitizer zaktualizowano do 3.5.1, a Vite do 7.3.8; verifier nadal odrzuca stare prebuilt Monaco i sprawdza emitted ESM. Naprawiono synchronizację testu przełączania modeli edytora. Pełny npm audit: 0 findings; production build i verifier przeszły. Nie wyłączono testów ani progów audytu.
+
 ZSTI Host uruchamia kod użytkowników, dlatego odbiór granic uprawnień jest warunkiem wydania. Lista aktywnych ustaleń i priorytetów znajduje się w `AUDIT.md` oraz `ROADMAP.md`.
 
 ## Zgłaszanie problemów

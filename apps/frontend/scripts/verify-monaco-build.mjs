@@ -17,11 +17,11 @@ assert.equal(await stat(join(dist,'vendor/monaco')).then(()=>true,()=>false),fal
 let patched=false;
 for(const path of files.filter(path=>path.endsWith('.js'))){
  const source=await readFile(path,'utf8');
- assert.ok(!source.includes('3.4.17'),`Vulnerable sanitizer version remains in ${path}`);
- patched ||= source.includes('3.4.18');
+ assert.ok(!source.includes('3.4.17')&&!source.includes('3.4.18'),`Vulnerable sanitizer version remains in ${path}`);
+ patched ||= source.includes('3.5.1');
 }
 assert.ok(patched,'The emitted JavaScript must contain the reviewed DOMPurify version');
 for(const name of ['editor','json','css','html','ts']){
  assert.ok(files.some(path=>new RegExp(`/${name}\\.worker-[^/]+\\.js$`).test(path)),`Missing ${name} worker output`);
 }
-console.log('Verified emitted Monaco ESM: DOMPurify 3.4.18, five local workers, no legacy AMD assets');
+console.log('Verified emitted Monaco ESM: DOMPurify 3.5.1, five local workers, no legacy AMD assets');

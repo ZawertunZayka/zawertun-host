@@ -78,12 +78,21 @@ try{
   console.log('PASS diagnostics '+name);
  }
  await page.locator('.explorer-file').filter({hasText:'style.css'}).click();
- await editor.focus();await page.keyboard.press('Control+End');await page.keyboard.press('Control+Space');
+ // Opening a new file awaits the API read and remounts Monaco. The previous
+ // file's input remains briefly available, so a global editor locator can send
+ // shortcuts to that stale model instead of the requested language.
+ const cssSurface=page.locator('.monaco-surface[aria-label="Edytor kodu: style.css"]');
+ await cssSurface.locator('.view-lines').filter({hasText:'a { dis'}).waitFor();
+ await cssSurface.locator('textarea.inputarea, .native-edit-context').focus();
+ await page.keyboard.press('Control+End');await page.keyboard.press('Control+Space');
  await page.locator('.suggest-widget.visible').waitFor();
  await page.locator('.suggest-widget.visible .monaco-list-row').filter({hasText:'display'}).first().waitFor();
  await page.keyboard.press('Escape');
  await page.locator('.explorer-file').filter({hasText:'index.html'}).click();
- await editor.focus();await page.keyboard.press('Control+A');await page.keyboard.insertText('<di');await page.keyboard.press('Control+Space');
+ const htmlSurface=page.locator('.monaco-surface[aria-label="Edytor kodu: index.html"]');
+ await htmlSurface.locator('.view-lines').filter({hasText:'<ul>'}).waitFor();
+ await htmlSurface.locator('textarea.inputarea, .native-edit-context').focus();
+ await page.keyboard.press('Control+A');await page.keyboard.insertText('<di');await page.keyboard.press('Control+Space');
  await page.locator('.suggest-widget.visible .monaco-list-row').filter({hasText:'div'}).first().waitFor();
  await page.keyboard.press('Escape');
  await page.locator('.explorer-file').filter({hasText:'index.php'}).click();

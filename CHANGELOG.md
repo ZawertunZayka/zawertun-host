@@ -1,5 +1,9 @@
 # Historia zmian
 
+## Korekta po CI — 4 grudnia 2026
+
+CI `47242869771` ujawnił nową advisory GHSA-hrxw-jjj6-2g2j obejmującą także DOMPurify 3.4.18. Poprzedni wynik audytu był pomiarem w czasie, nie gwarancją braku późniejszych advisories. Sanitizer zaktualizowano do 3.5.1, a Vite do 7.3.8; verifier nadal odrzuca stare prebuilt Monaco i sprawdza emitted ESM. Naprawiono synchronizację testu przełączania modeli edytora. Pełny npm audit: 0 findings; production build i verifier przeszły. Nie wyłączono testów ani progów audytu.
+
 ## Bounded waiters — 4 grudnia 2026
 
 - Ograniczono callerów oczekujących na start globalnie i per projekt, także duplikaty. Anulowanie nie zwalnia przyjętej pracy.

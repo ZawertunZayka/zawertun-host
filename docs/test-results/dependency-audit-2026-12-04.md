@@ -1,5 +1,11 @@
 # Zależności i rzeczywisty edytor — 4 grudnia 2026
 
+## Follow-up CI
+
+Run 47242869771 failed: the advisory database now reports GHSA-hrxw-jjj6-2g2j for DOMPurify <3.5.0, including the previous 3.4.18 patch. Updated to exactly 3.5.1 and Vite 7.3.8 (same-major development-tool security patch). `npm-frontend-after-2026-12-04.json` records a fresh **full** audit, including development packages; earlier JSON remains historical evidence. The build verifier rejects both old sanitizer versions. Source: https://github.com/advisories/GHSA-hrxw-jjj6-2g2j .
+
+The production browser failure was a file-switch race in the regression: focusing the still-mounted JSON input immediately after clicking CSS could send completion shortcuts to the wrong model. The regression now awaits the requested file surface and rendered content before focusing its input. Assertions for actual CSS/HTML completions remain.
+
 Zakres: nowe zmiany po0dcf7a9 na rust-core. Skan wersji zależności i test edytora, nie audyt obrazów/kernel ani test300 stron. Surowe wyniki JSON i graf Cargo są zapisane obok raportu.
 
 ## Frontend
