@@ -12,9 +12,9 @@ Alternatywną rejestrację szkolnym e-mailem operator udostępnia po uzgodnieniu
 
 ## Tworzenie i obsługa projektu
 
-Wybierz typ PHP albo stronę statyczną, nazwę oraz wolny poddomenowy identyfikator. PHP korzysta z osobnego kontenera. Lekki wariant statyczny udostępnia pliki bez kontenera i terminala. Dostępne narzędzia zależą od wybranego trybu.
+Wybierz typ PHP albo stronę statyczną, nazwę oraz wolny poddomenowy identyfikator. Nowe PHP korzysta z osobnego kontenera. Nowe strony statyczne udostępniają pliki bez kontenera i terminala. Istniejące projekty w dawnym trybie zachowują swoje narzędzia. Dostępne narzędzia zależą od wybranego trybu.
 
-Podgląd limitu dysku uwzględnia pozostały przydział konta, liczbę wolnych slotów i limit jednego projektu. Wartości domyślne to maksymalnie 12 projektów, 4 GiB na projekt i 50 GiB przydziału konta. Platforma ma dodatkowy wspólny budżet miejsca i uruchomień. Serwer sprawdza te limity ponownie przy każdej operacji. Pełny budżet może chwilowo uniemożliwić utworzenie lub uruchomienie kolejnego projektu.
+Podgląd limitu dysku uwzględnia pozostały przydział konta, liczbę wolnych slotów i limit jednego projektu. Domyślnie nowe konto otrzymuje jeden projekt i wspólną kwotę 500 MiB, z limitem jednego projektu 500 MiB. Operator może zachować wyższe indywidualne uprawnienia istniejących kont. Logiczne limity platformy to 200 stron statycznych i 100 PHP, razem 300; utworzenie zależy również od rzeczywistego wolnego dysku. Platforma ma dodatkowy wspólny budżet miejsca i uruchomień. Serwer sprawdza te limity ponownie przy każdej operacji. Pełny budżet może chwilowo uniemożliwić utworzenie lub uruchomienie kolejnego projektu.
 
 Plik startowy strony umieść jako `index.html` albo `index.php`. Menedżer plików pozwala tworzyć katalogi, edytować kod i przesyłać pliki. Pojedynczy przesyłany lub pobierany plik ma limit 20 MiB, a edytor kodu obsługuje pliki UTF-8 do 2 MiB. Rozpakowanie ZIP ma dodatkowo limit 1000 wpisów i 100 MiB łącznie po rozpakowaniu. Archiwum nie może zawierać ścieżek wychodzących poza projekt ani specjalnych plików. Przy dużej trwającej operacji poczekaj na jej zakończenie przed kolejną próbą przesyłania.
 

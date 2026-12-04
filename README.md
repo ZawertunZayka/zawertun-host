@@ -4,7 +4,7 @@ ZSTI Host rozwija Zawertun Host jako szkolny hosting PHP i stron statycznych dla
 
 Na żądanie operatora usunięto czat użytkowników i połączenia audio. Pomoc techniczna pozostaje dostępna. Aktualizacja zachowuje historyczne dane w istniejącej bazie.
 
-Gałąź `production-ready` zawiera prace przygotowawcze do 1.0. Wyniki odbioru i ograniczenia są opisane w [STATUS.md](STATUS.md), a priorytety w [ROADMAP.md](ROADMAP.md).
+Gałąź `rust-core` kontynuuje prace na bazie `production-ready`: eksperymentalne biblioteki Rust, conditional/Range Static Service i atomowe limity200/100. Docelowy profil to300 kont,200 statycznych i100 PHP z dynamicznym budżetem; nie został jeszcze potwierdzony pełnym testem. Nowa architektura i jej granice są w [ARCHITECTURE.md](ARCHITECTURE.md). Wyniki odbioru i ograniczenia są opisane w [STATUS.md](STATUS.md), a priorytety w [ROADMAP.md](ROADMAP.md).
 
 ## Konfiguracja i operacje
 

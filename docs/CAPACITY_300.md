@@ -1,12 +1,24 @@
-# Odbiór 300 stron PHP
+# Odbiór szkolnej pojemności 200 statycznych + 100 PHP
 
-Cel oznacza 300 jednocześnie uruchomionych projektów PHP, a nie tylko kont uczniowskich. Samo działanie kontenerów nie określa liczby jednoczesnych żądań ani czasu odpowiedzi. Wynik należy podawać razem z profilem ruchu i zmierzonym wykorzystaniem zasobów.
+## Aktualny cel — 4 grudnia 2026
 
-Zmiany w kodzie pozwalają ustawić `MAX_RUNNING` maksymalnie na 300, ale wartość domyślna pozostaje 60. Broker sprawdza pamięć każdego działającego kontenera i odmawia uruchomienia, gdy suma limitów narusza `HOST_MEMORY_RESERVE_MB`. Nie zmniejszać limitów pamięci kontenerów ani rezerwy hosta wyłącznie po to, aby przejść kontrolę: ustawienia PHP, rzeczywiste aplikacje i jednoczesne obciążenie muszą się w nich mieścić.
+300 kont i 300 umieszczonych stron: 200 statycznych bez własnych kontenerów, 100 PHP, z maksymalnie 30 aktywnymi PHP jako sufitem admission (mniej przy braku budżetu). Nie wymagamy 100 ani300 stale działających PHP. Nowe limity logiczne są transakcyjne; pełne PHP sleep/wake i inventory recovery nadal wymagają integracji. Szczegóły są w ARCHITECTURE.md i STATUS.md.
+
+30×128MiB to3,75GiB limitów RAM. Przy 0,25CPU suma kwot30 wynosi7,5CPU, więc4CPU wymagają świadomego współdzielenia; ledger nie gwarantuje30 aktywnych przy każdym obciążeniu. Nie zmieniano jego overcommit dla uzyskania liczby30.
+
+300×500MiB to146,5GiB, ponad obecnym fizycznym budżetem120GiB. Dopóki większy budżet nie zostanie odebrany z HDD/backup/restore, nie ma gwarancji przydzielenia300 pełnych kwot. Wspólna MariaDB nie zapewnia twardej kwoty100MiB per baza.
+
+Odbiór ma obejmować200+100, aktywność10/30/50 i klientów100/300, cold/warm cache,60min/soak, dysk, SFTP/terminal/bazy, awarię managera, reboot i pełne odtworzenie w izolacji4CPU/13GiB. Wymagane są RPS,p50/p95/p99 wszystkich odpowiedzi,503,błędy,OOM i zasoby. Wyniki komponentów/fixture nie potwierdzają tego celu.
+
+## Historyczny scenariusz 300 jednoczesnych PHP — 2 grudnia 2026
+
+Poniższy eksperyment dokumentuje wcześniejszy, zastąpiony cel i pozostaje celowo niewykonany. Nie jest obecnym profilem ani domyślną konfiguracją. Samo działanie kontenerów nie określa liczby jednoczesnych żądań ani czasu odpowiedzi.
+
+Zmiany w kodzie pozwalają ustawić `MAX_RUNNING` maksymalnie na 300, ale ówczesna wartość domyślna wynosiła60 (nowa wynosi30). Broker sprawdza pamięć każdego działającego kontenera i odmawia uruchomienia, gdy suma limitów narusza `HOST_MEMORY_RESERVE_MB`. Nie zmniejszać limitów pamięci kontenerów ani rezerwy hosta wyłącznie po to, aby przejść kontrolę: ustawienia PHP, rzeczywiste aplikacje i jednoczesne obciążenie muszą się w nich mieścić.
 
 Przy obecnym limicie 128 MiB na projekt, 300 projektów wymaga 37,5 GiB samych limitów kontenerów. Obecny host ma około 13 GiB RAM. Mniejszy limit procesu PHP może wywołać OOM lub błędy aplikacji, więc nie jest automatycznym rozwiązaniem. Cztery CPU są współdzielone przez wszystkie projekty i platformę.
 
-Osobny problem to dysk: 300 × 1200 MiB to 351,6 GiB aktywnych alokacji, podczas gdy globalny limit obrazów to 120 GiB. Bazy, archiwa i kopie zapasowe zajmują dodatkowe miejsce; MariaDB ma osobny współdzielony obraz i nie zapewnia indywidualnej twardej kwoty. Pełne gwarancje przestrzeni wymagają odpowiedniej pojemności, kwot baz i przetestowanego odtwarzania kopii.
+Ówczesny problem dysku: 300 ×1200MiB to 351,6 GiB aktywnych alokacji, podczas gdy globalny limit obrazów to 120 GiB. Bazy, archiwa i kopie zapasowe zajmują dodatkowe miejsce; MariaDB ma osobny współdzielony obraz i nie zapewnia indywidualnej twardej kwoty. Pełne gwarancje przestrzeni wymagają odpowiedniej pojemności, kwot baz i przetestowanego odtwarzania kopii.
 
 Odbiór należy wykonać na odizolowanej maszynie o porównywalnych zasobach, bez danych produkcyjnych. Wykonać 300 projektów PHP, zmierzyć pamięć i CPU przy bezczynności oraz podczas uzgodnionego ruchu, osobno przetestować żądania z bazą, przesyłanie plików, panel administracyjny, reboot, izolację i reakcję na brak zasobów. Zebrać błędy HTTP, opóźnienia p50/p95/p99, OOM, restarty kontenerów, użycie CPU/RAM/dysku i zachowanie zdrowia platformy. Weryfikacja rzeczywistego logowania Entra wymaga osobnej próby z kontem szkolnym; test syntetyczny nie powinien masowo obciążać Microsoft ani Cloudflare.
 
@@ -14,7 +26,7 @@ Obecne testy jednostkowe sprawdzają zachowanie limitów i ograniczanie równole
 
 ## Wstępny test na jednorazowej VM
 
-`tests/php-300-load.mjs` wymaga roota, zmiennej `ZAWERTUN_DISPOSABLE_STACK=true` i zwykłego pliku `/etc/zsti-disposable-test` należącego do roota. Wykonuje żądania wyłącznie do lokalnego stosu `https://localhost:8443` i `http://127.0.0.1`; wymaga `AUTH_MODE=legacy`, zamkniętej rejestracji, domeny testowej `zawertun.com`, zdrowego stosu oraz osobnej bazy i danych. Skonfiguruj limity na testowanej maszynie tak, by 300 rezerwacji i rezerwa hosta mogły się w niej zmieścić. Przy pięciu projektach i 1200 MiB na konto pierwszy projekt zajmuje 240 MiB; same obrazy 300 projektów potrzebują około 70 GiB plus rezerwa dysku.
+`tests/php-300-load.mjs` wymaga roota, zmiennej `ZAWERTUN_DISPOSABLE_STACK=true` i zwykłego pliku `/etc/zsti-disposable-test` należącego do roota. Wykonuje żądania wyłącznie do lokalnego stosu `https://localhost:8443` i `http://127.0.0.1`; wymaga `AUTH_MODE=legacy`, zamkniętej rejestracji, domeny testowej `zawertun.com`, zdrowego stosu oraz osobnej bazy i danych. Ten historyczny skrypt przekroczy nowe MAX_PHP_PROJECTS100; wymaga odrębnej, jawnie eksperymentalnej konfiguracji na maszynie o odpowiednich zasobach i nie może służyć odbiorowi200+100 bez adaptacji. Przy pięciu projektach i 1200 MiB na konto pierwszy projekt zajmuje 240 MiB; same obrazy 300 projektów potrzebują około 70 GiB plus rezerwa dysku.
 
 ```sh
 sudo env ZAWERTUN_DISPOSABLE_STACK=true node tests/php-300-load.mjs
