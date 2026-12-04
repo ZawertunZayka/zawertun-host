@@ -68,13 +68,13 @@ Do migracji użyj wspólnej [listy kontrolnej migracji](MIGRATION.md) oraz narz�
 
 ### Wycofanie zmian po próbie
 
-Konfigurację zapisaną przez instalator można przywrócić poleceniem:
+Wyłącznie konfigurację etapu przygotowania, przed jakąkolwiek próbą startu platformy, można przywrócić poleceniem:
 
 ```sh
 sudo bash /opt/zawertun-host/scripts/install-ubuntu.sh --rollback /opt/zawertun-host/backups/system/ubuntu-<identyfikator>
 ```
 
-Rollback przywraca zachowaną konfigurację i usuwa reguły izolacji sieci Zawertun. Celowo nie usuwa pakietów Docker, obrazów, danych projektów ani montowań loop. Aby wrócić do usługi po przełączeniu, zachowaj pierwotny serwer jako osobne źródło, sprawdź jego dane i ręcznie skieruj ingress Cloudflare na pierwotny origin. Uzgodnij zapisy użytkowników przyjęte po przełączeniu, zanim odrzucisz nowy host.
+Rollback w dozwolonej wczesnej fazie przywraca zachowaną konfigurację i usuwa reguły izolacji sieci Zawertun. Po próbie startu platformy trwały marker blokuje tę ścieżkę, nawet jeśli inventory chwilowo wygląda na puste: zatrzymanie klienta nie dowodzi zakończenia przyjętych operacji Docker. Nie usuwaj markera, aby wymusić rollback. Managed lub platform-writer containers, nieznana faza i niedostępny/niejednoznaczny Docker powodują odmowę z zachowaniem izolacji. Celowo nie usuwa się pakietów Docker, obrazów, danych projektów ani montowań loop. To nie jest rollback kodu, obrazów ani migracji SQL. Aby wrócić do usługi po przełączeniu, zachowaj pierwotny serwer jako osobne źródło, sprawdź jego dane i ręcznie skieruj ingress Cloudflare na pierwotny origin. Uzgodnij zapisy użytkowników przyjęte po przełączeniu, zanim odrzucisz nowy host.
 
 ## Dzienniki i diagnostyka
 

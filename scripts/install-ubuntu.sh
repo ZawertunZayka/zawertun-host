@@ -28,7 +28,8 @@ Options:
   --os-release    Supply a fixture OS-release file; allowed only with --plan.
   --with-tunnel   Enable the Compose Cloudflare Tunnel profile on install/start.
   --rollback DIR  Restore configuration from a prior installer snapshot. Data and
-                  Docker packages are preserved.
+                  Docker packages are preserved. Only pre-platform-start stages
+                  are supported; use application maintenance/rollback after start.
 USAGE
 }
 
@@ -324,6 +325,7 @@ prepare() {
   snapshot_dir=$(mktemp -d "$ROOT/backups/system/ubuntu-XXXXXXXX")
   chmod 700 "$snapshot_dir"
   : > "$snapshot_dir/state.tsv"; chmod 600 "$snapshot_dir/state.tsv"
+  printf 'pre-docker\n' > "$snapshot_dir/installer-stage"
   temporary_dir=$(mktemp -d)
   install -d -m 700 backups/system data data/projects data/images data/net2ftp-secrets data/platform-secrets
   install -d -m 755 /etc/apt/keyrings /etc/apt/sources.list.d \
@@ -363,6 +365,8 @@ EOF
     install -m 644 "$temporary_key" "$source_file"
   fi
   apt-get update
+  # Written before packages can start Docker, including an interrupted install.
+  printf 'docker-install-attempted\n' > "$snapshot_dir/installer-stage"
   DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     docker-ce docker-ce-cli containerd.io docker-buildx-plugin
   install_compose_v2
@@ -436,14 +440,204 @@ APTUPGRADES
   printf 'Ubuntu host prepared. Snapshot: %s\n' "$snapshot_dir"
 }
 
+record_platform_start_attempted() {
+  local directory="$ROOT/backups/system"
+  [[ -d $directory && ! -L $directory && $(stat -c '%u:%a' "$directory") == 0:700 ]] ||
+    die 'Cannot record platform start in the protected installer state directory.'
+  # The root-only installer must durably record the one-way gate before any
+  # create/start RPC. O_NOFOLLOW/descriptor checks avoid replacing or modifying
+  # symlinks/hardlinks. Flush both file and parent directory, including an
+  # already-existing marker, before permitting application startup.
+  python3 - "$directory" "$snapshot_dir" <<'PYSTAGE' ||
+import os,stat,sys
+expected=b'platform-start-attempted\n'
+
+def record(directory,name,create,update):
+    parent=os.open(directory,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:
+        info=os.fstat(parent)
+        if info.st_uid!=os.geteuid() or stat.S_IMODE(info.st_mode)!=0o700:
+            raise ValueError('unsafe stage directory')
+        flags=os.O_RDWR|os.O_NOFOLLOW
+        created=False
+        if create:
+            try:
+                descriptor=os.open(name,flags|os.O_CREAT|os.O_EXCL,0o600,dir_fd=parent)
+                created=True
+            except FileExistsError:
+                descriptor=os.open(name,flags,dir_fd=parent)
+        else:
+            descriptor=os.open(name,flags,dir_fd=parent)
+        try:
+            info=os.fstat(descriptor)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid!=os.geteuid()
+                or stat.S_IMODE(info.st_mode)!=0o600 or info.st_nlink!=1):
+                raise ValueError('unsafe stage file')
+            previous=os.read(descriptor,128)
+            if not created and previous not in ((b'pre-docker\n',b'docker-install-attempted\n',expected) if update else (expected,)):
+                raise ValueError('ambiguous stage file')
+            if created or update:
+                os.lseek(descriptor,0,os.SEEK_SET)
+                os.ftruncate(descriptor,0)
+                remaining=memoryview(expected)
+                while remaining:
+                    written=os.write(descriptor,remaining)
+                    if written<=0:
+                        raise OSError('incomplete stage write')
+                    remaining=remaining[written:]
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+        os.fsync(parent)
+    finally:
+        os.close(parent)
+
+try:
+    record(sys.argv[1],'platform-start-attempted',True,False)
+    # --start may be a separate invocation, so the global marker invalidates all
+    # older prepare-only snapshots as well as this invocation's current snapshot.
+    if sys.argv[2]:
+        record(sys.argv[2],'installer-stage',False,True)
+except (OSError,ValueError):
+    sys.exit('Could not durably record platform start; startup refused.')
+PYSTAGE
+    die 'Durable platform start gate failed; no application startup was attempted.'
+}
+
 start_stack() {
   check_prepared
+  # Persist before even attempting Docker startup: client failure or shutdown
+  # does not prove that the daemon has finished an accepted create/start request.
+  record_platform_start_attempted
   docker compose up -d --build --wait --wait-timeout 180
   systemctl enable --now zawertun-host.service zawertun-backup.timer zawertun-health.timer
   if "$with_tunnel"; then
     grep -q '^CLOUDFLARE_TUNNEL_TOKEN=.' .env || die 'Cloudflare tunnel token is missing.'
     systemctl enable --now zawertun-cloudflared.service
   fi
+}
+
+# Rollback targets this host only; inherited remote contexts must never be
+# inventoried in place of the daemon whose local firewall is about to change.
+rollback_docker() {
+  env -u DOCKER_CONTEXT -u DOCKER_HOST -u DOCKER_TLS_VERIFY -u DOCKER_CERT_PATH \
+    docker --host unix:///var/run/docker.sock "$@"
+}
+
+rollback_assert_no_managed_runtime() {
+  local containers
+  if ! containers=$(rollback_docker ps -aq --no-trunc --filter label=zawertun.project); then
+    die 'Cannot inventory local Docker runtime; configuration rollback refused and isolation guards retained.'
+  fi
+  [[ -z $containers ]] || die 'Managed project containers exist (including stopped/restartable containers). Automatic configuration rollback refused; use the reviewed runtime/data maintenance workflow. User containers were not removed.'
+  # Also catch legacy/malformed containers that lost their ownership labels.
+  if ! containers=$(rollback_docker ps -aq --no-trunc --filter 'name=^/zh-(p|sftp|n2f)(-|$)'); then
+    die 'Cannot inventory named project containers; configuration rollback refused and isolation guards retained.'
+  fi
+  [[ -z $containers ]] || die 'Named project containers exist without a safe handoff. Configuration rollback refused; preserve user containers and use the reviewed maintenance workflow.'
+}
+
+# Parameterized solely to keep filesystem checks testable without host writes.
+# Absence of Docker binaries is insufficient: persistent/custom-root state or a
+# local daemon socket means an early-install rollback cannot be proved safe.
+rollback_data_paths_empty() {
+  python3 - "$@" <<'PYROLLBACK'
+import json,pathlib,sys
+try:
+    config=pathlib.Path(sys.argv[1])
+    paths=[pathlib.Path(value) for value in sys.argv[2:]]
+    if config.is_symlink():
+        sys.exit(1)
+    if config.exists():
+        if not config.is_file():
+            sys.exit(1)
+        data=json.loads(config.read_text())
+        custom=data.get('data-root','/var/lib/docker')
+        if not isinstance(custom,str):
+            sys.exit(1)
+        paths.append(pathlib.Path(custom))
+    for path in paths:
+        if not path.is_absolute() or '..' in path.parts:
+            sys.exit(1)
+        if any(part.is_symlink() for part in (path,*path.parents)):
+            sys.exit(1)
+        if path.exists() and (not path.is_dir() or next(path.iterdir(),None) is not None):
+            sys.exit(1)
+except (OSError,ValueError,TypeError,AttributeError):
+    sys.exit(1)
+PYROLLBACK
+}
+
+rollback_daemon_socket_absent() {
+  [[ ! -e /var/run/docker.sock && ! -L /var/run/docker.sock ]]
+}
+
+rollback_daemon_inactive() {
+  local state
+  state=$(systemctl is-active docker.service 2>/dev/null || true)
+  case "$state" in inactive|failed|unknown) return 0;; *) return 1;; esac
+}
+
+rollback_docker_ready=false
+rollback_runtime_preflight() {
+  local stage writers service
+  rollback_docker_ready=false
+  [[ ! -e $ROOT/backups/system/platform-start-attempted && ! -L $ROOT/backups/system/platform-start-attempted ]] ||
+    die 'Platform startup was attempted. Automatic host-configuration rollback refused; use the application/runtime maintenance and rollback workflow because prior Docker requests may still be pending.'
+  [[ -f $rollback_dir/installer-stage && ! -L $rollback_dir/installer-stage ]] ||
+    die 'Unknown legacy installation stage: automatic configuration rollback refused; use the reviewed application/runtime maintenance workflow.'
+  stage=$(cat "$rollback_dir/installer-stage")
+  case "$stage" in pre-docker|docker-install-attempted) :;;
+    *) die 'Platform startup was attempted or the installation stage is unknown. Configuration rollback refused; use the application/runtime maintenance and rollback workflow.';;
+  esac
+  if command -v docker >/dev/null 2>&1 && rollback_docker info --format '{{.ServerVersion}}' >/dev/null 2>&1; then
+    rollback_assert_no_managed_runtime
+    # Also refuse manually-started platform writers outside the installer path.
+    # Stopping their clients cannot prove all accepted daemon requests finished.
+    if ! writers=$(rollback_docker ps -aq --no-trunc --filter 'name=^/zh-(backend|runtime|telegram-bot)$'); then
+      die 'Cannot inventory platform writers; configuration rollback refused with isolation guards retained.'
+    fi
+    [[ -z $writers ]] || die 'Platform writer containers exist. Configuration rollback refused; use the application/runtime maintenance workflow rather than assuming pending Docker requests have drained.'
+    for service in backend runtime telegram-bot; do
+      if ! writers=$(rollback_docker ps -aq --no-trunc --filter "label=com.docker.compose.service=$service"); then
+        die 'Cannot inventory Compose platform writers; configuration rollback refused with isolation guards retained.'
+      fi
+      [[ -z $writers ]] || die 'Compose platform writer containers exist. Configuration rollback refused; use the reviewed application/runtime maintenance workflow.'
+    done
+    rollback_docker_ready=true
+    return
+  fi
+  # Only new snapshots explicitly taken before any Docker package installation
+  # can take this path. Old/ambiguous snapshots and unavailable daemons fail closed.
+  if [[ -f $rollback_dir/installer-stage && ! -L $rollback_dir/installer-stage ]] &&
+      [[ $(cat "$rollback_dir/installer-stage") == pre-docker ]] &&
+      ! command -v docker >/dev/null 2>&1 && ! command -v dockerd >/dev/null 2>&1 &&
+      rollback_daemon_socket_absent &&
+      rollback_daemon_inactive &&
+      rollback_data_paths_empty /etc/docker/daemon.json /var/lib/docker /var/lib/containerd \
+        "$ROOT/data/projects" "$ROOT/data/images"; then
+    return
+  fi
+  die 'Local Docker inventory unavailable or install stage ambiguous. Configuration rollback refused; retain isolation guards and recover Docker/runtime in maintenance mode first.'
+}
+
+rollback_quiesce_runtime() {
+  local containers
+  "$rollback_docker_ready" || return 0
+  if ! containers=$(rollback_docker ps -aq --no-trunc); then
+    die 'Cannot inspect local Docker after stopping platform services; rollback refused with isolation guards retained.'
+  fi
+  if [[ -n $containers ]]; then
+    # The systemd unit may be inactive after a manual Compose start. Stop only
+    # this Compose stack and require success before removing any firewall guard.
+    rollback_docker compose --profile '*' stop ||
+      die 'Could not stop the platform Compose stack. Rollback refused; isolation guards retained.'
+  fi
+  rollback_assert_no_managed_runtime
+  if ! containers=$(rollback_docker ps -q --no-trunc); then
+    die 'Cannot confirm runtime quiescence; rollback refused with isolation guards retained.'
+  fi
+  [[ -z $containers ]] || die 'Docker containers remain running outside the stopped platform stack. Rollback refused; isolation guards retained. Stop unrelated writers in maintenance mode first.'
 }
 
 rollback() {
@@ -454,9 +648,15 @@ rollback() {
   [[ $(stat -c '%u:%a' "$rollback_dir") == 0:700 && -f $rollback_dir/state.tsv ]] ||
     die 'Rollback snapshot ownership or permissions are unsafe.'
   cd "$ROOT"
+  # No host/service/config mutation before this initial fail-closed inventory.
+  rollback_runtime_preflight
   temporary_dir=$(mktemp -d)
   systemctl stop zawertun-cloudflared.service zawertun-host.service zawertun-backup.timer \
     zawertun-health.timer apt-daily-upgrade.timer 2>/dev/null || true
+  # Startup-attempted snapshots and known writers were already refused. Keep
+  # guards installed while quiescing any remaining non-writer infrastructure
+  # and checking for externally-created resources again; this is not an RPC barrier.
+  rollback_quiesce_runtime
   systemctl stop zawertun-network-guard.service zawertun-host-guard.service 2>/dev/null || true
   # Remove our host and DOCKER-USER rules while the installed helper still exists.
   /usr/local/libexec/zawertun-network-guard remove 2>/dev/null || true
@@ -498,7 +698,7 @@ rollback() {
     zawertun-network-guard.service zawertun-backup.timer zawertun-health.timer \
     zawertun-host-guard.service zawertun-storage.service 2>/dev/null || true
   systemctl daemon-reload
-  if systemctl is-active --quiet docker.service; then systemctl restart docker.service; fi
+  if "$rollback_docker_ready" && systemctl is-active --quiet docker.service; then systemctl restart docker.service; fi
   printf 'Configuration rolled back from %s. Docker packages and platform data were preserved.\n' "$rollback_dir"
   printf 'Loop-backed storage mounts may remain mounted; inspect them before any manual unmount.\n'
 }
