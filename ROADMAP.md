@@ -1,5 +1,11 @@
 # Plan wydania ZSTI Host v1.0
 
+## Kontrole zależności i frontend — 4 grudnia 2026
+
+- [x] Poprawić faktyczny Monaco bundle (nie tylko npm metadata), zachować edytor i sprawdzić production workers/diagnostics/save.
+- [x] Osobny skan OSV i guard braku aktywnego SQLite; wynik opcjonalnego advisory pozostaje jawny.
+- [ ] Odebrać skan obrazów, pełny terminal/SFTP po aktualizacji i wydajność klienta na słabym sprzęcie.
+
 ## Zawertun Engine — cel 200 statycznych + 100 PHP, 4 grudnia 2026
 
 - [x] Udokumentować docelowy pojedynczy węzeł, granice uprawnień i różnicę między limitem 30 PHP a faktycznym budżetem CPU/RAM.

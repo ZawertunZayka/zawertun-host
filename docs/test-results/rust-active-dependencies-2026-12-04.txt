@@ -1,0 +1,251 @@
+
+allocator-api2 v0.2.22
+atoi v2.0.0
+atomic-waker v1.1.2
+autocfg v1.5.1
+axum v0.8.9
+axum v0.8.9 (*)
+axum-core v0.5.6
+base64 v0.22.1
+bitflags v2.13.2
+block-buffer v0.10.4
+block-buffer v0.12.1
+bollard v0.21.1
+bollard-stubs v1.53.1-rc.29.3.1
+byteorder v1.5.1
+bytes v1.12.1
+cc v1.12.0
+cfg-if v1.0.5
+chacha20 v0.10.2
+cmov v0.5.4
+cpufeatures v0.2.17
+cpufeatures v0.3.1
+cpufeatures v0.3.1 (*)
+crc v3.4.0
+crc-catalog v2.5.0
+crossbeam-queue v0.3.14
+crossbeam-utils v0.8.23
+crypto-common v0.1.6
+crypto-common v0.2.2
+ctutils v0.4.8
+digest v0.10.7
+digest v0.11.3
+digest v0.11.3 (*)
+displaydoc v0.2.7 (proc-macro)
+displaydoc v0.2.7 (proc-macro) (*)
+dotenvy v0.15.7
+either v1.19.0
+equivalent v1.0.3
+errno v0.3.15
+errno v0.3.15 (*)
+etcetera v0.11.0
+event-listener v5.4.2
+fastrand v2.5.0
+find-msvc-tools v0.1.16
+foldhash v0.2.0
+form_urlencoded v1.2.3
+form_urlencoded v1.2.3 (*)
+futures-channel v0.3.34
+futures-channel v0.3.34 (*)
+futures-core v0.3.34
+futures-intrusive v0.5.0
+futures-io v0.3.34
+futures-macro v0.3.34 (proc-macro)
+futures-sink v0.3.34
+futures-task v0.3.34
+futures-util v0.3.34
+futures-util v0.3.34 (*)
+generic-array v0.14.9
+generic-array v0.14.9 (*)
+getrandom v0.2.17
+getrandom v0.4.3
+getrandom v0.4.3 (*)
+hashbrown v0.16.1
+hashbrown v0.16.1 (*)
+hashbrown v0.17.2
+hashlink v0.11.1
+hex v0.4.3
+hkdf v0.13.0
+hmac v0.13.0
+hmac v0.13.0 (*)
+http v1.5.0
+http v1.5.0 (*)
+http-body v1.1.0
+http-body v1.1.0 (*)
+http-body-util v0.1.5
+http-body-util v0.1.5 (*)
+httparse v1.10.1
+httpdate v1.0.3
+hybrid-array v0.4.15
+hybrid-array v0.4.15 (*)
+hyper v1.12.0
+hyper v1.12.0 (*)
+hyper-named-pipe v0.1.1
+hyper-util v0.1.21
+hyper-util v0.1.21 (*)
+hyperlocal v0.9.1
+icu_collections v2.4.0
+icu_collections v2.4.0 (*)
+icu_locale_core v2.4.0
+icu_locale_core v2.4.0 (*)
+icu_normalizer v2.4.0
+icu_normalizer_data v2.4.0
+icu_properties v2.4.0
+icu_properties_data v2.4.0
+icu_provider v2.4.0
+icu_provider v2.4.0 (*)
+idna v1.1.0
+idna_adapter v1.2.2
+indexmap v2.14.2
+itoa v1.0.19
+libc v0.2.191
+linux-raw-sys v0.12.1
+litemap v0.8.3
+lock_api v0.4.14
+lock_api v0.4.14 (*)
+log v0.4.35
+matchit v0.8.4
+md-5 v0.11.0
+memchr v2.8.3
+mime v0.3.18
+mio v1.2.5
+num-traits v0.2.19
+once_cell v1.21.4
+parking v2.2.1
+parking_lot v0.12.5
+parking_lot_core v0.9.12
+percent-encoding v2.3.2
+pin-project-lite v0.2.19
+potential_utf v0.1.6
+proc-macro2 v1.0.107
+proc-macro2 v1.0.107 (*)
+quote v1.0.47
+quote v1.0.47 (*)
+r-efi v6.0.0
+rand v0.10.4
+rand_core v0.10.1
+redox_syscall v0.5.18
+ring v0.17.14
+ring v0.17.14 (*)
+rustix v1.1.6
+rustls v0.23.47
+rustls-pki-types v1.16.0
+rustls-pki-types v1.16.0 (*)
+rustls-webpki v0.103.17
+ryu v1.0.23
+scopeguard v1.2.0
+serde v1.0.229
+serde v1.0.229 (*)
+serde_core v1.0.229
+serde_core v1.0.229 (*)
+serde_derive v1.0.229 (proc-macro)
+serde_derive v1.0.229 (proc-macro) (*)
+serde_json v1.0.154
+serde_json v1.0.154 (*)
+serde_path_to_error v0.1.20
+serde_repr v0.1.21 (proc-macro)
+serde_urlencoded v0.7.1
+serde_urlencoded v0.7.1 (*)
+sha2 v0.10.9
+sha2 v0.11.3
+shlex v2.0.1
+signal-hook-registry v1.4.8
+slab v0.4.12
+smallvec v1.16.5
+socket2 v0.6.5
+socket2 v0.6.5 (*)
+sqlx v0.9.0
+sqlx v0.9.0 (*)
+sqlx-core v0.9.0
+sqlx-core v0.9.0 (*)
+sqlx-postgres v0.9.0
+stable_deref_trait v1.2.1
+stringprep v0.1.5
+subtle v2.6.1
+syn v2.0.119
+syn v3.0.10
+syn v3.0.10 (*)
+sync_wrapper v1.0.2
+synstructure v0.14.0
+synstructure v0.14.0 (*)
+tempfile v3.27.0
+tempfile v3.27.0 (*)
+thiserror v2.0.21
+thiserror v2.0.21 (*)
+thiserror-impl v2.0.21 (proc-macro)
+tinystr v0.8.5
+tinyvec v1.13.3
+tokio v1.54.1
+tokio v1.54.1 (*)
+tokio-macros v2.7.2 (proc-macro)
+tokio-stream v0.1.19
+tokio-util v0.7.18
+tokio-util v0.7.18 (*)
+tower v0.5.3
+tower v0.5.3 (*)
+tower-layer v0.3.3
+tower-service v0.3.3
+tracing v0.1.44
+tracing v0.1.44 (*)
+tracing-attributes v0.1.31 (proc-macro)
+tracing-core v0.1.36
+try-lock v0.2.5
+typenum v1.20.1
+unicode-bidi v0.3.18
+unicode-ident v1.0.27
+unicode-normalization v0.1.26
+unicode-properties v0.1.5
+untrusted v0.9.0
+url v2.5.9
+url v2.5.9 (*)
+utf8_iter v1.1.0
+utf8_iter v1.1.0 (*)
+utf_types v1.0.0
+uuid v1.29.3
+uuid v1.29.3 (*)
+version_check v0.9.5
+want v0.3.2
+wasi v0.11.1+wasi-snapshot-preview1
+webpki-roots v1.0.12
+whoami v2.1.3
+winapi v0.3.9
+winapi-i686-pc-windows-gnu v0.4.0
+winapi-x86_64-pc-windows-gnu v0.4.0
+windows-link v0.2.1
+windows-sys v0.52.0
+windows-sys v0.61.2
+windows-sys v0.61.2 (*)
+windows-targets v0.52.6
+windows_aarch64_gnullvm v0.52.6
+windows_aarch64_msvc v0.52.6
+windows_i686_gnu v0.52.6
+windows_i686_gnullvm v0.52.6
+windows_i686_msvc v0.52.6
+windows_x86_64_gnu v0.52.6
+windows_x86_64_gnullvm v0.52.6
+windows_x86_64_msvc v0.52.6
+writeable v0.6.4
+yoke v0.8.4
+yoke v0.8.4 (*)
+yoke-derive v0.8.4 (proc-macro)
+zawertun-project-lifecycle v0.1.0 (<workspace>/rust/crates/lifecycle)
+zawertun-project-lifecycle v0.1.0 (<workspace>/rust/crates/lifecycle) (*)
+zawertun-resource-policy v0.1.0 (<workspace>/rust/crates/resource-policy)
+zawertun-runtime-inspector v0.1.0 (<workspace>/rust/crates/runtime-manager)
+zawertun-runtime-store v0.1.0 (<workspace>/rust/crates/runtime-store)
+zawertun-runtime-store v0.1.0 (<workspace>/rust/crates/runtime-store) (*)
+zawertun-scheduler v0.1.0 (<workspace>/rust/crates/scheduler)
+zawertun-scheduler v0.1.0 (<workspace>/rust/crates/scheduler) (*)
+zawertun-static-service v0.1.0 (<workspace>/rust/crates/static-service)
+zawertun-storage-read v0.1.0 (<workspace>/rust/crates/storage-read)
+zawertun-storage-read v0.1.0 (<workspace>/rust/crates/storage-read) (*)
+zerofrom v0.1.8
+zerofrom v0.1.8 (*)
+zerofrom-derive v0.1.8 (proc-macro)
+zeroize v1.9.2
+zerotrie v0.2.5
+zerotrie v0.2.5 (*)
+zerovec v0.11.9
+zerovec v0.11.9 (*)
+zerovec-derive v0.11.7 (proc-macro)
+zmij v1.0.23

@@ -1,5 +1,12 @@
 # Historia zmian
 
+## Zależności i rzeczywisty edytor — 4 grudnia 2026
+
+- Monaco zachowano, zmieniając publikację na lazy ESM z lokalnymi workers i DOMPurify3.4.18; build sprawdza brak starej kopii.
+- Naprawiono Ctrl+S korzystające ze starego callbacku i dodano production-browser regresję funkcji edytora.
+- Dodano powtarzalny skan OSV, jawne rozróżnienie lock/aktywny graf i CI guard dla nieużywanego SQLite. Npm audit CI odrzuca moderate.
+- Poprawiono stare instrukcje limitów i rozdzielono aktualny cel200+100 od historycznego300PHP.
+
 ## Static HTTP — 4 grudnia 2026
 
 - Dodano ETag/Last-Modified, conditional304 i single-byte Range206/416 ze strumieniowaniem deskryptora.

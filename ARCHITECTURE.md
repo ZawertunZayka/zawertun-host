@@ -52,3 +52,7 @@ Nowy projekt rezerwuje miejsce przez PostgreSQL advisory lock i transakcję twor
 ## Static Engine — wykonany protokół
 
 Odczyt Rust ma conditional304 i single-byte Range206/416, przekazywane przez zaufany backend na prywatnym sockecie. Validators pochodzą z otwartego deskryptora; ETag jest słaby. Nie używamy jeszcze cache routingu ani TTL mogącego przedłużyć dostęp do zatrzymanego projektu. Każde żądanie jest nadal sprawdzane przez backend w PostgreSQL. Pooled keepalive istnieje jako opcjonalny eksperyment, lecz nie zmieniamy domyślnych wartości po wcześniejszych503 bez nowego pomiaru. Nowe static są bez kontenerów, a legacy static/docker zachowujemy do odrębnej migracji.
+
+## Edytor i granica zależności
+
+Monaco pozostaje częścią lazy frontend. Zamiast gotowych AMD assets jest budowany pełny ESM z lokalnymi workers i przypiętym DOMPurify3.4.18; alias oraz kontrola plików wynikowych uniemożliwiają przypadkowe opublikowanie starej wbudowanej kopii. Production-browser test sprawdza funkcje, nie tylko lockfile. Rust obecnie używa wyłącznie sterownika PostgreSQL; opcjonalny SQLite w lock nie jest aktywny i ma jawny CI guard do czasu przeglądu zgodnej poprawki.

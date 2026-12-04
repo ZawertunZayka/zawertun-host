@@ -2,6 +2,12 @@
 
 Stan prac na 4 grudnia 2026, gałąź `rust-core` oparta na `production-ready`.
 
+## Zależności i edytor — 4 grudnia 2026
+
+- npm audit wykrył DOMPurify3.4.17 wewnątrz Monaco. Usunięto publikowanie starego gotowego bundle; pełny lazy ESM jest budowany z3.4.18 i sprawdzany po buildzie. npm audit obu aplikacji zwraca0, a CI odrzuca moderate i wyższe.
+- Production Playwright potwierdził edycję, Ctrl+S, snippets, PHP, HTML/CSS completion i JSON/TS workers bez CDN. Test wykrył i naprawił stary callback Ctrl+S. Typecheck/build i verifier plików wynikowych przeszły. Raport: docs/test-results/dependency-audit-2026-12-04.md.
+- Rust OSV:208 wersji w lock,1 finding libsqlite3-sys0.37.0,0 w aktywnym grafie. Ostrzeżenie pozostaje jawne, a CI blokuje włączenie SQLite; nie oznaczono zależności w lock jako naprawionej. Nie skanowano obrazów/hosta.
+
 ## HTTP Static Engine — 4 grudnia 2026
 
 - Rust obsługuje weak ETag, Last-Modified, conditional304 i pojedyncze Range206/416 z bezpiecznego deskryptora, bez pełnego buforowania pliku. Backend przekazuje wyłącznie dozwolone nagłówki i statusy; Host/status projektu i blokada właściciela są sprawdzane także dla żądań warunkowych.503 zachowuje backpressure i otrzymuje Retry-After.

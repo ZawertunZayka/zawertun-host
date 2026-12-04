@@ -51,3 +51,9 @@ Projekt otrzymuje rekord creating w transakcji pod wspólną blokadą pojemnośc
 ## Conditional/Range static — 4 grudnia 2026
 
 Preconditions i zakres są oceniane dopiero po bezpiecznym otwarciu pliku, sprawdzeniu mountu i limitów;304 nie obchodzi kontroli projektu/Host i bieżącej blokady właściciela (join users) w backendzie. Header allowlista nie zawiera cookies, Authorization ani Set-Cookie. Metadane służą słabemu ETag, nie gwarantują niemodyfikowalnego obrazu pliku przy zapisie w ten sam inode. Strumień nadal ma limit otwartego rozmiaru/zakresu i utrzymuje slot. Cache routingu i CDN pozostają niewłączone do odbioru unieważnień.
+
+## Skan zależności i bundling — 4 grudnia 2026
+
+Monaco bundlował własny DOMPurify3.4.17; samo nadpisanie pakietu npm nie poprawiało publikowanej kopii. Pełny lazy ESM jest teraz bundlowany z przypiętym3.4.18, blokadą importu starego źródła i weryfikacją dist. Potwierdzono poprawność w prawdziwym Chromium z lokalnymi workers. Szczegóły i źródła: docs/test-results/dependency-audit-2026-12-04.md.
+
+RUSTSEC-2026-0459 nadal dotyczy opcjonalnego libsqlite3-sys w lock, lecz pakiet nie jest w aktywnym grafie PostgreSQL. CI blokuje aktywowanie SQLite i wykonuje scan aktywnego grafu; JSON nadal pokazuje wszystkie locked findings. Nie wolno traktować tej klasyfikacji jako poprawki SQLite ani dowodu bezpieczeństwa obrazów PHP. Skaner domyślnie odrzuca dowolny locked finding; aktywny tryb wymaga jawnego grafu. Wynik niekompletny/błąd API nie daje sukcesu.

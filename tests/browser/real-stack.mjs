@@ -61,7 +61,7 @@ try{
   await page.getByRole('dialog').getByLabel('Nazwa',{exact:true}).fill(filename);
   await page.getByRole('dialog').getByRole('button',{name:'Zapisz',exact:true}).click();
   created=true;
-  const editor=page.locator('.monaco-editor textarea.inputarea');
+  const editor=page.locator('.monaco-editor textarea.inputarea, .monaco-editor .native-edit-context');
   await editor.waitFor();
   await editor.focus();
   await page.keyboard.press('Control+A');

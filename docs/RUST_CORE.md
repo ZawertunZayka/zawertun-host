@@ -1,5 +1,9 @@
 # Rust core — etap eksperymentalny
 
+## Kontrola zależności — 4 grudnia 2026
+
+Skan208 locked crate wykrył opcjonalny libsqlite3-sys z RUSTSEC-2026-0459. Nie ma go w aktywnym grafie obecnych features, w tym dla wszystkich targetów/dev/build. CI blokuje jego włączenie i sprawdza OSV aktywnego grafu; JSON nadal pokazuje locked finding. Nie wymieniamy publicznego API SQLx na wewnętrzne crate ani nie twierdzimy, że nieużywany SQLite został naprawiony. Skan nie obejmuje obrazów PHP i bibliotek systemowych. Szczegóły: [raport](test-results/dependency-audit-2026-12-04.md).
+
 ## Static HTTP — 4 grudnia 2026
 
 Dodano weak validators i Last-Modified, conditional GET/HEAD i304, pojedyncze Range206/416 oraz konserwatywny If-Range. Backend przekazuje wyłącznie ograniczone nagłówki reprezentacji i statusy, a Host/status projektu są sprawdzane przed każdym odczytem, także304. Cookies/Authorization nie są przekazywane,503 zachowuje Retry-After1. Nowe static są bez kontenera; istniejące static/docker nie są zmieniane. [Raport](test-results/static-http-2026-12-04.md) i [polityka crate](../rust/crates/static-service/README.md) opisują słabe validators, same-inode-write i ograniczenia zakresów. Cache, SPA, kompresja i domyślny keepalive pozostają do odbioru; nie stosujemy TTL zastępującego prawidłowe unieważnienie zatrzymanej strony.
