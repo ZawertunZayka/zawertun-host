@@ -113,6 +113,9 @@ jobs:
         run: |
           bash tests/install-ubuntu.sh
           python3 -m unittest discover -s tests -p 'test_*.py'
+          release_dir=$(mktemp -d)
+          python3 scripts/release-package.py create --repo . --ref HEAD --output "$release_dir/source.tar.gz"
+          python3 scripts/release-package.py verify "$release_dir/source.tar.gz" --expected-commit "$(git rev-parse HEAD)"
           for script in scripts/*.sh; do bash -n "$script"; done
           python3 scripts/init-env.py
           docker compose config --quiet

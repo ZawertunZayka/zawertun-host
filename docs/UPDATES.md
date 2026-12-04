@@ -4,6 +4,19 @@ Procedura zakłada osobną maszynę docelową AlmaLinux 9, Rocky Linux 9 albo Ub
 
 Polecenia poniżej wykonuje upoważniony administrator w uzgodnionym oknie. Nie uruchamiają się przez CI. Przełączenie Cloudflare, zatrzymanie ruchu oraz zmiany usług produkcyjnego serwera wymagają osobnej zgody operatora. Zachowaj SELinux Enforcing. Nie uruchamiaj `docker compose down --volumes` na źródle.
 
+## Pakiet źródłowy bez Git na celu
+
+`scripts/release-package.py` tworzy code-only archiwum ze wskazanego commitu przez Git objects. Nie kopiuje working tree, .env, danych, backupów, zależności ani historycznych versions. Nie instaluje i nie wypakowuje plików na serwerze.
+
+```sh
+python3 scripts/release-package.py create --repo /path/to/checkout --ref FULL_COMMIT --output /trusted/export/source.tar.gz
+python3 scripts/release-package.py verify /trusted/export/source.tar.gz --expected-commit FULL_COMMIT --expected-sha256 TRUSTED_ARCHIVE_SHA256
+```
+
+Output musi być nowym plikiem w istniejącym rzeczywistym katalogu. Zachowaj pełny commit i archive_sha256 z wyniku oraz wyniki CI. Wbudowany commit/hashes nie dowodzą autentyczności nieznanego archiwum: expected-sha256 musi pochodzić z zaufanego kanału. Weryfikacja nie zezwala na nadpisanie istniejącej instalacji, bazy lub sekretów.
+
+Na non-Git instalacji najpierw zabezpiecz prywatny snapshot działającego kodu, konfiguracji i dokładnych image IDs. Kopia danych z backup.sh nie zawiera całego kodu/obrazów. Nowy pakiet nie dowodzi wersji starej instalacji i sam nie jest gotowym updaterem ani procedurą rollback. Dotychczasowy instalator clean-host nadal nie może służyć do aktualizacji serwera z danymi.
+
 ## Wybór wersji i przygotowanie kopii
 
 1. Wybierz pełny, sprawdzony identyfikator commitu z gałęzi `production-ready`. Zapisz wyniki CI, próbnej instalacji, odtworzenia oraz restartu maszyny. Wszystkie wymagane kontrole mają dotyczyć tej samej wersji. Przeczytaj `CHANGELOG.md`, `STATUS.md`, instrukcję dla [RHEL 9](RHEL9.md), [Ubuntu](UBUNTU.md) i [ograniczenia migracji](MIGRATION.md). Nierozwiązane blokery wydania wymagają decyzji przed produkcyjnym przełączeniem.
