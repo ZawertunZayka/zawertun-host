@@ -17,8 +17,14 @@ The caller must acquire the shared writer lock before discovery, independently d
 - `cargo fmt --manifest-path rust/Cargo.toml --all --check` and `CARGO_INCREMENTAL=0 cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings`: passed.
 - Shared fleet fixture extraction retains all five existing graph tests.
 
-Disposable GitHub Docker lab additionally exercises PreparedRuntime -> recovery -> manual stop -> explicit enable -> queued start with actual Linux PSI/cgroup observations. It waits at most60s for recent build pressure to subside and never changes the512MiB system reserve,1.0load/CPU or10%PSI thresholds. Success still requires the real start and hardened PHP profile; temporary admission denial alone does not pass. Lab identity/desired-state source is a fixture; PostgreSQL persistence is tested in a separate CI job. CI result must be recorded after execution.
+Disposable GitHub Docker lab additionally exercises PreparedRuntime -> recovery -> manual stop -> explicit enable -> queued start with actual Linux PSI/cgroup observations. It waits at most60s for recent build pressure to subside and never changes the512MiB system reserve,1.0load/CPU or10%PSI thresholds. Success still requires the real start and hardened PHP profile; temporary admission denial alone does not pass. Lab identity/desired-state source is a fixture; PostgreSQL persistence is tested in a separate CI job. CI result is recorded below.
 
 ## Outstanding
 
 No production writer activation, surviving real HTTP/SFTP/terminal leases, public gateway wake integration, full300-site load/60-minute/soak/crash test or backup/restore acceptance. A synthetic Unix socket test is not kernel isolation proof. Real Docker CI is one environment, not physical server capacity.
+
+## CI confirmation
+
+Code commit `fa1cba80fb2e7232e4803f4e82ffe280d74ff623`: [run47319556955](https://github.com/ZawertunZayka/zawertun-host/actions/runs/47319556955) completed successfully, all16 jobs. Real Docker job144995213507 ran the opt-in test (1passed,0ignored;10.85s for the complete multi-step Rust test, not a cold-start benchmark). The shell verified PHP HTTP, unprivileged process, AppArmor, seccomp and effective cgroups v2 limits both before and after the composed controller test. Browser, real PostgreSQL, dependency audit and workspace checks passed.
+
+Rollback of this library-only change is code rollback to `f881690`; no database migration or production configuration change was introduced. The new path is not enabled by the existing read-only executable. Deploying a privileged writer still requires the separate handoff and session-restoration work described above.
