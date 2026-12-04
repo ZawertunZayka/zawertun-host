@@ -27,6 +27,7 @@ try{
   server.stdout.on('data',ready);server.once('error',failed);server.once('exit',exited);
  });
  await import('./smoke.mjs');
+ await import('./project-requests.mjs');
 }finally{
  if(server.exitCode===null){
   const exited=new Promise(resolve=>server.once('exit',resolve));

@@ -1,4 +1,12 @@
 const messages:Record<string,string>={
+ 'PROJECT_REQUEST_NOT_FOUND': 'Nie znaleziono wniosku.',
+ 'PROJECT_REQUEST_CONFLICT': 'Masz już aktywny wniosek tego typu.',
+ 'PROJECT_REQUEST_DAILY_LIMIT': 'Możesz złożyć najwyżej 5 wniosków dziennie.',
+ 'PROJECT_REQUEST_FINAL': 'Ten wniosek jest już zakończony.',
+ 'PROJECT_REQUEST_NOT_APPROVED': 'Wniosek nie ma ważnej rezerwacji miejsca.',
+ 'PROJECT_REQUEST_MISMATCH': 'Projekt nie odpowiada zatwierdzonemu wnioskowi.',
+ 'PROJECT_REQUEST_LIMIT_CHANGED': 'Limity konta lub platformy zmieniły się. Poproś o ponowne rozpatrzenie wniosku.',
+ 'PROJECT_REQUEST_INVALID': 'Sprawdź dane wniosku.',
  'NET2FTP_UNAVAILABLE': 'Net2FTP jest wyłączony do zakończenia testów bezpieczeństwa. Korzystaj z menedżera plików lub SFTP.',
  'PASSWORD_BUSY': 'Logowanie jest chwilowo zajęte. Odczekaj chwilę i spróbuj ponownie.',
  'Storage is busy': 'Serwer plików jest chwilowo zajęty. Spróbuj ponownie za chwilę.',
@@ -50,6 +58,7 @@ const messages:Record<string,string>={
 
 export function humanError(error:any):string{
  const code=String(error?.code||error?.message||'');
+ if(code==='PROJECT_REQUEST_DAILY_LIMIT')return messages[code];
  if(error?.status===429||/rate.?limit|too many requests/i.test(code))return messages.RATE_LIMIT;
  return messages[code]??'Nie udało się wykonać operacji. Spróbuj ponownie.';
 }
