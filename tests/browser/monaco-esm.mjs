@@ -35,11 +35,13 @@ try{
  }
  browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE}:{})});
  const context=await browser.newContext({viewport:{width:1440,height:1000}});
+ await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
  const requested=[],workerFailures=[];
  context.on('request',request=>requested.push(request.url()));
  context.on('requestfailed',request=>{if(request.url().includes('.worker-'))workerFailures.push(request.url());});
  await context.route('**/api/**',async route=>{
   const request=route.request(),url=new URL(request.url()),path=url.pathname;
+  if(url.origin!==origin){await route.abort();return;}
   let body={},status=200;
   if(path==='/api/auth/options')body={mode:'microsoft',registrationOpen:false,schoolDomain:'zstigliwicepl.onmicrosoft.com'};
   else if(path==='/api/me')body={id:'fixture-user',username:'Uczen.test',role:'user',max_projects:1,terms_version:terms,storage_quota_mb:500,project_storage_cap_mb:500};
