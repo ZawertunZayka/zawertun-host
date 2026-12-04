@@ -6,9 +6,15 @@
 //! are in place.
 
 use crate::intent::StartGuard;
-use crate::{writer_lock::WriterLock, InspectError, Inspector, ProjectState};
-use bollard::Docker;
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use crate::{
+    inventory::VerifiedResourceProfile, writer_lock::WriterLock, InspectError, ProjectState,
+};
+use bollard::{models::ContainerStateStatusEnum, Docker};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 use tokio::sync::{Mutex, Semaphore};
 use uuid::Uuid;
 use zawertun_scheduler::{Scheduler, StartError};
@@ -90,37 +96,121 @@ pub trait ContainerOperations: Send + Sync + 'static {
 #[derive(Clone)]
 pub struct BollardOperations {
     docker: Docker,
-    inspector: Inspector,
+    containers: Arc<HashMap<Uuid, PinnedContainer>>,
+    inspect_slots: Arc<Semaphore>,
+}
+
+struct PinnedContainer {
+    owner: Uuid,
+    id: String,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum PinnedInventoryError {
+    Invalid,
+    DuplicateProject,
+    DuplicateContainer,
 }
 
 impl BollardOperations {
-    pub fn new(docker: Docker) -> Self {
-        Self {
-            inspector: Inspector::new(docker.clone()),
-            docker,
+    /// Trusted startup input only, after complete inventory verification and
+    /// exclusive writer handoff. Resource profiles alone do not verify mounts,
+    /// network isolation, capabilities, cgroups or Docker restart policies.
+    /// The immutable mapping cannot be replaced through a tenant request.
+    pub fn from_verified_inventory(
+        docker: Docker,
+        inventory: Vec<VerifiedResourceProfile>,
+    ) -> Result<Self, PinnedInventoryError> {
+        if inventory.len() > 10000 {
+            return Err(PinnedInventoryError::Invalid);
         }
+        let mut containers = HashMap::with_capacity(inventory.len());
+        let mut ids = HashSet::with_capacity(inventory.len());
+        for profile in inventory {
+            let project = profile.project.project;
+            let owner = profile.project.owner;
+            let id = profile.container_id;
+            if project.is_nil()
+                || owner.is_nil()
+                || id.len() != 64
+                || !id
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            {
+                return Err(PinnedInventoryError::Invalid);
+            }
+            if !ids.insert(id.clone()) {
+                return Err(PinnedInventoryError::DuplicateContainer);
+            }
+            if containers
+                .insert(project, PinnedContainer { owner, id })
+                .is_some()
+            {
+                return Err(PinnedInventoryError::DuplicateProject);
+            }
+        }
+        Ok(Self {
+            docker,
+            containers: Arc::new(containers),
+            inspect_slots: Arc::new(Semaphore::new(8)),
+        })
     }
-    fn container_name(project: Uuid) -> String {
-        format!("zh-p-{project}")
+    fn container(&self, project: Uuid) -> Result<&PinnedContainer, ControlError> {
+        self.containers.get(&project).ok_or(ControlError::NotFound)
     }
 }
 
 impl ContainerOperations for BollardOperations {
     async fn inspect(&self, project: Uuid, owner: Uuid) -> Result<ProjectState, ControlError> {
-        self.inspector
-            .project_state(project, owner)
-            .await
-            .map_err(map_inspect)
+        let container = self.container(project)?;
+        if container.owner != owner {
+            return Err(ControlError::NotFound);
+        }
+        let _slot = self
+            .inspect_slots
+            .try_acquire()
+            .map_err(|_| ControlError::Busy)?;
+        let inspected = tokio::time::timeout(
+            Duration::from_secs(5),
+            self.docker.inspect_container(&container.id, None),
+        )
+        .await
+        .map_err(|_| ControlError::DockerUnavailable)?
+        .map_err(|_| ControlError::DockerUnavailable)?;
+        if inspected.id.as_deref() != Some(container.id.as_str()) {
+            return Err(ControlError::NotFound);
+        }
+        let state = inspected
+            .state
+            .as_ref()
+            .ok_or(ControlError::DockerUnavailable)?;
+        if state.paused != Some(false)
+            || state.restarting != Some(false)
+            || state.dead != Some(false)
+            || !matches!(
+                state.status,
+                Some(
+                    ContainerStateStatusEnum::RUNNING
+                        | ContainerStateStatusEnum::CREATED
+                        | ContainerStateStatusEnum::EXITED
+                )
+            )
+        {
+            return Err(ControlError::DockerUnavailable);
+        }
+        crate::validate_project(inspected, project, owner).map_err(map_inspect)
     }
     async fn start(&self, project: Uuid) -> Result<(), ControlError> {
+        let container = self.container(project)?;
         self.docker
-            .start_container(&Self::container_name(project), None)
+            .start_container(&container.id, None)
             .await
             .map_err(|_| ControlError::DockerUnavailable)
     }
     async fn stop(&self, project: Uuid) -> Result<(), ControlError> {
+        let container = self.container(project)?;
         self.docker
-            .stop_container(&Self::container_name(project), None)
+            .stop_container(&container.id, None)
             .await
             .map_err(|_| ControlError::DockerUnavailable)
     }
