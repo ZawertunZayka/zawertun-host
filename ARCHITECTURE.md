@@ -1,5 +1,12 @@
 # Zawertun Engine — architektura i granice odbioru
 
+## Capacity requests and runtime graph boundary (2026-12-04)
+
+Fastify retains auth and provisioning. PostgreSQL project_requests/events store approval lifecycle,24h reservations, audit and notifications. Creation and approval share a capacity advisory lock; live projects plus approved unexpired reservations consume slots. Storage broker remains the final disk allocation authority. Failed provisioning restores an original unexpired reservation only after confirmed cleanup and fresh capacity validation.
+
+Rust inventory separates untrusted Docker discovery from independent policy attestation and verified fleet profiles. Fleet graph includes PHP endpoints, SFTP/net2ftp roles and key volumes. The manager executable remains read-only until sole-writer handoff, trusted policy collection and activity reconstruction are integrated.
+
+
 ## Staged runtime recovery — 4 grudnia 2026
 
 RecoveryPlan sprawdza pełną, stronicowaną listę intents PostgreSQL względem niezależnie zweryfikowanego inventory PHP, następnie odtwarza stan przez inspekcje Docker. Limity rozmiaru/cursorów i timeouty są obowiązkowe; błąd nie ujawnia częściowego controller i nie wykonuje start/stop/zapisówDB. Zablokowane konto otrzymuje lokalny ManualStopped bez nadpisywania trwałego intent. Wynik PendingRecovery nie udostępnia controller przed jawnym activate_after_quiescence: sesje przeżywające restart managera wymagają niezależnego wygaszenia/odtworzenia.11 nowych testów; lokalny Rust workspace169 passed,1ignored Docker opt-in. Rozszerzono też jawny test PostgreSQL o recovery; jego realny wynik wymaga osobnego joba CI. Pełny executable/collector/handoff nadal nie jest gotowy.

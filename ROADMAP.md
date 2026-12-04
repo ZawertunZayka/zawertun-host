@@ -1,5 +1,10 @@
 # Plan wydania ZSTI Host v1.0
 
+## Aktualizacja 2026-12-04: wnioski / inventory
+
+Zrealizowano moduł wniosków i UI oraz transakcyjne rezerwacje z bezpiecznym provisioning retry. Dodano ograniczone Docker discovery i pełną walidację grafu referencji PHP/companions. Następne zależności Runtime Manager: zaufany collector PostgreSQL/deployment, wyłączny handoff writera, integracja rzeczywistych leases i gateway. Wdrożenie i testy300/60min/backup-restore pozostają niezaliczone.
+
+
 ## Code-only release packages — 4 grudnia 2026
 
 Dodano create/verify dla deterministycznego archiwum kodu z niezmiennego commitu i SHA-256 każdego pliku. Odczyt pochodzi z Git objects, nie z working tree; .env, live data/backups, caches, dependencies i historyczne versions są wyłączone. Verifier czyta nagłówki po512B i payload strumieniowo; odrzuca links/PAX/GNU/traversal, duplikaty, uszkodzenia i dodatkowe gzip/tar dane przed ich użyciem.13 testów offline przechodzi; pełny Python suite67 passed. CI dodatkowo buduje i sprawdza realny pakiet repozytorium. To integralność/provenance, nie podpis wydawcy; wymagany jest zaufany expected-sha256. Brak extract/deploy/rollback i brak zmian serwera.

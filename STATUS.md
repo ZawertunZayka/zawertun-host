@@ -1,5 +1,12 @@
 # Bieżący stan ZSTI Host
 
+## Wnioski i weryfikacja inventory — 4 grudnia 2026
+
+Dodano rzeczywisty workflow wniosków: PostgreSQL, historia i powiadomienia, panel ucznia/admina, rezerwacja24h oraz atomowe zużycie przy tworzeniu projektu. Zwykłe tworzenie uwzględnia rezerwacje; nieudany provisioning oddaje miejsce dopiero po potwierdzonym cleanup. Odmowa brokera lub brak budżetu oznacza waiting, nie przekroczenie limitów. Migracja jest addytywna; istniejące konta/dane zachowane.
+
+Rust discovery odczytuje także zatrzymane kontenery przez przypięte ID. Fleet verifier wiąże PHP/SFTP/net2ftp, sieci i key volumes z niezależną zaufaną konfiguracją. Nie przejmuje jeszcze roli produkcyjnego writera. Lokalne wyniki:192 Rust passed +1jawnie ignored Docker lab, Clippy/fmt OK,148 backend passed,2 rzeczywiste PostgreSQL test suites passed, frontend typecheck i18 browser checks passed. Nowy test rzeczywistego fleet discovery wymaga wyniku CI. Szczegóły: docs/test-results/requests-fleet-2026-12-04.md. Brak zmian serwera i brak potwierdzenia pojemności300.
+
+
 ## Code-only release packages — 4 grudnia 2026
 
 Dodano create/verify dla deterministycznego archiwum kodu z niezmiennego commitu i SHA-256 każdego pliku. Odczyt pochodzi z Git objects, nie z working tree; .env, live data/backups, caches, dependencies i historyczne versions są wyłączone. Verifier czyta nagłówki po512B i payload strumieniowo; odrzuca links/PAX/GNU/traversal, duplikaty, uszkodzenia i dodatkowe gzip/tar dane przed ich użyciem.13 testów offline przechodzi; pełny Python suite67 passed. CI dodatkowo buduje i sprawdza realny pakiet repozytorium. To integralność/provenance, nie podpis wydawcy; wymagany jest zaufany expected-sha256. Brak extract/deploy/rollback i brak zmian serwera.

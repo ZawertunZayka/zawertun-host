@@ -5,6 +5,8 @@ use std::{env, path::PathBuf};
 use uuid::Uuid;
 use zawertun_runtime_inspector::{
     control::{BollardOperations, ContainerOperations},
+    discovery::{discover, DiscoveryConfig, DockerInventoryReader},
+    fleet_profile::{verify_fleet, TrustedProject},
     inventory::ResourceCeilings,
     network_profile::verify_network_profile,
     php_profile::{verify_php_configuration, LsmExpectation, PhpPolicy},
@@ -34,7 +36,7 @@ async fn real_php_configuration_network_and_pinned_stop_start() {
         API_DEFAULT_VERSION,
     )
     .unwrap();
-    let policy = PhpPolicy {
+    let make_policy = || PhpPolicy {
         resources: ResourceCeilings {
             memory_bytes: 128 * 1024 * 1024,
             nano_cpus: 250_000_000,
@@ -45,6 +47,7 @@ async fn real_php_configuration_network_and_pinned_stop_start() {
         network_id: &network_id,
         lsm: LsmExpectation::AppArmor("docker-default"),
     };
+    let policy = make_policy();
     let inspected = docker.inspect_container(&container_id, None).await.unwrap();
     assert_eq!(inspected.id.as_deref(), Some(container_id.as_str()));
     assert_eq!(
@@ -70,12 +73,45 @@ async fn real_php_configuration_network_and_pinned_stop_start() {
     let network = docker.inspect_network(&network_id, None).await.unwrap();
     verify_network_profile(&network, project, &network_id, &container_id, true, &[])
         .unwrap_or_else(|error| panic!("real active network rejected: {error:?}"));
+    let reader = DockerInventoryReader(docker.clone());
+    let discovered = discover(&reader, DiscoveryConfig::default()).await.unwrap();
+    assert_eq!(discovered.containers().len(), 1);
+    assert_eq!(discovered.networks().len(), 1);
+    assert!(discovered.containers().contains_key(&container_id));
+    let fleet = verify_fleet(
+        &discovered,
+        vec![TrustedProject {
+            project,
+            owner,
+            container_id: &container_id,
+            php: make_policy(),
+            php_infrastructure_ids: &[],
+            net2ftp_ingress_ids: &[],
+            companions: vec![],
+        }],
+    )
+    .expect("real Docker inventory must pass complete fleet verification");
     let operations =
-        BollardOperations::from_verified_inventory(docker.clone(), vec![profile]).unwrap();
+        BollardOperations::from_verified_inventory(docker.clone(), fleet.into_parts().0).unwrap();
     assert!(operations.inspect(project, owner).await.unwrap().running);
     operations.stop(project).await.unwrap();
     assert!(!operations.inspect(project, owner).await.unwrap().running);
     let stopped = docker.inspect_container(&container_id, None).await.unwrap();
+    let stopped_inventory = discover(&reader, DiscoveryConfig::default()).await.unwrap();
+    assert_eq!(
+        stopped_inventory.containers().len(),
+        1,
+        "stopped resources must remain in complete inventory"
+    );
+    assert_eq!(
+        stopped_inventory.containers()[&container_id]
+            .inspect
+            .state
+            .as_ref()
+            .unwrap()
+            .running,
+        Some(false)
+    );
     let profile = verify_php_configuration(&stopped, project, owner, &policy)
         .unwrap_or_else(|error| panic!("real stopped PHP configuration rejected: {error:?}"));
     assert!(!profile.project.running);

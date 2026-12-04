@@ -1,5 +1,14 @@
 # Historia zmian
 
+## Unreleased — capacity requests and runtime inventory
+
+- Add Polish student/admin project request UI, persisted history/notifications and bounded24h approvals.
+- Atomically consume reservations and safely restore them after confirmed provisioning cleanup.
+- Add PostgreSQL concurrency/API tests and browser request workflows.
+- Add bounded stopped/running Docker discovery, companion policy checks and complete referenced fleet graph validation.
+- Extend disposable Docker CI to validate discovered fleet before Bollard stop/start.
+
+
 ## Code-only release packages — 4 grudnia 2026
 
 Dodano create/verify dla deterministycznego archiwum kodu z niezmiennego commitu i SHA-256 każdego pliku. Odczyt pochodzi z Git objects, nie z working tree; .env, live data/backups, caches, dependencies i historyczne versions są wyłączone. Verifier czyta nagłówki po512B i payload strumieniowo; odrzuca links/PAX/GNU/traversal, duplikaty, uszkodzenia i dodatkowe gzip/tar dane przed ich użyciem.13 testów offline przechodzi; pełny Python suite67 passed. CI dodatkowo buduje i sprawdza realny pakiet repozytorium. To integralność/provenance, nie podpis wydawcy; wymagany jest zaufany expected-sha256. Brak extract/deploy/rollback i brak zmian serwera.

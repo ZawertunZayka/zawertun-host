@@ -1,5 +1,12 @@
 # Rust core — etap eksperymentalny
 
+## Inventory graph integration — 2026-12-04
+
+`discovery` collects a bounded, timed, repeated Docker snapshot including stopped managed containers. Its output is explicitly unverified. `fleet_profile` checks the complete referenced graph against independently trusted project owners, immutable image/container/network IDs and deployment policy. `companion_profile` validates SFTP and all three net2ftp roles, resource ceilings, mounts, environment, commands, namespaces and security settings. A claimed container volume path cannot replace an independent volume inspection. Unknown resources, partial companion sets, conflicting ownership or topology fail closed.
+
+This is library integration, not the sole-writer executable. Legacy restart policies, image trust, host firewall enforcement and surviving session quiescence still require an explicit handoff. Unreferenced orphan networks/volumes are outside discovery coverage. Real net2ftp kernel fixtures remain gated. See docs/test-results/requests-fleet-2026-12-04.md.
+
+
 ## Staged runtime recovery — 4 grudnia 2026
 
 RecoveryPlan sprawdza pełną, stronicowaną listę intents PostgreSQL względem niezależnie zweryfikowanego inventory PHP, następnie odtwarza stan przez inspekcje Docker. Limity rozmiaru/cursorów i timeouty są obowiązkowe; błąd nie ujawnia częściowego controller i nie wykonuje start/stop/zapisówDB. Zablokowane konto otrzymuje lokalny ManualStopped bez nadpisywania trwałego intent. Wynik PendingRecovery nie udostępnia controller przed jawnym activate_after_quiescence: sesje przeżywające restart managera wymagają niezależnego wygaszenia/odtworzenia.11 nowych testów; lokalny Rust workspace169 passed,1ignored Docker opt-in. Rozszerzono też jawny test PostgreSQL o recovery; jego realny wynik wymaga osobnego joba CI. Pełny executable/collector/handoff nadal nie jest gotowy.
