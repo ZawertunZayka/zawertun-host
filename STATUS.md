@@ -1,5 +1,12 @@
 # Bieżący stan ZSTI Host
 
+## Supervisor i bariery komend — 6 grudnia 2026
+
+Potwierdzono i naprawiono race: idle/manual-drain supervisor ignorował command fence i mógł zatrzymać projekt podczas niepewnego CAS. Candidate i worker ponownie sprawdzają barierę; decyzja o przyjęciu stop jest atomowa z fence. Już przyjęte operacje kończą się normalnie. CommandFenced trafia do osobnego licznika deferred; inne błędy nie są ukrywane. DurableCommands wydaje jeden supervisor z tym samym, uporządkowanym inventory bez ujawniania raw controller. Powtórne attach, również przez clone, jest odrzucane; wymiana po zamknięciu wymaga pełnego recovery.
+
+Lokalnie214 Rust tests passed +1jawnie ignored Docker lab, fmt/Clippy OK. Dodano6 regresji obejmujących bariery, późno przyjęty worker, normalny koniec wcześniej przyjętego stop, SFTP drain, niepewny enable i pojedynczy attach. CI dla tej zmiany jest jeszcze wymagane. Executable pozostaje read-only, serwer bez zmian. Raport: docs/test-results/idle-command-integration-2026-12-06.md.
+
+
 ## Trwałe komendy runtime — 6 grudnia 2026
 
 Dodano DurableCommands: PostgreSQL CAS przed lokalnym enable/stop, jeden zaakceptowany rozkaz na projekt i globalnie32, bez nieograniczonej kolejki. Rozłączenie/timeout klienta nie anuluje przyjętej komendy ani nie zwalnia jej slotów. Niepewny commit, drift/deletion lub błąd zastosowania blokuje dalsze komendy/wake/leases projektu do niezależnego recovery. Potwierdzony stale CAS/account rejection pozwala na bezpieczną nową próbę. Lista właścicieli pochodzi z odzyskanego controller, nie z parametrów klienta.

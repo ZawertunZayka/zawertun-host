@@ -1,5 +1,10 @@
 # Bezpieczeństwo ZSTI Host
 
+## Idle supervisor / durable commands — 2026-12-06
+
+Command uncertainty fences now cover background idle and manual-drain workers as well as wake/lease admission. Candidate checks alone are insufficient: worker acceptance is fenced atomically under the same intent gate. CommandFenced is distinct from Busy and runtime failure; aggregate deferred counts do not hide other stop errors. The sole supervisor API uses verified registry identities and does not expose a manual-command bypass. Legacy writer/privileged handoff and independent recovery quiescence are still required.
+
+
 ## Durable runtime commands — 2026-12-06
 
 Manual command actors still require independent backend authorization; these library methods grant no public access. DurableCommands must be the sole manual desired-state writer. PostgreSQL commits are never inferred from caller timeouts. Missing projects/intents, legacy drift, invalid source responses, DB ambiguity or failed application close project admissions. Old queued wakes are fenced before persistence; already accepted operations and live leases drain normally. Do not retain raw controller/manual-writer bypasses or reset uncertainty without independent DB/runtime quiescence.

@@ -1,5 +1,10 @@
 # Zawertun Engine — architektura i granice odbioru
 
+## Idle supervisor / durable commands — 2026-12-06
+
+DurableCommands.idle_supervisor derives a sorted inventory from the same recovered registry and issues only one supervisor across coordinator clones. It exposes no raw manual-controller handle. Background idle/manual-drain admission checks command fences again under the intent gate after acquiring the project operation lock; a stop already accepted before the fence may finish. Manual stop applied by the owning durable command remains permitted through its own fence. Dropped/shut-down supervisor replacement requires complete manager recovery.
+
+
 ## Durable runtime commands — 2026-12-06
 
 DurableCommands consumes a recovered controller, derives its owner registry internally, and exposes CAS desired-state changes plus guarded wake/lease admissions. Up to32 owned command tasks, at most one per project; rejected concurrent commands have no persistence side effects. Admission fencing invalidates pre-existing queued wake epochs before CAS. Successful PostgreSQL persistence precedes local application; active manual-stop leases return Draining for the existing supervisor. An uncertain commit/application stays fenced and requires independent DB/runtime quiescence and full recovery.

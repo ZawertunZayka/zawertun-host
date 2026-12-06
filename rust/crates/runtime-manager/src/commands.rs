@@ -9,12 +9,13 @@
 use crate::{
     control::{ContainerOperations, ControlError, RuntimeControl},
     intent::StartGuard,
+    supervisor::{IdleSupervisor, IdleTarget, SupervisorConfig, SupervisorError},
 };
 use std::{
     collections::HashMap,
     future::Future,
     sync::{
-        atomic::{AtomicU8, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
         Arc,
     },
     time::Duration,
@@ -116,6 +117,7 @@ struct Inner<O: ContainerOperations, G: StartGuard, S: DesiredStore> {
     projects: HashMap<Uuid, Arc<Project>>,
     slots: Arc<Semaphore>,
     config: CommandConfig,
+    supervisor_attached: AtomicBool,
 }
 pub struct DurableCommands<O: ContainerOperations, G: StartGuard, S: DesiredStore>(
     Arc<Inner<O, G, S>>,
@@ -168,8 +170,34 @@ impl<O: ContainerOperations, G: StartGuard, S: DesiredStore> DurableCommands<O, 
             projects,
             slots: Arc::new(Semaphore::new(config.max_in_flight)),
             config,
+            supervisor_attached: AtomicBool::new(false),
         })))
     }
+    /// Startup only: derive the same fixed registry and expose no raw controller
+    /// clone. Issued once per recovered coordinator (including across clones).
+    /// A stopped/dropped supervisor is replaced through full manager recovery.
+    pub fn idle_supervisor(
+        &self,
+        config: SupervisorConfig,
+    ) -> Result<IdleSupervisor<O, G>, SupervisorError> {
+        let mut inventory: Vec<_> = self
+            .0
+            .projects
+            .iter()
+            .map(|(project, entry)| IdleTarget {
+                project: *project,
+                owner: entry.owner,
+            })
+            .collect();
+        inventory.sort_by_key(|target| target.project);
+        let supervisor = IdleSupervisor::new(self.0.controller.clone(), inventory, config)?;
+        self.0
+            .supervisor_attached
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .map_err(|_| SupervisorError::AlreadyAttached)?;
+        Ok(supervisor)
+    }
+
     fn project(&self, owner: Uuid, project: Uuid) -> Result<Arc<Project>, CommandError> {
         let entry = self
             .0

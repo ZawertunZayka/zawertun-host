@@ -45,6 +45,7 @@ impl Default for SupervisorConfig {
 pub enum SupervisorError {
     InvalidConfig,
     InvalidInventory,
+    AlreadyAttached,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -53,6 +54,8 @@ pub struct SweepReport {
     pub eligible: usize,
     pub stopped: usize,
     pub manual_stopped: usize,
+    /// Command-fenced projects; no Docker stop is attempted.
+    pub deferred: usize,
     pub failed: usize,
     pub timed_out: usize,
 }
@@ -118,6 +121,10 @@ impl<O: ContainerOperations, G: StartGuard> IdleSupervisor<O, G> {
                 .await
             {
                 Ok(None) => continue,
+                Err(ControlError::CommandFenced) => {
+                    report.deferred += 1;
+                    continue;
+                }
                 Err(_) => {
                     report.failed += 1;
                     continue;
@@ -158,6 +165,7 @@ impl<O: ContainerOperations, G: StartGuard> IdleSupervisor<O, G> {
                 Ok(Err(
                     ControlError::IdleTooSoon | ControlError::ActiveLeases | ControlError::Disabled,
                 )) => (),
+                Ok(Err(ControlError::CommandFenced)) => report.deferred += 1,
                 Ok(Err(_)) => report.failed += 1,
                 Err(_) => report.timed_out += 1,
             }
@@ -197,7 +205,7 @@ impl<O: ContainerOperations, G: StartGuard> IdleSupervisor<O, G> {
                         _ = shutdown_requested(&mut shutdown) => return,
                         report = self.sweep_at(clock()) => {
                             tracing::debug!(examined=report.examined,eligible=report.eligible,
-                                stopped=report.stopped,manual_stopped=report.manual_stopped,failed=report.failed,timed_out=report.timed_out,
+                                stopped=report.stopped,manual_stopped=report.manual_stopped,deferred=report.deferred,failed=report.failed,timed_out=report.timed_out,
                                 "runtime idle sweep completed");
                         }
                     }

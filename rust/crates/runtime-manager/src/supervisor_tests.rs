@@ -623,3 +623,77 @@ async fn queued_enable_survives_timeout_and_completed_manual_drain() {
         .await
         .is_ok());
 }
+
+#[tokio::test]
+async fn command_fences_defer_idle_sleep_and_manual_drain_until_released() {
+    let (controller, fake, _directory, targets) = fixture(2).await;
+    let lease = controller
+        .acquire(targets[1].owner, targets[1].project, LeaseKind::Sftp)
+        .await
+        .unwrap();
+    assert_eq!(
+        controller.stop(targets[1].owner, targets[1].project).await,
+        Err(ControlError::ActiveLeases)
+    );
+    drop(lease);
+    for target in &targets {
+        controller
+            .fence_commands(target.owner, target.project)
+            .await
+            .unwrap();
+    }
+    let mut supervisor = IdleSupervisor::new(
+        controller.clone(),
+        targets.clone(),
+        SupervisorConfig::default(),
+    )
+    .unwrap();
+    let report = supervisor
+        .sweep_at(Instant::now() + Duration::from_secs(601))
+        .await;
+    assert_eq!((report.eligible, report.stopped, report.failed), (0, 0, 0));
+    assert_eq!(report.deferred, 2);
+    assert!(fake.stops.lock().unwrap().is_empty());
+    assert!(fake.inspections.lock().unwrap().is_empty());
+    for target in &targets {
+        controller
+            .unfence_commands(target.owner, target.project)
+            .await
+            .unwrap();
+    }
+    let report = supervisor
+        .sweep_at(Instant::now() + Duration::from_secs(601))
+        .await;
+    assert_eq!((report.stopped, report.manual_stopped), (2, 1));
+}
+
+#[tokio::test]
+async fn background_stop_admitted_before_command_fence_finishes_normally() {
+    let (controller, fake, _directory, targets) = fixture(1).await;
+    let target = targets[0];
+    *fake.blocked.lock().unwrap() = Some(target.project);
+    let mut supervisor =
+        IdleSupervisor::new(controller.clone(), targets, SupervisorConfig::default()).unwrap();
+    let task = tokio::spawn(async move {
+        supervisor
+            .sweep_at(Instant::now() + Duration::from_secs(601))
+            .await
+    });
+    fake.entered.notified().await;
+    controller
+        .fence_commands(target.owner, target.project)
+        .await
+        .unwrap();
+    fake.release.add_permits(1);
+    let report = task.await.unwrap();
+    assert_eq!((report.stopped, report.failed, report.deferred), (1, 0, 0));
+    assert!(!fake.running.lock().unwrap()[&target.project]);
+    controller
+        .unfence_commands(target.owner, target.project)
+        .await
+        .unwrap();
+    controller
+        .start(target.owner, target.project, Duration::from_secs(2))
+        .await
+        .unwrap();
+}

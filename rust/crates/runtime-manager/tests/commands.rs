@@ -568,3 +568,102 @@ async fn accepted_desired_command_fences_previously_queued_wake_before_database_
         Application::Stopped
     );
 }
+
+#[tokio::test]
+async fn attached_supervisor_drains_sftp_manual_stop_without_raw_controller_access() {
+    use zawertun_runtime_inspector::supervisor::SupervisorConfig;
+    let lab = lab(CommandConfig::default()).await;
+    let mut supervisor = lab
+        .commands
+        .idle_supervisor(SupervisorConfig::default())
+        .unwrap();
+    let lease = lab
+        .commands
+        .acquire(id(90), id(1), LeaseKind::Sftp)
+        .await
+        .unwrap();
+    assert_eq!(
+        command(&lab.commands, id(1), 0, Desired::ManualStopped)
+            .await
+            .unwrap()
+            .application,
+        Application::Draining
+    );
+    assert_eq!(supervisor.sweep().await.stopped, 0);
+    drop(lease);
+    let report = supervisor.sweep().await;
+    assert_eq!((report.stopped, report.manual_stopped), (1, 1));
+    assert_eq!(
+        lab.commands
+            .wake(id(90), id(1), Duration::from_secs(2))
+            .await,
+        Err(CommandError::Local(ControlError::Disabled))
+    );
+    command(&lab.commands, id(1), 1, Desired::Enabled)
+        .await
+        .unwrap();
+    lab.commands
+        .wake(id(90), id(1), Duration::from_secs(2))
+        .await
+        .unwrap();
+}
+#[tokio::test]
+async fn attached_supervisor_does_not_drain_during_uncertain_enable_commit() {
+    use zawertun_runtime_inspector::supervisor::SupervisorConfig;
+    let lab = lab(CommandConfig {
+        persistence_timeout: Duration::from_millis(10),
+        ..CommandConfig::default()
+    })
+    .await;
+    let mut supervisor = lab
+        .commands
+        .idle_supervisor(SupervisorConfig::default())
+        .unwrap();
+    let lease = lab
+        .commands
+        .acquire(id(90), id(1), LeaseKind::Sftp)
+        .await
+        .unwrap();
+    assert_eq!(
+        command(&lab.commands, id(1), 0, Desired::ManualStopped)
+            .await
+            .unwrap()
+            .application,
+        Application::Draining
+    );
+    drop(lease);
+    lab.source.0.block.store(true, Ordering::SeqCst);
+    assert_eq!(
+        command(&lab.commands, id(1), 1, Desired::Enabled).await,
+        Err(CommandError::PersistenceTimeout)
+    );
+    let report = supervisor.sweep().await;
+    assert_eq!((report.deferred, report.stopped, report.failed), (1, 0, 0));
+    assert_eq!(lab.operations.0.stops.load(Ordering::SeqCst), 0);
+}
+#[tokio::test]
+async fn only_one_supervisor_can_be_attached_across_coordinator_clones() {
+    use zawertun_runtime_inspector::supervisor::{SupervisorConfig, SupervisorError};
+    let lab = lab(CommandConfig::default()).await;
+    let clone = lab.commands.clone();
+    assert!(matches!(
+        lab.commands.idle_supervisor(SupervisorConfig {
+            batch_size: 0,
+            ..SupervisorConfig::default()
+        }),
+        Err(SupervisorError::InvalidConfig)
+    ));
+    let supervisor = lab
+        .commands
+        .idle_supervisor(SupervisorConfig::default())
+        .unwrap();
+    assert!(matches!(
+        clone.idle_supervisor(SupervisorConfig::default()),
+        Err(SupervisorError::AlreadyAttached)
+    ));
+    drop(supervisor);
+    assert!(matches!(
+        clone.idle_supervisor(SupervisorConfig::default()),
+        Err(SupervisorError::AlreadyAttached)
+    ));
+}

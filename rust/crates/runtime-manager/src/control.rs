@@ -73,6 +73,7 @@ pub enum ControlError {
     IdleTooSoon,
     AuthorizationUnavailable,
     ResourceDenied,
+    CommandFenced,
 }
 
 /// Internal maintenance work; deciding to drain never reasserts an old intent.
@@ -549,7 +550,7 @@ impl<O: ContainerOperations, G: StartGuard> RuntimeControl<O, G> {
                 .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_add(1))
                 .map_err(|_| ControlError::InvalidState)?;
         }
-        self.finish_manual_stop(entry, owner, project).await
+        self.finish_manual_stop(entry, owner, project, false).await
     }
 
     /// Retry an already requested manual stop after leases drain. It must not
@@ -560,7 +561,7 @@ impl<O: ContainerOperations, G: StartGuard> RuntimeControl<O, G> {
         project: Uuid,
     ) -> Result<(), ControlError> {
         let entry = self.project(owner, project).await?;
-        self.finish_manual_stop(entry, owner, project).await
+        self.finish_manual_stop(entry, owner, project, true).await
     }
 
     async fn finish_manual_stop(
@@ -568,6 +569,7 @@ impl<O: ContainerOperations, G: StartGuard> RuntimeControl<O, G> {
         entry: Arc<Project>,
         owner: Uuid,
         project: Uuid,
+        respect_command_fence: bool,
     ) -> Result<(), ControlError> {
         let slot = self
             .stop_slots
@@ -580,10 +582,23 @@ impl<O: ContainerOperations, G: StartGuard> RuntimeControl<O, G> {
             let _writer = writer;
             let _slot = slot;
             let _guard = entry.operation.lock().await;
-            let ticket = match entry.lifecycle.begin_manual_stop() {
-                Ok(ticket) => ticket,
-                Err(LifecycleError::NotRunning) => return Ok(()),
-                Err(error) => return Err(map_lifecycle(error)),
+            let ticket = {
+                let _intent = entry
+                    .intent_gate
+                    .lock()
+                    .map_err(|_| ControlError::InvalidState)?;
+                if respect_command_fence
+                    && entry
+                        .command_fenced
+                        .load(std::sync::atomic::Ordering::SeqCst)
+                {
+                    return Err(ControlError::CommandFenced);
+                }
+                match entry.lifecycle.begin_manual_stop() {
+                    Ok(ticket) => ticket,
+                    Err(LifecycleError::NotRunning) => return Ok(()),
+                    Err(error) => return Err(map_lifecycle(error)),
+                }
             };
             let transition = Transition {
                 lifecycle: entry.lifecycle.clone(),
@@ -628,6 +643,12 @@ impl<O: ContainerOperations, G: StartGuard> RuntimeControl<O, G> {
         now: std::time::Instant,
     ) -> Result<Option<StopReason>, ControlError> {
         let entry = self.project(owner, project).await?;
+        if entry
+            .command_fenced
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(ControlError::CommandFenced);
+        }
         let state = entry.lifecycle.snapshot().map_err(map_lifecycle)?;
         if state.runtime != Runtime::Running
             || [state.http, state.terminal, state.sftp, state.background]
@@ -654,6 +675,12 @@ impl<O: ContainerOperations, G: StartGuard> RuntimeControl<O, G> {
         now: std::time::Instant,
     ) -> Result<(), ControlError> {
         let entry = self.project(owner, project).await?;
+        if entry
+            .command_fenced
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(ControlError::CommandFenced);
+        }
         // Avoid spawning a task for manual/stopped/unknown/active projects.
         // This is advisory only; the worker rechecks after acquiring its lock.
         let snapshot = entry.lifecycle.snapshot().map_err(map_lifecycle)?;
@@ -692,10 +719,22 @@ impl<O: ContainerOperations, G: StartGuard> RuntimeControl<O, G> {
             let _writer = writer;
             let _slot = slot;
             let _guard = entry.operation.lock().await;
-            let ticket = entry
-                .lifecycle
-                .begin_idle_stop(idle_for, now)
-                .map_err(map_lifecycle)?;
+            let ticket = {
+                let _intent = entry
+                    .intent_gate
+                    .lock()
+                    .map_err(|_| ControlError::InvalidState)?;
+                if entry
+                    .command_fenced
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                {
+                    return Err(ControlError::CommandFenced);
+                }
+                entry
+                    .lifecycle
+                    .begin_idle_stop(idle_for, now)
+                    .map_err(map_lifecycle)?
+            };
             let transition = Transition {
                 lifecycle: entry.lifecycle.clone(),
                 ticket: Some(ticket),
@@ -816,5 +855,66 @@ mod tests {
             .acquire(owner, project, LeaseKind::Http)
             .await
             .unwrap();
+    }
+    #[tokio::test]
+    async fn background_stop_waiting_for_operation_lock_rechecks_command_fence() {
+        use std::{fs::File, os::unix::fs::PermissionsExt};
+        for manual in [false, true] {
+            let owner = Uuid::from_u128(1);
+            let project = Uuid::from_u128(2);
+            let running = Arc::new(AtomicBool::new(true));
+            let directory = tempfile::tempdir().unwrap();
+            std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))
+                .unwrap();
+            let controller = RuntimeControl::new(
+                Operations(running.clone()),
+                Scheduler::new(1, 1, Duration::from_secs(2)).unwrap(),
+                WriterLock::acquire(&File::open(directory.path()).unwrap()).unwrap(),
+                Guard,
+            );
+            controller
+                .register(owner, project, Desired::Enabled)
+                .await
+                .unwrap();
+            controller.reconcile(owner, project).await.unwrap();
+            let entry = controller.project(owner, project).await.unwrap();
+            if manual {
+                entry.lifecycle.manual_stop().unwrap();
+            }
+            let held = entry.operation.lock().await;
+            let task = tokio::spawn({
+                let controller = controller.clone();
+                async move {
+                    if manual {
+                        controller.drain_manual_stop(owner, project).await
+                    } else {
+                        controller
+                            .idle_stop_after(owner, project, Duration::ZERO)
+                            .await
+                    }
+                }
+            });
+            tokio::time::timeout(Duration::from_secs(2), async {
+                while controller.stop_slots.available_permits() == 8 {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            controller.fence_commands(owner, project).await.unwrap();
+            drop(held);
+            assert_eq!(task.await.unwrap(), Err(ControlError::CommandFenced));
+            assert!(running.load(Ordering::SeqCst));
+            controller.unfence_commands(owner, project).await.unwrap();
+            if manual {
+                controller.drain_manual_stop(owner, project).await.unwrap();
+            } else {
+                controller
+                    .idle_stop_after(owner, project, Duration::ZERO)
+                    .await
+                    .unwrap();
+            }
+            assert!(!running.load(Ordering::SeqCst));
+        }
     }
 }

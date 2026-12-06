@@ -1,5 +1,10 @@
 # Plan wydania ZSTI Host v1.0
 
+## Idle supervisor / durable commands — 2026-12-06
+
+Integrated the idle supervisor with the durable command boundary and closed background-stop fence races. Full executable/legacy-writer handoff, trusted policy collector, gateway/session integration,300-site/soak/crash/restore acceptance remain unfinished. No production activation.
+
+
 ## Durable runtime commands — 2026-12-06
 
 Implemented durable manual command boundary and pre-CAS wake/lease fencing. Sole-writer executable, trusted deployment policy collector, gateway/session integration, full300-site/60-minute/restore acceptance remain open. No production activation.

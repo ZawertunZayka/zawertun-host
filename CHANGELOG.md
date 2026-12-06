@@ -1,5 +1,12 @@
 # Historia zmian
 
+## Idle supervisor / durable commands — 2026-12-06
+
+- Respect durable-command fences in automatic idle sleep and manual-drain candidate/worker admission.
+- Expose one registry-derived idle supervisor through DurableCommands without returning a raw controller clone.
+- Count command-fenced work as deferred; retain existing error reporting and accepted-stop completion.
+
+
 ## Durable runtime commands — 2026-12-06
 
 - Add bounded PostgreSQL CAS/manual-command coordination, cancellation-safe owned work and per-project uncertainty latches.
