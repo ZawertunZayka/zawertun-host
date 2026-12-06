@@ -30,6 +30,7 @@ struct Project {
     operation: Mutex<()>,
     intent_gate: std::sync::Mutex<()>,
     epoch: std::sync::atomic::AtomicU64,
+    command_fenced: std::sync::atomic::AtomicBool,
 }
 
 // A panicking or cancelled supervisor never leaves a transition looking safe.
@@ -289,8 +290,68 @@ impl<O: ContainerOperations, G: StartGuard> RuntimeControl<O, G> {
                 operation: Mutex::new(()),
                 intent_gate: std::sync::Mutex::new(()),
                 epoch: std::sync::atomic::AtomicU64::new(0),
+                command_fenced: std::sync::atomic::AtomicBool::new(false),
             }),
         );
+        Ok(())
+    }
+
+    /// Internal startup identity snapshot; never a tenant-selected inventory.
+    pub(crate) async fn command_targets(&self) -> Result<Vec<(Uuid, Uuid)>, ControlError> {
+        let registry = self.projects.lock().await;
+        let mut targets = Vec::with_capacity(registry.len());
+        for (project, entry) in registry.iter() {
+            if entry
+                .command_fenced
+                .load(std::sync::atomic::Ordering::SeqCst)
+                || entry.lifecycle.snapshot().map_err(map_lifecycle)?.runtime == Runtime::Unknown
+            {
+                return Err(ControlError::NeedsReconcile);
+            }
+            targets.push((*project, entry.owner));
+        }
+        Ok(targets)
+    }
+
+    /// Called only by the durable coordinator's owned command task, BEFORE CAS.
+    /// Existing accepted mutations/leases can drain, but old queued wakes lose
+    /// their epoch and no fresh wake or lease crosses this admission boundary.
+    pub(crate) async fn fence_commands(
+        &self,
+        owner: Uuid,
+        project: Uuid,
+    ) -> Result<(), ControlError> {
+        use std::sync::atomic::Ordering;
+        let entry = self.project(owner, project).await?;
+        let _intent = entry
+            .intent_gate
+            .lock()
+            .map_err(|_| ControlError::InvalidState)?;
+        if entry.command_fenced.swap(true, Ordering::SeqCst) {
+            return Err(ControlError::NeedsReconcile);
+        }
+        entry
+            .epoch
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_add(1))
+            .map_err(|_| ControlError::InvalidState)?;
+        Ok(())
+    }
+
+    /// Never called after an ambiguous commit/local failure. A new complete
+    /// recovery creates a fresh registry only after independent quiescence.
+    pub(crate) async fn unfence_commands(
+        &self,
+        owner: Uuid,
+        project: Uuid,
+    ) -> Result<(), ControlError> {
+        let entry = self.project(owner, project).await?;
+        let _intent = entry
+            .intent_gate
+            .lock()
+            .map_err(|_| ControlError::InvalidState)?;
+        entry
+            .command_fenced
+            .store(false, std::sync::atomic::Ordering::SeqCst);
         Ok(())
     }
 
@@ -349,7 +410,23 @@ impl<O: ContainerOperations, G: StartGuard> RuntimeControl<O, G> {
         kind: LeaseKind,
     ) -> Result<Lease, ControlError> {
         let entry = self.project(owner, project).await?;
+        if entry
+            .command_fenced
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(ControlError::Busy);
+        }
         self.guard.authorize_start(project, owner).await?;
+        let _intent = entry
+            .intent_gate
+            .lock()
+            .map_err(|_| ControlError::InvalidState)?;
+        if entry
+            .command_fenced
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(ControlError::Busy);
+        }
         entry.lifecycle.acquire(kind).map_err(map_lifecycle)
     }
 
@@ -364,6 +441,9 @@ impl<O: ContainerOperations, G: StartGuard> RuntimeControl<O, G> {
         use std::sync::atomic::Ordering;
         let entry = self.project(owner, project).await?;
         let epoch = entry.epoch.load(Ordering::SeqCst);
+        if entry.command_fenced.load(Ordering::SeqCst) {
+            return Err(ControlError::Busy);
+        }
         let snapshot = entry.lifecycle.snapshot().map_err(map_lifecycle)?;
         if snapshot.desired != Desired::Enabled {
             return Err(ControlError::Disabled);
@@ -379,7 +459,9 @@ impl<O: ContainerOperations, G: StartGuard> RuntimeControl<O, G> {
             .start_for_classified(owner, project, wait, move || async move {
                 let _writer = writer;
                 let _guard = entry.operation.lock().await;
-                if entry.epoch.load(Ordering::SeqCst) != epoch {
+                if entry.command_fenced.load(Ordering::SeqCst)
+                    || entry.epoch.load(Ordering::SeqCst) != epoch
+                {
                     return Err(OperationError::Failed);
                 }
                 if entry.lifecycle.snapshot().map_err(|_| ())?.runtime == Runtime::Unknown {
@@ -418,7 +500,8 @@ impl<O: ContainerOperations, G: StartGuard> RuntimeControl<O, G> {
                 }
                 let enabled = {
                     let _intent = entry.intent_gate.lock().map_err(|_| ())?;
-                    entry.epoch.load(Ordering::SeqCst) == epoch
+                    !entry.command_fenced.load(Ordering::SeqCst)
+                        && entry.epoch.load(Ordering::SeqCst) == epoch
                         && entry.lifecycle.snapshot().map_err(|_| ())?.desired == Desired::Enabled
                 };
                 if !enabled {
