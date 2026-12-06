@@ -483,10 +483,21 @@ pub fn verify_companion_configuration(
                 .iter()
                 .find(|v| v.destination == destination)
                 .ok_or(CompanionError::Mounts)?;
+            // The Linux daemon supplies "z" for a legacy named-volume Bind
+            // with omitted mode. On an AppArmor-only container without SELinux
+            // labels that marker has no relabel effect. Keep exact Bind syntax
+            // and every source/name/driver/RW/propagation check; never infer or
+            // relax SELinux MCS policy, or permit explicit tenant relabel flags.
+            let daemon_volume_mode = expected.typ == "volume"
+                && expected.mode.is_empty()
+                && matches!(&policy.lsm, LsmExpectation::AppArmor(_))
+                && blank(&value.process_label)
+                && blank(&value.mount_label)
+                && mount.mode.as_deref() == Some("z");
             if mount.typ.as_deref() != Some(expected.typ)
                 || mount.source.as_deref() != Some(expected.source.as_str())
                 || mount.rw != Some(expected.writable)
-                || mount.mode.as_deref() != Some(expected.mode)
+                || !(mount.mode.as_deref() == Some(expected.mode) || daemon_volume_mode)
                 || mount.name.as_deref() != expected.name.as_deref()
                 || (expected.typ == "bind"
                     && (!blank(&mount.driver) || mount.propagation.as_deref() != Some("rprivate")))

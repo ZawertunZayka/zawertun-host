@@ -359,3 +359,91 @@ fn excess_environment_and_unexpected_bind_sets_are_bounded_and_rejected() {
         Err(CompanionError::Mounts)
     ));
 }
+
+#[test]
+fn default_named_volume_z_representation_is_accepted_only_for_unlabelled_apparmor() {
+    for kind in [Kind::Sftp, Kind::Net2FtpSftp] {
+        let mut value = fixture(kind);
+        value["Mounts"][1]["Mode"] = json!("z");
+        assert!(verify(value.clone(), kind).is_ok());
+        value["ProcessLabel"] = json!("");
+        value["MountLabel"] = json!("");
+        assert!(verify(value, kind).is_ok());
+    }
+}
+
+#[test]
+fn named_volume_z_does_not_ignore_selinux_labels_or_selinux_expectations() {
+    for label in ["ProcessLabel", "MountLabel"] {
+        let mut value = fixture(Kind::Sftp);
+        value["Mounts"][1]["Mode"] = json!("z");
+        value[label] = json!("system_u:object_r:container_file_t:s0:c1,c2");
+        assert!(matches!(
+            verify(value, Kind::Sftp),
+            Err(CompanionError::Mounts)
+        ));
+    }
+    let process = "system_u:system_r:container_t:s0:c1,c2";
+    let mount = "system_u:object_r:container_file_t:s0:c1,c2";
+    let mut value = fixture(Kind::Sftp);
+    value["ProcessLabel"] = json!(process);
+    value["MountLabel"] = json!(mount);
+    let mut expected = policy(Kind::Sftp);
+    expected.lsm =
+        zawertun_runtime_inspector::php_profile::LsmExpectation::Selinux { process, mount };
+    let normal: ContainerInspectResponse = serde_json::from_value(value.clone()).unwrap();
+    assert!(verify_companion_configuration(&normal, project(), owner(), &expected).is_ok());
+    value["Mounts"][1]["Mode"] = json!("z");
+    let relabelled: ContainerInspectResponse = serde_json::from_value(value).unwrap();
+    assert!(matches!(
+        verify_companion_configuration(&relabelled, project(), owner(), &expected),
+        Err(CompanionError::Mounts)
+    ));
+}
+
+#[test]
+fn volume_representation_compatibility_does_not_accept_other_modes_or_bind_relabelling() {
+    for mode in [
+        "rw,z", "z,rw", "Z", "ro", "rw", "ro,z", "z,ro", "z,foo", " z", "z ",
+    ] {
+        let mut value = fixture(Kind::Sftp);
+        value["Mounts"][1]["Mode"] = json!(mode);
+        assert!(
+            matches!(verify(value, Kind::Sftp), Err(CompanionError::Mounts)),
+            "{mode}"
+        );
+    }
+    let mut value = fixture(Kind::Sftp);
+    value["Mounts"][0]["Mode"] = json!("z");
+    assert!(matches!(
+        verify(value, Kind::Sftp),
+        Err(CompanionError::Mounts)
+    ));
+    let mut value = fixture(Kind::Sftp);
+    value["Mounts"][1]["Mode"] = json!("z");
+    let binding = value["HostConfig"]["Binds"][1].as_str().unwrap().to_owned();
+    value["HostConfig"]["Binds"][1] = json!(format!("{binding}:z"));
+    assert!(matches!(
+        verify(value, Kind::Sftp),
+        Err(CompanionError::Mounts)
+    ));
+}
+
+#[test]
+fn default_volume_z_retains_name_source_rw_driver_and_propagation_checks() {
+    for (field, invalid) in [
+        ("Name", json!("foreign-volume")),
+        ("Source", json!("/foreign/volume/_data")),
+        ("RW", json!(false)),
+        ("Driver", json!("foreign-driver")),
+        ("Propagation", json!("rshared")),
+    ] {
+        let mut value = fixture(Kind::Sftp);
+        value["Mounts"][1]["Mode"] = json!("z");
+        value["Mounts"][1][field] = invalid;
+        assert!(
+            matches!(verify(value, Kind::Sftp), Err(CompanionError::Mounts)),
+            "{field}"
+        );
+    }
+}
