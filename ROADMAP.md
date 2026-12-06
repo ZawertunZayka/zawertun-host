@@ -1,5 +1,9 @@
 # Plan wydania ZSTI Host v1.0
 
+## Najbliższy zakres wykonawczy — 6 grudnia 2026
+
+Zrealizowano SQLx źródło PHP i przypięcie polityki uruchomienia do zatwierdzonego obrazu oraz konfiguracji projektu. Dalej: połączyć pełne polityki PHP/SFTP/net2ftp w VerifiedFleet, niezależne quiescence i przekazanie writera, następnie rzeczywisty supervisor i leases gateway. Długie testy wydajności i pełny odbiór pozostają etapem końcowym; przy zmianach wykonywane są krótkie testy danego komponentu oraz istniejące automatyczne CI.
+
 ## Native SFTP audit w istniejącym Rust executable — 6 grudnia 2026
 
 Dodano opt-in --audit-native-sftp do zawertun-runtime-inspector: rzeczywisty bounded SQLx read-only/repeatable-read snapshot prywatnej konfiguracji, dwa pełne Docker discovery i ponowna walidacja całej konfiguracji PostgreSQL. Klucz/komenda/Env oczekiwane pochodzą z bazy i osobno zatwierdzonego immutable image ID, nie z badanego kontenera. Brak private policy, pending/uncertain, drift, nil UUID, podwójne porty/IDs i running zablokowanego konta powodują odmowę. Współdzielone walidatory zachowują ścisłe wymagania sieci/volume i RestartPolicy=no; legacy unless-stopped nie jest automatycznie poprawiane.

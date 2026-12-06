@@ -1,5 +1,11 @@
 # Rust core — etap eksperymentalny
 
+## PHP w istniejącym executable — 6 grudnia 2026
+
+Dodano opt-in `--audit-php DOCKER_SOCKET`. Istniejący binary łączy bounded SQLx PhpSnapshotStore z pełnym raw discovery, niezależnym zatwierdzonym image ID i prywatnymi przypięciami sieci/peerów, waliduje dwa snapshoty, następnie ponownie sprawdza PostgreSQL. Cmd/Entrypoint/Env pochodzą z zatwierdzonego obrazu, HOME z przepisu platformy, PS1 z aktualnego slug w PostgreSQL. Pełny zbiór discovered zh-p musi odpowiadać zbiorowi PHP; legacy static containers wymagają osobnego postępowania. Ręcznie zatrzymany lub zablokowany projekt nie może być running. To etap zbierania zaufanej konfiguracji dla Runtime Manager, bez Docker mutations i bez VerifiedFleet.
+
+Zakres obecny: AppArmor, jeden zatwierdzony obraz, do100PHP, ceiling128MiB/0.25CPU/64PIDs, dokładna zgodność RAM z DB; net2ftp/SFTP nie są objęte wynikiem tego trybu. Wynik zawiera tylko liczniki i writer_ready=false/host_attestation=false. Lokalnie nowe7 testów audit passed, store5/5, PHP15/15, fleet5/5 i startup4/4. Rzeczywista próba całego CLI wraz z Docker i PostgreSQL nie została jeszcze wykonana; nie utożsamiać testów komponentów z odbiorem writera. Instrukcja: PHP_AUDIT.md. Pełny writer/handoff, wszystkie leases i test300sites pozostają kolejnymi etapami.
+
 ## Native SFTP audit w istniejącym Rust executable — 6 grudnia 2026
 
 Dodano opt-in --audit-native-sftp do zawertun-runtime-inspector: rzeczywisty bounded SQLx read-only/repeatable-read snapshot prywatnej konfiguracji, dwa pełne Docker discovery i ponowna walidacja całej konfiguracji PostgreSQL. Klucz/komenda/Env oczekiwane pochodzą z bazy i osobno zatwierdzonego immutable image ID, nie z badanego kontenera. Brak private policy, pending/uncertain, drift, nil UUID, podwójne porty/IDs i running zablokowanego konta powodują odmowę. Współdzielone walidatory zachowują ścisłe wymagania sieci/volume i RestartPolicy=no; legacy unless-stopped nie jest automatycznie poprawiane.

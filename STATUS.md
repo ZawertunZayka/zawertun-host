@@ -1,5 +1,9 @@
 # Bieżący stan ZSTI Host
 
+## Integracja źródła PHP — 6 grudnia 2026
+
+Dodano read-only SQLx snapshot PHP: istniejący intent, właściciel, immutable container ID, slug i przydziały dysku/RAM. Skan zachowuje konta zablokowane oraz ręcznie zatrzymane projekty; brak bootstrap, drift i niepoprawne rekordy blokują przejęcie. Obraz i sieć wymagają niezależnych przypięć wdrożenia. Walidator PHP sprawdza teraz również pełne Entrypoint/Cmd/Env, z oczekiwaniami z zatwierdzonego obrazu i zaufanej konfiguracji projektu. Lokalnie 5 testów store oraz 15 PHP, 5 fleet i 4 startup passed. Rzeczywista rozszerzona próba PostgreSQL i Docker pozostaje w CI. Nie włączono writera ani nie zmieniono serwera. Istniejący binary obsługuje teraz --audit-php z niezależnymi przypięciami obrazu/sieci, dwoma discovery i rewalidacją DB; nowe7 component tests passed. Cały CLI Docker+PG nie ma jeszcze realnego pozytywnego acceptance; szczegóły w docs/PHP_AUDIT.md.
+
 ## Native SFTP audit w istniejącym Rust executable — 6 grudnia 2026
 
 Dodano opt-in --audit-native-sftp do zawertun-runtime-inspector: rzeczywisty bounded SQLx read-only/repeatable-read snapshot prywatnej konfiguracji, dwa pełne Docker discovery i ponowna walidacja całej konfiguracji PostgreSQL. Klucz/komenda/Env oczekiwane pochodzą z bazy i osobno zatwierdzonego immutable image ID, nie z badanego kontenera. Brak private policy, pending/uncertain, drift, nil UUID, podwójne porty/IDs i running zablokowanego konta powodują odmowę. Współdzielone walidatory zachowują ścisłe wymagania sieci/volume i RestartPolicy=no; legacy unless-stopped nie jest automatycznie poprawiane.

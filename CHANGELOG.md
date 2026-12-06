@@ -1,5 +1,12 @@
 # Historia zmian
 
+## 2026-12-06 — PHP trusted collection
+
+- SQLx: ograniczony, spójny i tylko do odczytu snapshot PHP z istniejących projektów oraz rust_project_intents; ponowna walidacja wykrywa drift.
+- PHP adoption: dokładne sprawdzenie Entrypoint/Cmd/Env z niezależnej polityki; dodatkowe zmienne, w tym LD_PRELOAD, nie są automatycznie zaufane.
+- Istniejący rzeczywisty Docker fixture wyprowadza oczekiwania z przypiętego obrazu i jawnych ustawień lab, nie z badanego kontenera.
+- Brak migracji danych, automatycznego bootstrap lub zmian production.
+
 ## Native SFTP audit w istniejącym Rust executable — 6 grudnia 2026
 
 Dodano opt-in --audit-native-sftp do zawertun-runtime-inspector: rzeczywisty bounded SQLx read-only/repeatable-read snapshot prywatnej konfiguracji, dwa pełne Docker discovery i ponowna walidacja całej konfiguracji PostgreSQL. Klucz/komenda/Env oczekiwane pochodzą z bazy i osobno zatwierdzonego immutable image ID, nie z badanego kontenera. Brak private policy, pending/uncertain, drift, nil UUID, podwójne porty/IDs i running zablokowanego konta powodują odmowę. Współdzielone walidatory zachowują ścisłe wymagania sieci/volume i RestartPolicy=no; legacy unless-stopped nie jest automatycznie poprawiane.

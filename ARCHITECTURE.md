@@ -1,5 +1,9 @@
 # Zawertun Engine — architektura i granice odbioru
 
+## Źródło polityki PHP — 6 grudnia 2026
+
+runtime-store::php zbiera tożsamość PHP i istniejące trwałe intents w read-only repeatable-read transakcji. Limity czasu i liczby rekordów są obowiązkowe. Właściciel, status, eligibility, wersja intent, slug, ID kontenera i przydziały podlegają ponownej walidacji. Niezależne przypięcia obrazu/sieci i domyślne polecenie zatwierdzonego obrazu pozostają osobnym źródłem wdrożenia. Nie powstaje nowy daemon, tabela kopii polityki ani drugi właściciel Docker.
+
 ## Native SFTP audit w istniejącym Rust executable — 6 grudnia 2026
 
 Dodano opt-in --audit-native-sftp do zawertun-runtime-inspector: rzeczywisty bounded SQLx read-only/repeatable-read snapshot prywatnej konfiguracji, dwa pełne Docker discovery i ponowna walidacja całej konfiguracji PostgreSQL. Klucz/komenda/Env oczekiwane pochodzą z bazy i osobno zatwierdzonego immutable image ID, nie z badanego kontenera. Brak private policy, pending/uncertain, drift, nil UUID, podwójne porty/IDs i running zablokowanego konta powodują odmowę. Współdzielone walidatory zachowują ścisłe wymagania sieci/volume i RestartPolicy=no; legacy unless-stopped nie jest automatycznie poprawiane.
