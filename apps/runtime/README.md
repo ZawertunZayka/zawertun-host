@@ -10,7 +10,7 @@ Przed włączeniem potrzebny jest odrębny, krótko ważny dostęp przypisany do
 
 ## Uprawnienia i zasoby
 
-Backend łączy się z usługą `runtime` przez `/run/zawertun-runtime/runtime.sock` we współdzielonym wolumenie Compose. Usługa runtime ma bezpośredni dostęp do gniazda Docker. Działa z siecią `none`, systemem plików tylko do odczytu i limitem zasobów. Jej obraz zawiera moduły standardowe Node.js.
+Backend łączy się z usługą `runtime` przez `/run/zawertun-runtime/runtime.sock` we współdzielonym wolumenie Compose. Usługa runtime ma bezpośredni dostęp do gniazda Docker. Działa z siecią `none`, systemem plików tylko do odczytu i limitem zasobów. Jej obraz zawiera moduły standardowe Node.js oraz pakiet flock z util-linux.
 
 Broker realizuje zamknięty zestaw operacji używanych przez panel. Każdy istniejący zasób musi mieć właściwą nazwę z UUID i etykietę właściciela projektu. Dla wcześniejszych wolumenów natywnego SFTP obsługiwana jest ich dokładna nazwa `zh-sshkeys-<UUID>`, ponieważ wcześniejszy kod tworzył je bez etykiet.
 
@@ -50,3 +50,9 @@ node --test apps/runtime/test/*.test.mjs
 ```
 
 W odrębnej maszynie z markerem `/etc/zsti-disposable-test`, SELinux Enforcing i zbudowanymi obrazami można uruchomić `sudo env ZAWERTUN_DISPOSABLE_STACK=true bash tests/net2ftp-sftp-smoke.sh`. Próba tworzy tymczasową prywatną sieć i kontenery, sprawdza rzeczywiste hasło SFTP, zapis/odczyt, chroot i odczytowy rootfs, a następnie usuwa zasoby testowe. Nie potwierdza routingu panelu ani uploadu HTTP. Te ścieżki wymagają osobnego odbioru pełnego stosu i przeglądarki.
+
+## Wspólny writer lock z Rust
+
+ENTRYPOINT najpierw blokuje /run/zawertun-writer/private/docker-writer.lock. Katalog0700 i plik0600 należą do UID procesu; links/hardlinks są odrzucane. Deskryptor9 przechodzi do Node i pozostaje otwarty do końca procesu. Konflikt kończy launcher kodem75, przed bind/unlink runtime.sock. Prywatny named volume runtime_writer nie jest dostępny dla backendu ani projektów. Nie usuwać lock file, także po awarii.
+
+Przyszły Rust manager musi użyć tego samego wolumenu i inode. Sam lock nie wyłącza starych obrazów, restart policy Docker ani już przyjętych operacji daemona/terminala. SIGKILL nie jest potwierdzeniem quiescence. Pełny handoff i inventory/provisioning parity nadal wymagają osobnego odbioru; nie przełączać production na samym locku. Zmienna ZAWERTUN_WRITER_DIRECTORY jest konfiguracją zaufanego hosta/testu, nie parametrem klienta. Guard main sprawdza odziedziczony FD, lecz nie jest samodzielnym attestation flock. Pakiet pochodzi z [Alpine Linux flock](https://pkgs.alpinelinux.org/packages?name=flock); jego dokładną wersję trzeba utrwalić po teście obrazu do pakietu wydania.

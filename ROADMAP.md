@@ -1,5 +1,10 @@
 # Plan wydania ZSTI Host v1.0
 
+## Shared runtime writer protocol — 2026-12-06
+
+Working on release stage1: legacy broker now has the shared writer protocol in source/Compose. Rust executable assembly remains unfinished. Required next: independent trusted policy collection, staged startup/readiness/reconciliation, create/delete inventory refresh and a handoff proving disabled legacy writers/restart policies plus quiescent daemon/session operations. Do not equate lock release with a completed handoff.
+
+
 ## Idle supervisor / durable commands — 2026-12-06
 
 Integrated the idle supervisor with the durable command boundary and closed background-stop fence races. Full executable/legacy-writer handoff, trusted policy collector, gateway/session integration,300-site/soak/crash/restore acceptance remain unfinished. No production activation.

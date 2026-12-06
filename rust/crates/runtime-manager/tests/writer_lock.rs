@@ -99,3 +99,125 @@ fn rejects_untrusted_directories_symlinks_hardlinks_and_file_permissions() {
     fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o755)).unwrap();
     assert!(WriterLock::acquire(&dir).is_err());
 }
+
+fn legacy(path: &std::path::Path) -> Command {
+    let mut command = Command::new("sh");
+    command
+        .arg(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../apps/runtime/entrypoint.sh"),
+        )
+        .env("ZAWERTUN_WRITER_DIRECTORY", path)
+        .env(
+            "ZH_TEST_SERVER",
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../apps/runtime/server.mjs"),
+        );
+    command
+}
+
+#[test]
+fn rust_writer_prevents_legacy_entrypoint_from_executing_any_command() {
+    let directory = tempdir().unwrap();
+    fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let descriptor = File::open(directory.path()).unwrap();
+    let held = WriterLock::acquire(&descriptor).unwrap();
+    let result = legacy(directory.path())
+        .args(["node", "-e", "console.log('UNSAFE_START')"])
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(75));
+    assert!(result.stdout.is_empty());
+    drop(held);
+    let result = legacy(directory.path())
+        .args(["node", "-e", "console.log('LEGACY_READY')"])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(result.stdout).unwrap().trim(),
+        "LEGACY_READY"
+    );
+}
+
+#[test]
+fn running_node_holds_same_kernel_lease_until_process_crash() {
+    let directory = tempdir().unwrap();
+    fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let descriptor = File::open(directory.path()).unwrap();
+    let mut node = legacy(directory.path())
+        .args([
+            "node",
+            "-e",
+            "import(require('node:url').pathToFileURL(process.env.ZH_TEST_SERVER).href).then(m=>{m.verifyWriterDescriptor();console.log('LEGACY_READY');setInterval(()=>{},1000)})",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let output = node.stdout.take().unwrap();
+    let line = BufReader::new(output).lines().next().unwrap().unwrap();
+    assert_eq!(line, "LEGACY_READY");
+    assert!(WriterLock::acquire(&descriptor).is_err());
+    assert_eq!(
+        legacy(directory.path())
+            .args(["node", "-e", "process.exit(0)"])
+            .status()
+            .unwrap()
+            .code(),
+        Some(75)
+    );
+    node.kill().unwrap();
+    node.wait().unwrap();
+    assert!(WriterLock::acquire(&descriptor).is_ok());
+}
+
+#[test]
+fn legacy_launcher_refuses_insecure_or_linked_lock_resources() {
+    let directory = tempdir().unwrap();
+    fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(!legacy(directory.path())
+        .args(["node", "-e", "process.exit(0)"])
+        .status()
+        .unwrap()
+        .success());
+    fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let outside = tempdir().unwrap();
+    let target = outside.path().join("file");
+    fs::write(&target, b"preserve").unwrap();
+    let lock = directory.path().join("docker-writer.lock");
+    symlink(&target, &lock).unwrap();
+    assert!(!legacy(directory.path())
+        .args(["node", "-e", "process.exit(0)"])
+        .status()
+        .unwrap()
+        .success());
+    fs::remove_file(&lock).unwrap();
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::hard_link(&target, &lock).unwrap();
+    assert!(!legacy(directory.path())
+        .args(["node", "-e", "process.exit(0)"])
+        .status()
+        .unwrap()
+        .success());
+    assert_eq!(fs::read(&target).unwrap(), b"preserve");
+}
+
+#[test]
+fn bare_node_cannot_validate_a_writer_descriptor_without_the_launcher() {
+    let directory = tempdir().unwrap();
+    fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let descriptor = File::open(directory.path()).unwrap();
+    let held = WriterLock::acquire(&descriptor).unwrap();
+    let server =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../apps/runtime/server.mjs");
+    let status = Command::new("node").args(["-e", "import(require('node:url').pathToFileURL(process.env.ZH_TEST_SERVER).href).then(m=>m.verifyWriterDescriptor())"])
+        .env("ZH_TEST_SERVER", server).env("ZAWERTUN_WRITER_DIRECTORY", directory.path())
+        .stdout(Stdio::null()).stderr(Stdio::null()).status().unwrap();
+    assert!(!status.success());
+    drop(held);
+}

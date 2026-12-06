@@ -1,5 +1,10 @@
 # Zawertun Engine — architektura i granice odbioru
 
+## Shared runtime writer protocol — 2026-12-06
+
+The Node image entrypoint acquires docker-writer.lock in /run/zawertun-writer/private (runtime_writer named volume). The file/inode is persistent and never unlinked. Node retains descriptor9 across exec; Rust WriterLock must use exactly this same filesystem/inode during future handoff, not a copied lock file or separate directory. Only runtime mounts the private volume. Mutual exclusion is cooperative and does not drain Docker daemon work or control restart policies. The read-only Rust inspector remains read-only.
+
+
 ## Idle supervisor / durable commands — 2026-12-06
 
 DurableCommands.idle_supervisor derives a sorted inventory from the same recovered registry and issues only one supervisor across coordinator clones. It exposes no raw manual-controller handle. Background idle/manual-drain admission checks command fences again under the intent gate after acquiring the project operation lock; a stop already accepted before the fence may finish. Manual stop applied by the owning durable command remains permitted through its own fence. Dropped/shut-down supervisor replacement requires complete manager recovery.

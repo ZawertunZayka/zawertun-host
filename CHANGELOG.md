@@ -1,5 +1,11 @@
 # Historia zmian
 
+## Shared runtime writer protocol — 2026-12-06
+
+- Make the Node broker image cooperate with the Rust flock writer protocol using a private volume and inherited process descriptor.
+- Reject competing launcher startup before modifying the live Unix socket; add Linux process interop and disposable Docker image/crash tests.
+
+
 ## Idle supervisor / durable commands — 2026-12-06
 
 - Respect durable-command fences in automatic idle sleep and manual-drain candidate/worker admission.

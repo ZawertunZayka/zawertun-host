@@ -1,5 +1,10 @@
 # Bezpieczeństwo ZSTI Host
 
+## Shared runtime writer protocol — 2026-12-06
+
+The shared launcher verifies owner-only directory/file metadata, rejects symlink/hardlink resources, rechecks opened inode after nonblocking flock, and preserves the descriptor through Node lifetime. The Node main guard checks descriptor identity; it is not independent proof of flock ownership. Privileged operators must not bypass the image entrypoint or configure distinct lock directories. Old images do not cooperate. SIGKILL releases the kernel lease but does not establish Docker/session quiescence. No automatic live handoff or production activation is authorized by this change.
+
+
 ## Idle supervisor / durable commands — 2026-12-06
 
 Command uncertainty fences now cover background idle and manual-drain workers as well as wake/lease admission. Candidate checks alone are insufficient: worker acceptance is fenced atomically under the same intent gate. CommandFenced is distinct from Busy and runtime failure; aggregate deferred counts do not hide other stop errors. The sole supervisor API uses verified registry identities and does not expose a manual-command bypass. Legacy writer/privileged handoff and independent recovery quiescence are still required.

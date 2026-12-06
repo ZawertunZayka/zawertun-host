@@ -1,5 +1,12 @@
 # Bieżący stan ZSTI Host
 
+## Wspólny lock Node/Rust — 6 grudnia 2026
+
+Rozpoczęto warunek konieczny integracji executable: rzeczywisty Node broker z nowego obrazu przechodzi przez launcher flock zgodny z Rust WriterLock. Prywatny named volume runtime_writer nie jest montowany do backendu. FD9 pozostaje przy procesie Node; drugi broker odpada przed unlink socketu. Launcher odrzuca links/hardlinks i niebezpieczne permissions; main Node sprawdza odziedziczony descriptor przed zmianą socketu. Nie usuwa lock file ani nie używa stale PID files.
+
+Lokalnie218 Rust tests,21 Node broker tests,fmt/Clippy i odmowa testu Docker poza disposable CI przeszły. Dodano rzeczywisty Docker image/lease/SIGKILL test do CI; jego wynik jest jeszcze wymagany. To NIE jest pełny Runtime Manager executable/handoff: stare obrazy, Docker restart policies, kończące się mutacje, SFTP/terminal leases oraz trusted inventory collector nadal blokują przełączenie. Nie uruchomiono nic na production. Raport: docs/test-results/shared-writer-2026-12-06.md.
+
+
 ## Supervisor i bariery komend — 6 grudnia 2026
 
 Potwierdzono i naprawiono race: idle/manual-drain supervisor ignorował command fence i mógł zatrzymać projekt podczas niepewnego CAS. Candidate i worker ponownie sprawdzają barierę; decyzja o przyjęciu stop jest atomowa z fence. Już przyjęte operacje kończą się normalnie. CommandFenced trafia do osobnego licznika deferred; inne błędy nie są ukrywane. DurableCommands wydaje jeden supervisor z tym samym, uporządkowanym inventory bez ujawniania raw controller. Powtórne attach, również przez clone, jest odrzucane; wymiana po zamknięciu wymaga pełnego recovery.

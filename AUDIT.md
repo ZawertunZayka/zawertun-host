@@ -1,5 +1,10 @@
 # Audyt ZSTI Host
 
+## Shared runtime writer protocol — 2026-12-06
+
+Implemented a prerequisite for the open multi-writer finding: the new Node image uses the same kernel lock protocol as Rust, and competing startup cannot unlink the active socket. Four new interop/metadata regressions and21 Node broker tests pass locally. Actual image verification is delegated to the disposable CI job. The overall sole-writer/executable/recovery finding remains OPEN; no deployed legacy image has been changed.
+
+
 ## Delta rust-core — 6 grudnia 2026
 
 - Naprawiono: queued wake mógł wykonać start podczas oczekiwania manual CAS. Pre-CAS epoch/admission fence i regresja blokują stare queued wake oraz nowe leases przed zapisem.

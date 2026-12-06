@@ -1,5 +1,6 @@
 import http from 'node:http';
 import {mkdir,chmod,unlink} from 'node:fs/promises';
+import {fstatSync,lstatSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {
  containerIdentity,containerSpec,networkIdentity,networkSpec,volumeIdentity,volumeSpec,
@@ -449,7 +450,20 @@ export class RuntimeBroker {
  }
 }
 
+// This checks launcher FD identity, not standalone proof of flock ownership.
+// The fixed image entrypoint acquires the kernel lease; privileged operators
+// must not bypass it or give writers different directories.
+export function verifyWriterDescriptor(directory=process.env.ZAWERTUN_WRITER_DIRECTORY||'/run/zawertun-writer/private'){
+ const parent=lstatSync(directory),path=lstatSync(`${directory}/docker-writer.lock`),opened=fstatSync(9);
+ const owner=process.geteuid();
+ if(!parent.isDirectory()||parent.isSymbolicLink()||parent.uid!==owner||(parent.mode&0o777)!==0o700
+  ||!path.isFile()||path.isSymbolicLink()||path.uid!==owner||(path.mode&0o777)!==0o600||path.nlink!==1
+  ||!opened.isFile()||opened.dev!==path.dev||opened.ino!==path.ino||opened.uid!==owner||(opened.mode&0o777)!==0o600||opened.nlink!==1)
+  throw new Error('Runtime requires the shared writer launcher');
+}
+
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+ verifyWriterDescriptor();
  const socket='/run/zawertun-runtime/runtime.sock';
  await mkdir('/run/zawertun-runtime',{recursive:true,mode:0o750});
  await unlink(socket).catch(error=>{if(error.code!=='ENOENT')throw error;});
