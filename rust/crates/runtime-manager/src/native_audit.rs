@@ -185,7 +185,9 @@ pub fn verify_native_snapshot(
 
 // Mounts is runtime metadata, not ordered command/configuration input. The
 // daemon may enumerate its mount map in a different order. Preserve every
-// element and all fields (including duplicates), and normalize only this order.
+// element and all fields (including duplicates). ExposedPorts is a Docker JSON
+// object which Bollard deserializes by draining a randomized HashMap into a Vec;
+// only that map's key order is also normalized. Never sort command/Env/bind lists.
 pub(crate) fn same_container_metadata(
     left: &ContainerInspectResponse,
     right: &ContainerInspectResponse,
@@ -195,6 +197,13 @@ pub(crate) fn same_container_metadata(
     for value in [&mut left, &mut right] {
         if let Some(mounts) = value.mounts.as_mut() {
             mounts.sort_by(|a, b| a.destination.cmp(&b.destination));
+        }
+        if let Some(ports) = value
+            .config
+            .as_mut()
+            .and_then(|config| config.exposed_ports.as_mut())
+        {
+            ports.sort();
         }
     }
     left == right
@@ -236,4 +245,53 @@ pub fn unchanged_native_inventory(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod metadata_tests {
+    use super::*;
+    use bollard::models::ContainerConfig;
+
+    #[test]
+    fn exposed_port_object_order_does_not_create_false_drift() {
+        let left = ContainerInspectResponse {
+            config: Some(ContainerConfig {
+                exposed_ports: Some(vec!["9000/tcp".into(), "8080/tcp".into()]),
+                cmd: Some(vec!["/bin/sh".into(), "-c".into(), "exec nginx".into()]),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut reordered = left.clone();
+        reordered
+            .config
+            .as_mut()
+            .unwrap()
+            .exposed_ports
+            .as_mut()
+            .unwrap()
+            .reverse();
+        assert!(same_container_metadata(&left, &reordered));
+        for extra in ["80/tcp", "9000/tcp"] {
+            let mut changed = reordered.clone();
+            changed
+                .config
+                .as_mut()
+                .unwrap()
+                .exposed_ports
+                .as_mut()
+                .unwrap()
+                .push(extra.into());
+            assert!(!same_container_metadata(&left, &changed));
+        }
+        reordered
+            .config
+            .as_mut()
+            .unwrap()
+            .cmd
+            .as_mut()
+            .unwrap()
+            .reverse();
+        assert!(!same_container_metadata(&left, &reordered));
+    }
 }

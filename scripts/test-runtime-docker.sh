@@ -311,3 +311,12 @@ exercise_result=$(timeout --kill-after=10s 180s "$runtime_binary" --exercise-php
 }
 printf '%s\n' "$exercise_result"
 echo 'Verified actual Rust executable with PostgreSQL desired state and real Docker runtime operations (disposable component test only).'
+# ExposedPorts is a JSON object; the client must not invent drift from its
+# randomized map-to-vector order. Keep the same strict checks on every pass.
+for attempt in {1..5}; do
+  audit_result=$(timeout --kill-after=5s 45s "$runtime_binary" --audit-php /var/run/docker.sock)
+  [[ $audit_result == 'php_metadata_verified=1 running=0 writer_ready=false host_attestation=false' ]] || {
+    echo 'Repeated stopped PHP metadata verification failed.' >&2; exit 1;
+  }
+done
+echo 'Verified five unchanged stopped PHP snapshots without disabling drift detection.'
