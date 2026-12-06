@@ -1,11 +1,11 @@
 import {docker} from './dockerClient.js';
 export {docker} from './dockerClient.js';
 import {config} from './config.js';
-import {sql,db} from './db.js';
+import {sql} from './db.js';
 import {SftpConfigurationStore} from './sftpConfiguration.js';
 import {provisionNativeSftp} from './nativeSftp.js';
-import {projects} from './schema.js';
-import {eq} from 'drizzle-orm';
+import {RuntimeConfigurationStore} from './runtimeConfiguration.js';
+import {provisionProjectRuntime} from './projectRuntimeProvisioning.js';
 import {writeFile,rename} from 'node:fs/promises';
 import tar from 'tar-stream';
 import {createHash} from 'node:crypto';
@@ -79,19 +79,11 @@ export async function imageFor(runtime:string,pkgs:string[]){
  const stream=await docker.buildImage(pack as unknown as NodeJS.ReadableStream,{t:tag,rm:true,forcerm:true,memory:512*1024*1024});
  await new Promise<void>((resolve,reject)=>docker.modem.followProgress(stream,(err:any,output:any[])=>{if(err||output?.some(x=>x.error))reject(new Error('Package image build failed'));else resolve();}));return tag;
 }
-export async function createRuntime(p:any,pkgs:string[]=[],{start=true}={}){
- const net=await docker.getNetwork(nname(p.id)).inspect().catch(()=>null);
- if(!net)await docker.createNetwork({Name:nname(p.id),Internal:true,CheckDuplicate:true,Options:{'com.docker.network.bridge.name':'zh'+p.id.replaceAll('-','').slice(0,10)},Labels:{'zawertun.project':p.id}});
- for(const name of ['zh-caddy','zh-mariadb']){try{await docker.getNetwork(nname(p.id)).connect({Container:name,EndpointConfig:{Aliases:name==='zh-mariadb'?['database']:[]}});}catch(e:any){if(!String(e.message).includes('already exists'))throw e;}}
- const image=await imageFor(p.runtime,pkgs);
- const c=await docker.createContainer({name:cname(p.id),Image:image,Hostname:p.slug,User:'1000:1000',WorkingDir:'/var/www/html',Env:['HOME=/var/www/html',`PS1=project@${p.slug}:/var/www/html$ `],Labels:{'zawertun.project':p.id,'zawertun.owner':p.user_id},HostConfig:{NetworkMode:nname(p.id),Binds:[`/opt/zawertun-host/data/projects/${p.id}:/var/www/html:rw`],ReadonlyRootfs:true,CapDrop:['ALL'],SecurityOpt:['no-new-privileges:true'],Memory:p.memory_mb*1024*1024,MemorySwap:p.memory_mb*1024*1024,NanoCpus:Math.floor(config.PROJECT_CPU*1e9),PidsLimit:config.PROJECT_PIDS,Tmpfs:{'/tmp':'rw,noexec,nosuid,nodev,size=32m,uid=1000,gid=1000'},LogConfig:logConfig,RestartPolicy:{Name:'unless-stopped'}}});
- if(start){
-  await c.start();
-  await new Promise(resolve=>setTimeout(resolve,800));
-  if(!(await c.inspect()).State.Running)throw new Error('Project runtime failed to start');
- }
-await db.update(projects).set({container_id:c.id}).where(eq(projects.id,p.id));
+export async function createRuntime(p:any,pkgs:string[]=[],{start=true,restore=false,replaceExisting=false}={}){
+ return provisionProjectRuntime(p,pkgs,{start,restore,replaceExisting},{docker,configurations:new RuntimeConfigurationStore(sql),
+  imageFor,nanoCpus:Math.floor(config.PROJECT_CPU*1e9),pidsLimit:config.PROJECT_PIDS,logConfig});
 }
+
 export async function runningSlot(){const rows=await docker.listContainers({filters:JSON.stringify({label:['zawertun.project'],status:['running']})});if(rows.filter(x=>!x.Names.some(n=>n.includes('sftp'))).length>=config.MAX_RUNNING)throw Object.assign(new Error('Global running project limit reached'),{statusCode:409});}
 export async function removeRuntime(id:string){const c=docker.getContainer(cname(id));await c.remove({force:true}).catch((e:any)=>{if(e.statusCode!==404)throw e});}
 export async function setupSftp(p:any,key:string,{start=true}={}){

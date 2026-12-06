@@ -87,7 +87,7 @@ try{
  if(new Set(ports).size!==ports.length)throw new Error('Duplicate SFTP ports in the source installation');
  // SFTP configuration may depend on the application network.
  for(const definition of definitions){
-  if(definition.type==='app')await createRuntime(definition.project,definition.packages,{start:false});
+  if(definition.type==='app')await createRuntime(definition.project,definition.packages,{start:false,restore:true});
  }
  for(const definition of definitions){
   if(definition.type==='sftp')await setupSftp(definition.project,definition.publicKey,{start:false});
