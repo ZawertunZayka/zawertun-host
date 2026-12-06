@@ -53,6 +53,11 @@ test('SFTP desired/applied configuration is private, generation-fenced and atomi
   const duplicateContainer=await create(),duplicateClaim=await a.begin(duplicateContainer,owner,key,image,'zawertun-sftp',{networkId});
   await assert.rejects(a.complete(duplicateContainer,duplicateClaim.generation,applied.container_id,24001),(e:any)=>e.code==='SFTP_CONFIGURATION_PERSISTENCE_UNCERTAIN');
   assert.equal((await first`select sftp_port from projects where id=${duplicateContainer}`)[0].sftp_port,null);
+  const stoppedDuringStart=await create(),stoppedClaim=await a.begin(stoppedDuringStart,owner,key,image,'zawertun-sftp',{networkId});
+  await first`update projects set status='stopped' where id=${stoppedDuringStart}`;
+  await assert.rejects(a.complete(stoppedDuringStart,stoppedClaim.generation,'8'.repeat(64),24008),(e:any)=>e.code==='SFTP_CONFIGURATION_PROJECT_STATE');
+  assert.equal((await first`select state from project_sftp_configuration where project_id=${stoppedDuringStart}`)[0].state,'pending');
+  await assert.rejects(a.begin(await create({status:'stopped'}),owner,key,image,'zawertun-sftp',{networkId}),(e:any)=>e.code==='SFTP_CONFIGURATION_PROJECT_STATE');
   const revoked=await create(),revokedClaim=await a.begin(revoked,owner,key,image,'zawertun-sftp',{networkId});
   await first`update users set disabled=true where id=${owner}`;
   await assert.rejects(a.complete(revoked,revokedClaim.generation,'7'.repeat(64),24007),(e:any)=>e.code==='SFTP_CONFIGURATION_ACCOUNT_BLOCKED');

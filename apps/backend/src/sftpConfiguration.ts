@@ -80,6 +80,7 @@ export class SftpConfigurationStore{
    await boundedTransaction(tx);
    const row=await project(tx,projectId,ownerId);
    if(!restore&&!row.available)throw failure(403,'SFTP_CONFIGURATION_ACCOUNT_BLOCKED');
+   if(!restore&&row.status!=='running')throw failure(409,'SFTP_CONFIGURATION_PROJECT_STATE');
    if(restore&&!portNumber.safeParse(row.sftp_port).success)throw failure(409,'SFTP_CONFIGURATION_SAVED_PORT_REQUIRED');
    if(row.sftp_port!==null&&!portNumber.safeParse(row.sftp_port).success)throw failure(409,'SFTP_CONFIGURATION_PROJECT_STATE');
    const [current]=await tx<ConfigurationRow[]>`select owner_id,generation,state,restore_mode,container_id,port from project_sftp_configuration where project_id=${projectId} for update`;
@@ -106,6 +107,7 @@ export class SftpConfigurationStore{
    }
    if(current.state!=='pending')throw failure(409,'SFTP_CONFIGURATION_CONFLICT');
    if(!current.restore_mode&&!row.available)throw failure(403,'SFTP_CONFIGURATION_ACCOUNT_BLOCKED');
+   if(!current.restore_mode&&row.status!=='running')throw failure(409,'SFTP_CONFIGURATION_PROJECT_STATE');
    await tx`update project_sftp_configuration set state='applied',applied_public_key=desired_public_key,applied_image_id=expected_image_id,applied_network_name=network_name,applied_network_id=expected_network_id,container_id=${containerId},port=${port},updated_at=now() where project_id=${projectId} and generation=${generation} and state='pending'`;
    await tx`update projects set sftp_port=${port} where id=${projectId}`;
   }));

@@ -32,7 +32,7 @@ test('known runtime failure cleans only own created ID and sanitizes key-bearing
  assert.deepEqual(f.events.slice(-2),['remove-created','uncertain']);assert.ok(!f.events.includes('complete'));
 });
 test('ambiguous commit leaves container intact; a known rejected commit can clean its own resource',async()=>{
- for(const code of ['SFTP_CONFIGURATION_PERSISTENCE_UNCERTAIN','SFTP_CONFIGURATION_CONFLICT','SFTP_CONFIGURATION_NOT_FOUND','SFTP_CONFIGURATION_PROJECT_STATE','SFTP_CONFIGURATION_INVALID']){
+ for(const code of ['SFTP_CONFIGURATION_PERSISTENCE_UNCERTAIN','SFTP_CONFIGURATION_CONFLICT','SFTP_CONFIGURATION_NOT_FOUND','SFTP_CONFIGURATION_PROJECT_STATE','SFTP_CONFIGURATION_INVALID','SFTP_CONFIGURATION_ACCOUNT_BLOCKED']){
   const known=code!=='SFTP_CONFIGURATION_PERSISTENCE_UNCERTAIN';
   const f=fixture();f.state.completeError=Object.assign(new Error('driver detail includes key'),{code});
   await assert.rejects(f.run(),{code:'SFTP_CONFIGURATION_UNCERTAIN'});assert.equal(f.events.includes('remove-created'),known);assert.equal(f.events.at(-1),'uncertain');

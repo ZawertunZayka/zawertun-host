@@ -107,10 +107,15 @@ sudo -n python3 - "$project" "$token" <<'PY'
 import os,pathlib,re,stat,sys
 project,token=sys.argv[1:]
 assert re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}',project)
+# GitHub-hosted /opt may be runner-owned/writable. In this explicitly
+# disposable VM only, harden that real directory before placing a fixed-path
+# privileged fixture beneath it. Never relax ancestry checks to accept it.
+opt=pathlib.Path('/opt');info=opt.lstat();assert stat.S_ISDIR(info.st_mode) and not opt.is_symlink()
+os.chown(opt,0,0);os.chmod(opt,0o755)
 base=pathlib.Path('/opt/zawertun-host/data/projects')
 for directory in reversed((base,*base.parents)):
     if not os.path.lexists(directory): directory.mkdir(mode=0o755)
-    info=directory.lstat();assert stat.S_ISDIR(info.st_mode) and info.st_uid==0 and not info.st_mode&0o022
+    info=directory.lstat();assert stat.S_ISDIR(info.st_mode) and info.st_uid==0 and not info.st_mode&0o022, 'Unsafe fixture ancestor: '+str(directory)
 root=base/project;marker=base.parent/('.native-sftp-'+project)
 assert not os.path.lexists(root) and not os.path.lexists(marker)
 fd=os.open(marker,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
