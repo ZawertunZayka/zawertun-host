@@ -2,6 +2,8 @@
 
 ## Shared runtime writer protocol — 2026-12-06
 
+Writer-directory overrides must have trusted, nonreplaceable ancestors as well as a private leaf. The default private named volume provides this boundary; a leaf mode check alone is not protection against an untrusted parent.
+
 The Node image entrypoint acquires docker-writer.lock in /run/zawertun-writer/private (runtime_writer named volume). The file/inode is persistent and never unlinked. Node retains descriptor9 across exec; Rust WriterLock must use exactly this same filesystem/inode during future handoff, not a copied lock file or separate directory. Only runtime mounts the private volume. Mutual exclusion is cooperative and does not drain Docker daemon work or control restart policies. The read-only Rust inspector remains read-only.
 
 

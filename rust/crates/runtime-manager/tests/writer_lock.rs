@@ -221,3 +221,58 @@ fn bare_node_cannot_validate_a_writer_descriptor_without_the_launcher() {
     assert!(!status.success());
     drop(held);
 }
+
+#[test]
+fn last_owner_drop_unlocks_even_while_unrelated_fork_retains_descriptor() {
+    use std::{
+        os::{fd::AsRawFd, unix::net::UnixStream},
+        process,
+    };
+    struct Forked {
+        pid: libc::pid_t,
+        signal: Option<UnixStream>,
+    }
+    impl Drop for Forked {
+        fn drop(&mut self) {
+            drop(self.signal.take()); // EOF lets the child exit on every assertion path.
+            loop {
+                let result = unsafe { libc::waitpid(self.pid, std::ptr::null_mut(), 0) };
+                if result >= 0
+                    || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted
+                {
+                    break;
+                }
+            }
+        }
+    }
+    let directory = tempdir().unwrap();
+    fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let descriptor = File::open(directory.path()).unwrap();
+    let held = WriterLock::acquire(&descriptor).unwrap();
+    let (parent, child) = UnixStream::pair().unwrap();
+    let pid = unsafe { libc::fork() };
+    assert!(pid >= 0, "fork failed: {}", std::io::Error::last_os_error());
+    if pid == 0 {
+        // Multithreaded test process: child performs ONLY async-signal-safe
+        // syscalls, no allocation, locks, destructors or Rust runtime calls.
+        unsafe {
+            libc::close(parent.as_raw_fd());
+            let mut byte = 0u8;
+            libc::read(child.as_raw_fd(), (&mut byte as *mut u8).cast(), 1);
+            libc::_exit(0);
+        }
+    }
+    assert_ne!(pid as u32, process::id());
+    drop(child);
+    let _fork = Forked {
+        pid,
+        signal: Some(parent),
+    };
+    drop(held);
+    assert_eq!(
+        command(directory.path()).status().unwrap().code(),
+        Some(0),
+        "an unrelated fork's inherited descriptor must not prolong a completed owner's lease"
+    );
+    assert!(WriterLock::acquire(&descriptor).is_ok());
+}

@@ -4,7 +4,7 @@
 
 Rozpoczęto warunek konieczny integracji executable: rzeczywisty Node broker z nowego obrazu przechodzi przez launcher flock zgodny z Rust WriterLock. Prywatny named volume runtime_writer nie jest montowany do backendu. FD9 pozostaje przy procesie Node; drugi broker odpada przed unlink socketu. Launcher odrzuca links/hardlinks i niebezpieczne permissions; main Node sprawdza odziedziczony descriptor przed zmianą socketu. Nie usuwa lock file ani nie używa stale PID files.
 
-Lokalnie218 Rust tests,21 Node broker tests,fmt/Clippy i odmowa testu Docker poza disposable CI przeszły. Dodano rzeczywisty Docker image/lease/SIGKILL test do CI; jego wynik jest jeszcze wymagany. To NIE jest pełny Runtime Manager executable/handoff: stare obrazy, Docker restart policies, kończące się mutacje, SFTP/terminal leases oraz trusted inventory collector nadal blokują przełączenie. Nie uruchomiono nic na production. Raport: docs/test-results/shared-writer-2026-12-06.md.
+Lokalnie219 Rust tests,21 Node broker tests,fmt/Clippy i odmowa testu Docker poza disposable CI przeszły. Pierwszy CI47664617636 potwierdził Docker image/lease/SIGKILL, lecz ujawnił fork/exec race w Rust Drop lock. Dodano jawny owner-PID-scoped unlock i deterministyczną regresję; finalny CI po poprawce jest jeszcze wymagany. To NIE jest pełny Runtime Manager executable/handoff: stare obrazy, Docker restart policies, kończące się mutacje, SFTP/terminal leases oraz trusted inventory collector nadal blokują przełączenie. Nie uruchomiono nic na production. Raport: docs/test-results/shared-writer-2026-12-06.md.
 
 
 ## Supervisor i bariery komend — 6 grudnia 2026

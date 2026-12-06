@@ -10,17 +10,25 @@ The Rust executable is still the read-only inspector. The actual privileged-mana
 
 ## Local verification
 
-- Full Rust workspace:218 passed,1explicitly ignored real Docker opt-in. Four added Linux interop tests cover Rust-held exclusion, Node-held exclusion and SIGKILL release, unsafe/link metadata rejection, and bare Node without the inherited descriptor. The Node-held test also executes the actual descriptor guard.
+- Full Rust workspace:219 passed,1explicitly ignored real Docker opt-in. Five added Linux interop/fork tests cover Rust-held exclusion, Node-held exclusion and SIGKILL release, unsafe/link metadata rejection, and bare Node without the inherited descriptor. The Node-held test also executes the actual descriptor guard.
 -21 existing Node broker policy/server tests pass.
 - cargo fmt --check and workspace Clippy with -D warnings pass.
 - Shell syntax checks pass; scripts/test-runtime-writer.sh refuses outside explicit disposable GitHub-hosted CI with exit64 before Docker access.
 
 ## Disposable image test
 
-CI builds the actual pinned-base Node image with flock, launches the real broker with network none/read-only/cap-drop ALL/no-new-privileges/resource limits and private named volumes. Only completed Docker ping calls are issued. A competing broker must exit75 and leave the first socket responsive. After SIGKILL, the second broker must start and answer ping. Cleanup requires fixture labels and never prunes shared resources. This verifies image/lease behavior, not full Docker mutation/session crash recovery or target-server capacity. Image package resolution/version is recorded by the CI step; final release reproducibility still requires pinning/retaining tested APK artifacts.
+CI builds the actual pinned-base Node image with flock, launches the real broker with network none/read-only/cap-drop ALL/no-new-privileges/resource limits and private named volumes. Only completed Docker ping calls are issued. A competing broker must exit75 and leave the first socket responsive. After SIGKILL, the second broker must start and answer ping. Cleanup requires fixture labels and never prunes shared resources. This verifies image/lease behavior, not full Docker mutation/session crash recovery or target-server capacity. The first real image build installed flock2.42.3-r1; that exact version is now pinned. Final release reproducibility still requires retaining the tested APK/image artifacts.
 
 CI result remains to be recorded. No300-site/soak/storage-quota/backup-restore or legal compliance claim follows.
 
 ## Deployment and rollback boundary
 
 Do not deploy to production under this task. Existing deployed images do not acquire this lock; merely mounting a volume cannot make them cooperative. Future switching requires a maintenance/handoff protocol that proves their stop and disables competing restart policies, then settles daemon operations and leases before fresh recovery/readiness. Releasing a process lock after crash is not that proof. Code/image rollback with Rust disabled may retain the lock volume; never delete/recreate a lock inode while any writer can use it. No user-data migration was added.
+
+## First CI failure and deterministic correction
+
+[Run47664617636](https://github.com/ZawertunZayka/zawertun-host/actions/runs/47664617636), commit6bfaa42: real Docker writer-image/competing-start/SIGKILL test PASSED, but rust-experiments FAILED in lock_excludes_other_processes_and_releases_after_drop (29 instead of0 after drop). No test was disabled or loosened.
+
+CLOEXEC closes the descriptor only at exec; a concurrent fork can retain an unrelated owner's open-file-description transiently. A new deterministic test deliberately retains the inherited descriptor while the owner drops its lease. Disabling the explicit unlock reproduces exit101, with29 instead of0. Restoring it passes. WriterLock now explicitly unlocks at last legitimate owner's drop (also on post-acquisition validation failure); the captured owner PID prevents a copied child object from unlocking the live parent's lock. Controller Arc guards still retain the object through accepted operations. A process crash and old daemon/session quiescence remain separate concerns.
+
+Review also confirmed that nondefault writer-directory ancestors must be trusted/nonreplaceable; leaf0700 alone is insufficient. Default Compose private volume maintains that trust boundary. Final corrected CI result remains required.

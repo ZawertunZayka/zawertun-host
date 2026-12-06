@@ -20,6 +20,7 @@ const NAME: &CStr = c"docker-writer.lock";
 /// The manager must retain this guard through every in-flight Docker mutation.
 pub struct WriterLock {
     _file: File,
+    owner_pid: libc::pid_t,
 }
 
 impl WriterLock {
@@ -65,6 +66,12 @@ impl WriterLock {
         if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
             return Err(io::Error::last_os_error());
         }
+        // Install RAII immediately: validation errors must also explicitly
+        // unlock, including while another thread has forked before exec.
+        let lease = Self {
+            _file: file,
+            owner_pid: unsafe { libc::getpid() },
+        };
         // Catch path replacement between open and acquisition. Only a trusted
         // directory owner could replace it later; that remains an operator rule.
         let mut current: libc::stat = unsafe { std::mem::zeroed() };
@@ -85,6 +92,24 @@ impl WriterLock {
                 "writer lock was replaced",
             ));
         }
-        Ok(Self { _file: file })
+        Ok(lease)
+    }
+}
+
+impl Drop for WriterLock {
+    fn drop(&mut self) {
+        // CLOEXEC prevents inheritance AFTER exec, but a concurrent fork can
+        // temporarily retain this open file description. Closing only our File
+        // would leave its flock held by that unrelated child. Last legitimate
+        // owner drop explicitly unlocks; controller Arc guards retain this
+        // object until accepted operations complete. A process crash still
+        // requires independent daemon/session quiescence before recovery.
+        // A forked child's copied Rust object is not the owning process and
+        // must never explicitly unlock its still-live parent's lease.
+        if unsafe { libc::getpid() } == self.owner_pid {
+            unsafe {
+                libc::flock(self._file.as_raw_fd(), libc::LOCK_UN);
+            }
+        }
     }
 }

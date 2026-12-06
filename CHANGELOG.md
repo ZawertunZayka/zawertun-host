@@ -1,5 +1,7 @@
 # Historia zmian
 
+- Fix explicit owner-process Rust writer unlock across concurrent fork/exec; add deterministic regression and pin the image-tested flock2.42.3-r1.
+
 ## Shared runtime writer protocol — 2026-12-06
 
 - Make the Node broker image cooperate with the Rust flock writer protocol using a private volume and inherited process descriptor.

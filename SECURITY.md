@@ -2,6 +2,8 @@
 
 ## Shared runtime writer protocol — 2026-12-06
 
+Writer-directory overrides must have trusted, nonreplaceable ancestors as well as a private leaf. The default private named volume provides this boundary; a leaf mode check alone is not protection against an untrusted parent.
+
 The shared launcher verifies owner-only directory/file metadata, rejects symlink/hardlink resources, rechecks opened inode after nonblocking flock, and preserves the descriptor through Node lifetime. The Node main guard checks descriptor identity; it is not independent proof of flock ownership. Privileged operators must not bypass the image entrypoint or configure distinct lock directories. Old images do not cooperate. SIGKILL releases the kernel lease but does not establish Docker/session quiescence. No automatic live handoff or production activation is authorized by this change.
 
 
