@@ -16,6 +16,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("set ZAWERTUN_EXPERIMENTAL_RUNTIME=1 for the isolated experiment".into());
     }
     let args: Vec<_> = env::args_os().collect();
+    if args.len() == 3 && args[1] == "--audit-php" {
+        let socket = args[2].to_str().ok_or("invalid Docker socket path")?;
+        let summary = run_php_audit(socket).await.map_err(std::io::Error::other)?;
+        println!(
+            "php_metadata_verified={} running={} writer_ready=false host_attestation=false",
+            summary.projects, summary.running
+        );
+        return Ok(());
+    }
     if args.len() == 3 && args[1] == "--audit-native-sftp" {
         let socket = args[2].to_str().ok_or("invalid Docker socket path")?;
         let summary = run_native_audit(socket)
@@ -29,7 +38,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     if args.len() != 3 {
-        return Err("usage: zawertun-runtime-inspector DOCKER_SOCKET PRIVATE_SOCKET | --audit-native-sftp DOCKER_SOCKET".into());
+        return Err("usage: zawertun-runtime-inspector DOCKER_SOCKET PRIVATE_SOCKET | --audit-native-sftp DOCKER_SOCKET | --audit-php DOCKER_SOCKET".into());
     }
     let socket = PathBuf::from(&args[2]);
     let parent = socket.parent().ok_or("socket needs a private directory")?;
@@ -62,6 +71,105 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     result?;
     Ok(())
+}
+
+async fn run_php_audit(
+    socket: &str,
+) -> Result<zawertun_runtime_inspector::php_audit::PhpAuditSummary, String> {
+    use sqlx::{
+        postgres::{PgConnectOptions, PgPoolOptions},
+        ConnectOptions,
+    };
+    use zawertun_runtime_inspector::{
+        discovery::{discover, DiscoveryConfig, DockerInventoryReader},
+        php_audit::{
+            parse_network_pins, unchanged_php_inventory, verify_php_snapshot, PhpAuditConfig,
+        },
+    };
+    use zawertun_runtime_store::php::PhpSnapshotStore;
+    let private =
+        |name| env::var(name).map_err(|_| "missing private audit configuration".to_owned());
+    let uri = private("ZAWERTUN_AUDIT_DATABASE_URL")?;
+    if uri.len() > 8192 {
+        return Err("invalid audit connection configuration".into());
+    }
+    let image_id = private("ZAWERTUN_AUDIT_PHP_IMAGE_ID")?;
+    if !image_id.strip_prefix("sha256:").is_some_and(|id| {
+        id.len() == 64
+            && id
+                .bytes()
+                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+    }) {
+        return Err("invalid approved image identity".into());
+    }
+    let apparmor = private("ZAWERTUN_AUDIT_APPARMOR_PROFILE")?;
+    if apparmor.is_empty()
+        || apparmor.len() > 256
+        || apparmor.contains("unconfined")
+        || !apparmor
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"_.:/-".contains(&c))
+    {
+        return Err("invalid independent AppArmor policy".into());
+    }
+    let projects = PathBuf::from(private("ZAWERTUN_AUDIT_PROJECTS_ROOT")?);
+    let networks = parse_network_pins(&private("ZAWERTUN_AUDIT_PHP_NETWORKS")?)
+        .map_err(|_| "invalid independent PHP network policy")?;
+    let options = PgConnectOptions::from_str(&uri)
+        .map_err(|_| "invalid audit connection configuration")?
+        .disable_statement_logging();
+    let pool = tokio::time::timeout(
+        Duration::from_secs(5),
+        PgPoolOptions::new()
+            .max_connections(2)
+            .acquire_timeout(Duration::from_secs(3))
+            .connect_with(options),
+    )
+    .await
+    .map_err(|_| "audit database connection timed out")?
+    .map_err(|_| "audit database unavailable")?;
+    let result = tokio::time::timeout(Duration::from_secs(180), async {
+        let store = PhpSnapshotStore::new(pool.clone());
+        let records = store
+            .snapshot(100)
+            .await
+            .map_err(|error| format!("PHP snapshot rejected: {error:?}"))?;
+        let docker = Docker::connect_with_unix(socket, 5, API_DEFAULT_VERSION)
+            .map_err(|_| "audit Docker connection unavailable".to_owned())?;
+        let image = docker
+            .inspect_image(&image_id)
+            .await
+            .map_err(|_| "approved audit image unavailable".to_owned())?;
+        let reader = DockerInventoryReader(docker);
+        let config = PhpAuditConfig {
+            image_id: &image_id,
+            apparmor_profile: &apparmor,
+            projects_root: &projects,
+            networks: &networks,
+        };
+        let first = discover(&reader, DiscoveryConfig::default())
+            .await
+            .map_err(|error| format!("audit discovery rejected: {error:?}"))?;
+        let summary = verify_php_snapshot(&first, &records, &image, &config)
+            .map_err(|error| format!("PHP audit rejected: {error:?}"))?;
+        let second = discover(&reader, DiscoveryConfig::default())
+            .await
+            .map_err(|error| format!("audit rediscovery rejected: {error:?}"))?;
+        verify_php_snapshot(&second, &records, &image, &config)
+            .map_err(|error| format!("PHP re-audit rejected: {error:?}"))?;
+        unchanged_php_inventory(&first, &second, &records, &config)
+            .map_err(|error| format!("PHP audit changed: {error:?}"))?;
+        store
+            .revalidate(&records, 100)
+            .await
+            .map_err(|error| format!("PHP database changed: {error:?}"))?;
+        Ok::<_, String>(summary)
+    })
+    .await
+    .map_err(|_| "PHP audit timed out".to_owned())
+    .and_then(|value| value);
+    let _ = tokio::time::timeout(Duration::from_secs(3), pool.close()).await;
+    result
 }
 
 // One-shot diagnostics use the existing executable, no additional daemon or

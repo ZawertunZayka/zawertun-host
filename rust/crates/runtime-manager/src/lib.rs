@@ -14,6 +14,7 @@ pub mod intent;
 pub mod inventory;
 pub mod native_audit;
 pub mod network_profile;
+pub mod php_audit;
 pub mod php_profile;
 pub mod recovery;
 pub mod startup;

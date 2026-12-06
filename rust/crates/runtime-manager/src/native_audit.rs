@@ -186,7 +186,7 @@ pub fn verify_native_snapshot(
 // Mounts is runtime metadata, not ordered command/configuration input. The
 // daemon may enumerate its mount map in a different order. Preserve every
 // element and all fields (including duplicates), and normalize only this order.
-fn same_container_metadata(
+pub(crate) fn same_container_metadata(
     left: &ContainerInspectResponse,
     right: &ContainerInspectResponse,
 ) -> bool {
