@@ -98,6 +98,7 @@ export class RuntimeBroker {
   this.unconfirmedExecutions=new Set();
   this.pendingExecutions=0;
   this.executionEpochs=new Map();
+  this.executionStarts=new Map();
  }
 
  // A closed HTTP listener is not proof that accepted Docker work finished.
@@ -116,8 +117,24 @@ export class RuntimeBroker {
   this.unconfirmedExecutions.add(id);
   this.executionEpochs.set(id,Symbol('exec-dispatch'));
  }
+ beginExecution(id){
+  this.trackExecution(id);
+  this.executionStarts.set(id,(this.executionStarts.get(id)??0)+1);
+  let released=false;
+  return ()=>{
+   if(released)return;released=true;
+   const remaining=this.executionStarts.get(id)-1;
+   if(remaining)this.executionStarts.set(id,remaining);else this.executionStarts.delete(id);
+   // A false observation made during dispatch is not confirmation afterwards.
+   this.executionEpochs.set(id,Symbol('exec-response-complete'));
+  };
+ }
+ executionResponse(response,release){
+  response.once('end',release);response.once('error',release);response.once('close',release);
+  return response;
+ }
  forgetExecution(id,epoch){
-  if(this.executionEpochs.get(id)!==epoch)return false;
+  if(this.executionStarts.has(id)||this.executionEpochs.get(id)!==epoch)return false;
   this.unconfirmedExecutions.delete(id);this.executionEpochs.delete(id);return true;
  }
  async confirmExecution(id){
@@ -483,8 +500,10 @@ export class RuntimeBroker {
   if(request.method==='POST'&&action==='start'){
    requirePolicy(execution.caddy);
    exact(jsonBody(bytes),{});
-   this.trackExecution(id);
-   await this.pipe(reply,await this.daemon('POST',`/exec/${id}/start`,{}));return;
+   const release=this.beginExecution(id);
+   try{await this.pipe(reply,this.executionResponse(await this.daemon('POST',`/exec/${id}/start`,{}),release));}
+   catch(error){release();throw error;}
+   return;
   }
   if(request.method==='POST'&&action==='resize'){
    requirePolicy(!execution.caddy);
@@ -498,7 +517,8 @@ export class RuntimeBroker {
  }
 
  async upgrade(request,socket,head){
-  let upstream;
+  let upstream,releaseExecution;
+  let upgraded=false;
   try{
    const url=new URL(request.url,'http://runtime');
    const path=url.pathname.replace(/^\/v1\.\d+\//,'/');
@@ -510,26 +530,28 @@ export class RuntimeBroker {
    const [bytes]=await Promise.all([bodyPromise,this.container(execution.container)]);
    // Validate the body before accepting the bidirectional terminal stream.
    exact(jsonBody(bytes),{hijack:true,stdin:true,Tty:true});
-   this.trackExecution(match[1]);
+   releaseExecution=this.beginExecution(match[1]);
    const finish=this.daemonLifetime('POST');
    upstream=http.request({socketPath:this.socketPath,method:'POST',timeout:30000,path:`/exec/${match[1]}/start`,
     headers:{connection:'Upgrade',upgrade:'tcp','content-type':'application/json','content-length':bytes.length}});
    upstream.on('upgrade',(response,remote,buffer)=>{
-    finish(false);
+    upgraded=true;finish(false);
     socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n');
     if(buffer.length)socket.write(buffer);
     socket.pipe(remote);remote.pipe(socket);
-    const close=()=>{this.executions.delete(match[1]);socket.destroy();remote.destroy();};
+    const close=()=>{releaseExecution();this.executions.delete(match[1]);socket.destroy();remote.destroy();};
     socket.on('error',close);remote.on('error',close);socket.on('close',close);remote.on('close',close);
     const expiry=setTimeout(close,30*60*1000);expiry.unref();socket.on('close',()=>clearTimeout(expiry));
+    if(socket.destroyed)close();
    });
-   upstream.on('response',response=>{response.once('end',()=>finish(false));response.once('error',()=>finish(true));response.once('close',()=>{if(!response.readableEnded)finish(true);});response.resume();socket.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');});
+   upstream.on('response',response=>{this.executionResponse(response,releaseExecution);response.once('end',()=>finish(false));response.once('error',()=>finish(true));response.once('close',()=>{if(!response.readableEnded)finish(true);});response.resume();socket.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');});
    upstream.on('timeout',()=>upstream.destroy(new Error('Docker upgrade timed out')));
-   upstream.on('error',()=>{finish(true);socket.destroy();});
+   upstream.on('error',()=>{finish(true);if(!upgraded)releaseExecution();socket.destroy();});
    socket.on('error',()=>upstream.destroy());
+   socket.once('close',()=>{if(!upgraded)upstream.destroy(new Error('Terminal client disconnected'));});
    upstream.end(bytes);
   }catch{
-   upstream?.destroy();
+   releaseExecution?.();upstream?.destroy();
    socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
   }
  }

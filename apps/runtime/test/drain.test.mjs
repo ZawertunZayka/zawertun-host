@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import http from 'node:http';
 import net from 'node:net';
+import {PassThrough} from 'node:stream';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
@@ -114,7 +115,7 @@ test('accepted Caddy exec start restores tracking after concurrent pre-start sto
  broker.container=async()=>{entered.resolve();await release.promise;return {Id:containerId,Name:'/zh-caddy'};};
  broker.daemonJson=async(method,url)=>{assert.equal(method,'GET');assert.equal(url,`/exec/${execId}/json`);return {body:{Running:false,ExitCode:null}};};
  let dispatched=false;
- broker.daemon=async(method,url)=>{assert.equal(method,'POST');assert.equal(url,`/exec/${execId}/start`);assert.equal(broker.unconfirmedExecutions.has(execId),true,'dispatch must atomically re-add an earlier confirmed-not-running exec');dispatched=true;return {};};
+ broker.daemon=async(method,url)=>{assert.equal(method,'POST');assert.equal(url,`/exec/${execId}/start`);assert.equal(broker.unconfirmedExecutions.has(execId),true,'dispatch must atomically re-add an earlier confirmed-not-running exec');dispatched=true;const response=new PassThrough();response.resume();response.end();return response;};
  broker.pipe=async()=>{};
  const start=broker.execRequest({method:'POST'},{},execId,'start',new URL(`http://runtime/exec/${execId}/start`),Buffer.from('{}'));
  await entered.promise;assert.equal(await broker.confirmExecution(execId),true);assert.equal(broker.unconfirmedExecutions.has(execId),false);
@@ -145,4 +146,38 @@ test('stale not-running inspection cannot erase a newer dispatch epoch',{timeout
  const stale=broker.confirmExecution(execId);await entered.promise;
  broker.trackExecution(execId);release.resolve();assert.equal(await stale,false);assert.equal(broker.unconfirmedExecutions.has(execId),true,'old response must not erase a later accepted start');
  assert.equal(await broker.confirmExecution(execId),true);assert.equal(broker.unconfirmedExecutions.has(execId),false);assert.equal(reads,2);
+});
+
+test('in-flight exec start cannot be forgotten and release requires fresh stopped confirmation',{timeout:5000},async()=>{
+ const broker=new RuntimeBroker(),execId='a'.repeat(64);
+ broker.daemonJson=async()=>({body:{Running:false,ExitCode:0}});
+ broker.trackExecution(execId);
+ const release=broker.beginExecution(execId);
+ assert.equal(await broker.confirmExecution(execId),false);assert.equal(broker.unconfirmedExecutions.has(execId),true);
+ release();release();
+ assert.equal(await broker.confirmExecution(execId),true);assert.equal(broker.unconfirmedExecutions.has(execId),false);
+});
+
+test('false inspection issued during start cannot clear exec even if it returns after transport release',{timeout:5000},async()=>{
+ const broker=new RuntimeBroker(),execId='b'.repeat(64),entered=deferred(),reply=deferred();
+ let reads=0;
+ broker.daemonJson=async()=>{reads++;if(reads===1){entered.resolve();await reply.promise;}return {body:{Running:false,ExitCode:0}};};
+ const release=broker.beginExecution(execId);
+ const stale=broker.confirmExecution(execId);await entered.promise;
+ release();reply.resolve();assert.equal(await stale,false);assert.equal(broker.unconfirmedExecutions.has(execId),true);
+ assert.equal(await broker.confirmExecution(execId),true);assert.equal(broker.unconfirmedExecutions.has(execId),false);
+});
+
+
+test('actual Caddy dispatch retains exec tracking for the full streamed start response',{timeout:5000},async()=>{
+ const broker=new RuntimeBroker(),execId='c'.repeat(64),response=new PassThrough();
+ broker.executions.set(execId,{container:'a'.repeat(64),caddy:true,expires:Date.now()+60000});
+ broker.container=async()=>({Name:'/zh-caddy'});
+ broker.daemonJson=async()=>({body:{Running:false,ExitCode:0}});
+ broker.daemon=async()=>response;
+ broker.pipe=async(_reply,stream)=>{assert.equal(stream,response);stream.resume();};
+ await broker.execRequest({method:'POST'},{},execId,'start',new URL(`http://runtime/exec/${execId}/start`),Buffer.from('{}'));
+ assert.equal(await broker.confirmExecution(execId),false,'open Docker start response must retain the exec even after handler returns');
+ const ended=new Promise(resolve=>response.once('end',resolve));response.end('completed');await ended;
+ assert.equal(await broker.confirmExecution(execId),true);assert.equal(broker.unconfirmedExecutions.has(execId),false);
 });
