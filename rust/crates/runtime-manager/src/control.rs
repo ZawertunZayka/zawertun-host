@@ -9,7 +9,9 @@ use crate::intent::StartGuard;
 use crate::{
     inventory::VerifiedResourceProfile, writer_lock::WriterLock, InspectError, ProjectState,
 };
-use bollard::{models::ContainerStateStatusEnum, Docker};
+use bollard::{
+    models::ContainerStateStatusEnum, query_parameters::StopContainerOptionsBuilder, Docker,
+};
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
@@ -159,7 +161,10 @@ impl BollardOperations {
             }
         }
         Ok(Self {
-            docker,
+            // A read-only discovery client may have a five-second timeout.
+            // Mutations need time for the explicit graceful stop plus delivery;
+            // inspection retains its independent five-second outer deadline.
+            docker: docker.with_timeout(Duration::from_secs(20)),
             containers: Arc::new(containers),
             inspect_slots: Arc::new(Semaphore::new(8)),
         })
@@ -218,10 +223,17 @@ impl ContainerOperations for BollardOperations {
     }
     async fn stop(&self, project: Uuid) -> Result<(), ControlError> {
         let container = self.container(project)?;
-        self.docker
-            .stop_container(&container.id, None)
-            .await
-            .map_err(|_| ControlError::DockerUnavailable)
+        let options = StopContainerOptionsBuilder::default()
+            .signal("SIGTERM")
+            .t(10)
+            .build();
+        tokio::time::timeout(
+            Duration::from_secs(20),
+            self.docker.stop_container(&container.id, Some(options)),
+        )
+        .await
+        .map_err(|_| ControlError::DockerUnavailable)?
+        .map_err(|_| ControlError::DockerUnavailable)
     }
 }
 
@@ -786,6 +798,19 @@ fn map_queue(error: StartError) -> ControlError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mutation_transport_allows_graceful_stop_even_with_short_discovery_client() {
+        let directory = tempfile::tempdir().unwrap();
+        let socket = directory.path().join("docker.sock");
+        let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let docker =
+            Docker::connect_with_unix(socket.to_str().unwrap(), 5, bollard::API_DEFAULT_VERSION)
+                .unwrap();
+        let operations = BollardOperations::from_verified_inventory(docker, vec![]).unwrap();
+        assert_eq!(operations.docker.timeout(), Duration::from_secs(20));
+    }
+
     use std::sync::atomic::{AtomicBool, Ordering};
 
     #[derive(Clone)]
