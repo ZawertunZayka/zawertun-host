@@ -437,8 +437,39 @@ pub async fn run(socket: &str) -> Result<(), String> {
     };
     verify_php_snapshot(&second, &records, &image, &audit)
         .map_err(|error| format!("disposable PHP policy rejected: {error:?}"))?;
-    unchanged_php_inventory(&first, &second, &records, &audit)
-        .map_err(|_| "disposable inventory changed")?;
+    if unchanged_php_inventory(&first, &second, &records, &audit).is_err() {
+        // Static field names only: never emit either inspect response, Env,
+        // labels, paths, credentials or identities while diagnosing drift.
+        if let (Some(a), Some(b)) = (
+            first.containers().get(&container_id),
+            second.containers().get(&container_id),
+        ) {
+            if let (Ok(a), Ok(b)) = (
+                serde_json::to_value(&a.inspect),
+                serde_json::to_value(&b.inspect),
+            ) {
+                for (category, pointer) in [
+                    ("config", "/Config"),
+                    ("host", "/HostConfig"),
+                    ("masked_paths", "/HostConfig/MaskedPaths"),
+                    ("readonly_paths", "/HostConfig/ReadonlyPaths"),
+                    ("state", "/State"),
+                    ("network", "/NetworkSettings"),
+                    ("exec", "/ExecIDs"),
+                    ("graph", "/GraphDriver"),
+                    ("mounts", "/Mounts"),
+                ] {
+                    if a.pointer(pointer) != b.pointer(pointer) {
+                        eprintln!("disposable_metadata_changed={category}");
+                    }
+                }
+            }
+        }
+        if first.networks().get(&network_id) != second.networks().get(&network_id) {
+            eprintln!("disposable_metadata_changed=network_inspect");
+        }
+        return Err("disposable inventory changed".into());
+    }
     snapshots
         .revalidate(&records, 1)
         .await
