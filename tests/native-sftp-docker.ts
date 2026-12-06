@@ -78,7 +78,11 @@ async function main(){
     assert.ok(!result.stdout.includes(publicKey1)&&!result.stdout.includes(publicKey2));
    }catch(error){
     const result=error as {code?:number;stderr?:string;stdout?:string};
-    if(!expectedError||result.code!==1||!String(result.stderr).includes(expectedError))throw new Error('Rust executable audit did not return expected result');
+    if(!expectedError||result.code!==1||!String(result.stderr).includes(expectedError)){
+     const category=String(result.stderr).match(/Profile\((?:Policy|Identity|State|Resources|Image|Isolation|Command|Mounts|Network|Restart|Logs)\)|UnsupportedNetwork|AccountState|NeedsRecovery|InvalidPolicy|Capacity|Database|Unstable|Reference|Unavailable|Volume|Network|Changed|Identity|Limit|Image|Environment/)?.[0]??'UNCLASSIFIED';
+     console.error(`Rust native SFTP audit rejected category=${category}; raw output suppressed`);
+     throw new Error('Rust executable audit did not return expected result');
+    }
     assert.ok(!String(result.stderr).includes(publicKey1)&&!String(result.stderr).includes(publicKey2));
    }
   }
