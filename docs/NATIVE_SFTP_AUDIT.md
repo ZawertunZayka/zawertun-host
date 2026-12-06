@@ -45,3 +45,5 @@ Legacy first provisioning may request a dynamic HostPort and save only the assig
 ## Snapshot order
 
 Each discovery independently passes the same strict native policy. The final comparison ignores only ordering of runtime Mounts metadata (known disjoint destinations), retaining all elements and fields. It does not normalize ordered commands, environment or requested bind configuration, and never deduplicates entries. Changing a mount source, writable flag or mode is still drift. Repeated stable metadata remains observational rather than exclusive writer proof.
+
+Validation: code c74d2ec passed both18-job CI runs47685055678/47685060615, including the actual executable with Docker/PostgreSQL and retained SSH tests. Output deliberately remains writer_ready=false host_attestation=false. Only one independently approved image ID is accepted per invocation; mixed image versions are rejected rather than silently trusted.
