@@ -73,4 +73,12 @@ docker kill --signal KILL "$first" >/dev/null
 [[ $(docker wait "$first") == 137 ]]
 docker start "$second" >/dev/null
 ready "$second"
-echo 'Verified real Node writer exclusion, intact live socket and kernel lease release after SIGKILL'
+# The production entrypoint must also take the graceful broker drain path.
+# Only completed ping calls occurred; no mutation/session quiescence is inferred.
+docker kill --signal TERM "$second" >/dev/null
+[[ $(docker wait "$second") == 0 ]] || { echo 'Idle SIGTERM drain did not exit cleanly' >&2; exit 1; }
+docker start "$first" >/dev/null
+ready "$first"
+docker kill --signal TERM "$first" >/dev/null
+[[ $(docker wait "$first") == 0 ]]
+echo 'Verified real Node writer exclusion, intact live socket, SIGKILL recovery and idle SIGTERM drain/reacquisition'
