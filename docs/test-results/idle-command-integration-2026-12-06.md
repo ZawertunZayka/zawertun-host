@@ -20,8 +20,12 @@ DurableCommands.idle_supervisor derives the same project/owner registry, sorts b
 -6 new regressions: fenced idle/manual drain; worker waiting for the operation mutex rechecks a later fence (both stop paths); a stop already accepted before fencing completes; attached supervisor drains a released SFTP session; uncertain enable prevents background manual drain; one attach across clones and invalid-config retry.
 - Idle tests use an explicit future std::Instant in private test helpers; they do not represent600s wall-clock or60-minute soak testing. Public idle timeout remains600s with the existing validated supervisor configuration.
 
-Real PostgreSQL and Docker CI are required to confirm regression compatibility of the final code. The new race/attachment tests use controlled runtime/source fixtures, not a full-stack kernel crash experiment.
+Real PostgreSQL and Docker CI passed for the final code; see confirmation below. The new race/attachment tests use controlled runtime/source fixtures, not a full-stack kernel crash experiment.
 
 ## Remaining gates / rollback
 
 No privileged executable activation, sole legacy/Docker writer handoff, live gateway/SFTP/terminal leases or300-site acceptance is claimed. Independent DB/runtime quiescence is still required before resetting an uncertain project's registry. No schema migration was added. Library-only rollback to f051d0a leaves existing data unchanged; reverting an activated live writer would require separately validated maintenance/handoff/backup procedures.
+
+## CI confirmation
+
+Code commit `f9e32126ab3cac623c6b38877ff29278c1b723c3`: [run47663352675](https://github.com/ZawertunZayka/zawertun-host/actions/runs/47663352675) completed successfully, all16 jobs. Rust workspace, real PostgreSQL desired-state/command/recovery fixtures, existing real Docker composed startup/PSI/cgroups stop-start regression, browser-interface, backend/frontend checks, dependency audits and PostgreSQL API fixtures passed. The new idle-fence and attachment cases are controlled functional tests; the Docker job is regression coverage rather than a full-stack idle/crash/300-site acceptance experiment.
