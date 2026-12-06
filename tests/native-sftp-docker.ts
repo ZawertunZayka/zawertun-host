@@ -81,6 +81,10 @@ async function main(){
     if(!expectedError||result.code!==1||!String(result.stderr).includes(expectedError)){
      const category=String(result.stderr).match(/Profile\((?:Policy|Identity|State|Resources|Image|Isolation|Command|Mounts|Network|Restart|Logs)\)|UnsupportedNetwork|AccountState|NeedsRecovery|InvalidPolicy|Capacity|Database|Unstable|Reference|Unavailable|Volume|Network|Changed|Identity|Limit|Image|Environment/)?.[0]??'UNCLASSIFIED';
      console.error(`Rust native SFTP audit rejected category=${category}; raw output suppressed`);
+     if(category==='Profile(Mounts)'){
+      const modes=(initialContainer.Mounts??[]).map(mount=>({type:['bind','volume'].includes(mount.Type??'')?mount.Type:'other',destination:['/keys','/srv/files'].includes(mount.Destination??'')?mount.Destination:'other',mode:['','rw','ro','z','rw,z','ro,z'].includes(mount.Mode??'other')?mount.Mode:'other',writable:mount.RW===true,propagation:['','rprivate','private'].includes(mount.Propagation??'other')?mount.Propagation:'other'}));
+      console.error(`Owned fixture mount mode categories=${JSON.stringify(modes)}; sources suppressed`);
+     }
      throw new Error('Rust executable audit did not return expected result');
     }
     assert.ok(!String(result.stderr).includes(publicKey1)&&!String(result.stderr).includes(publicKey2));
