@@ -4,7 +4,7 @@
 
 Dodano DurableCommands: PostgreSQL CAS przed lokalnym enable/stop, jeden zaakceptowany rozkaz na projekt i globalnie32, bez nieograniczonej kolejki. Rozłączenie/timeout klienta nie anuluje przyjętej komendy ani nie zwalnia jej slotów. Niepewny commit, drift/deletion lub błąd zastosowania blokuje dalsze komendy/wake/leases projektu do niezależnego recovery. Potwierdzony stale CAS/account rejection pozwala na bezpieczną nową próbę. Lista właścicieli pochodzi z odzyskanego controller, nie z parametrów klienta.
 
-Nowa regresja najpierw potwierdziła race: stary queued wake mógł uruchomić kontener podczas oczekiwania manual stop na DB. Fence instalowany przed CAS unieważnia stary epoch i blokuje świeże wake/leases, zachowując istniejące operacje/sesje. Fence pozostaje przy niepewności. Lokalnie208 Rust tests passed +1jawnie ignored Docker lab, fmt/Clippy OK. Aktualny rzeczywisty PostgreSQL wynik ma zostać potwierdzony przez CI; executable nadal read-only, serwer bez zmian. Raport: docs/test-results/durable-commands-2026-12-06.md.
+Nowa regresja najpierw potwierdziła race: stary queued wake mógł uruchomić kontener podczas oczekiwania manual stop na DB. Fence instalowany przed CAS unieważnia stary epoch i blokuje świeże wake/leases, zachowując istniejące operacje/sesje. Fence pozostaje przy niepewności. Lokalnie208 Rust tests passed +1jawnie ignored Docker lab, fmt/Clippy OK. CI47662582789 dla2b7b7e0 zakończyło się success we wszystkich16 jobs, w tym rzeczywisty PostgreSQL i Docker; executable nadal read-only, serwer bez zmian. Raport: docs/test-results/durable-commands-2026-12-06.md.
 
 
 ## Composed runtime startup — 4 grudnia 2026

@@ -23,10 +23,14 @@ A deterministic fake-runtime test held one scheduler worker, queued another site
 
 ## Real PostgreSQL verification
 
-`tests/runtime-store-postgres.sh` creates a Unix-socket-only disposable PostgreSQL database and runs actual SQLx fixtures. The runtime-manager fixture now activates the guarded command surface after recovery; it verifies durable enable/stop, rejection of stale CAS, exactly two audit rows for two changes and no audit for the rejected stale command, then reconstructs a new controller and verifies that manual stop still forbids wake. No physical Docker mutations occur in this PostgreSQL fixture. The previous working session passed these SQL tests; current published CI must confirm the final fenced code. See CI confirmation once available.
+`tests/runtime-store-postgres.sh` creates a Unix-socket-only disposable PostgreSQL database and runs actual SQLx fixtures. The runtime-manager fixture now activates the guarded command surface after recovery; it verifies durable enable/stop, rejection of stale CAS, exactly two audit rows for two changes and no audit for the rejected stale command, then reconstructs a new controller and verifies that manual stop still forbids wake. No physical Docker mutations occur in this PostgreSQL fixture. The final fenced code passed the real disposable PostgreSQL CI job; see confirmation below.
 
 ## Remaining gates / rollback
 
 The production executable remains read-only. Independent trusted policy collection, sole legacy/Docker writer handoff, real gateway/SFTP/terminal leases and persistent command transport are unfinished. After an uncertain DB commit, verify old queries/transactions and runtime operations are quiescent before full recovery; restarting blindly does not establish that fact. No300-site, soak or backup/restore acceptance follows from this work.
 
 This change adds no DB migration. Library-only code rollback to c8d4bfc does not touch existing data. It is not a procedure for reverting a live privileged-writer deployment; that still needs maintenance, verified backup and separately validated handoff/rollback.
+
+## CI confirmation
+
+Code commit `2b7b7e0499e00271c5e71acbfe0de288e665bf09`: [run47662582789](https://github.com/ZawertunZayka/zawertun-host/actions/runs/47662582789) completed successfully, all16 jobs. Real SQLx/PostgreSQL job146123244190 ran both fixtures (1passed each,0ignored), including the new guarded activation/CAS/audit/recovery assertions. Real Docker job146123244257 passed the existing composed startup/PSI/cgroup/stop-start test. That Docker job is regression coverage; the new command failure cases use controlled fake runtime operations and are not a full-stack crash test. Browser-interface, backend/frontend checks, dependency audits and all PostgreSQL API fixtures passed. No target-hardware or300-site capacity claim follows.
