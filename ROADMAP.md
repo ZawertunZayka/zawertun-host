@@ -1,5 +1,7 @@
 # Plan wydania ZSTI Host v1.0
 
+Next concrete executable dependency: persist independently approved resource/image/network metadata and validated SFTP configuration through real provisioning/deletion, then expose a bounded consistent SQLx inventory snapshot. Legacy adoption and old Node terminal/daemon drain remain explicit gates; do not activate from Docker metadata alone.
+
 ## Shared runtime writer protocol — 2026-12-06
 
 Working on release stage1: legacy broker now has the shared writer protocol in source/Compose. Rust executable assembly remains unfinished. Required next: independent trusted policy collection, staged startup/readiness/reconciliation, create/delete inventory refresh and a handoff proving disabled legacy writers/restart policies plus quiescent daemon/session operations. Do not equate lock release with a completed handoff.

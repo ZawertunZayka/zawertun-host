@@ -1,8 +1,10 @@
 # Audyt ZSTI Host
 
+- OPEN executable-policy blocker: DB lacks durable independently approved companion policy and original SFTP key needed by the collector. Never mirror Docker Env into trusted policy. Node upgraded-session/accepted-daemon-work drain is also unproven; lock release is not readiness.
+
 ## Shared runtime writer protocol — 2026-12-06
 
-Implemented a prerequisite for the open multi-writer finding: the new Node image uses the same kernel lock protocol as Rust, and competing startup cannot unlink the active socket. Four new interop/metadata regressions and21 Node broker tests pass locally. Actual image verification is delegated to the disposable CI job. The overall sole-writer/executable/recovery finding remains OPEN; no deployed legacy image has been changed.
+Implemented a prerequisite for the open multi-writer finding: the new Node image uses the same kernel lock protocol as Rust, and competing startup cannot unlink the active socket. Five new interop/fork/metadata regressions and21 Node broker tests pass locally. Corrected CI47665350065 passes all16 jobs including actual image validation; the initial Rust fork/drop failure and correction are preserved in docs/test-results/shared-writer-2026-12-06.md. The overall sole-writer/executable/recovery finding remains OPEN; no deployed legacy image has been changed.
 
 
 ## Delta rust-core — 6 grudnia 2026

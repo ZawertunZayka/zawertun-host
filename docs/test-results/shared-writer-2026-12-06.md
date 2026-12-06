@@ -31,4 +31,14 @@ Do not deploy to production under this task. Existing deployed images do not acq
 
 CLOEXEC closes the descriptor only at exec; a concurrent fork can retain an unrelated owner's open-file-description transiently. A new deterministic test deliberately retains the inherited descriptor while the owner drops its lease. Disabling the explicit unlock reproduces exit101, with29 instead of0. Restoring it passes. WriterLock now explicitly unlocks at last legitimate owner's drop (also on post-acquisition validation failure); the captured owner PID prevents a copied child object from unlocking the live parent's lock. Controller Arc guards still retain the object through accepted operations. A process crash and old daemon/session quiescence remain separate concerns.
 
-Review also confirmed that nondefault writer-directory ancestors must be trusted/nonreplaceable; leaf0700 alone is insufficient. Default Compose private volume maintains that trust boundary. Final corrected CI result remains required.
+Review also confirmed that nondefault writer-directory ancestors must be trusted/nonreplaceable; leaf0700 alone is insufficient. Default Compose private volume maintains that trust boundary. Corrected CI confirmation is recorded below.
+
+## Corrected CI confirmation
+
+Code commit `8ca356444c7f1b8cfd0960534ad372cedd6ffaeb`: [run47665350065](https://github.com/ZawertunZayka/zawertun-host/actions/runs/47665350065) completed successfully, all16 jobs. The real Node broker image test passed with pinned flock2.42.3-r1, along with Rust219 tests, existing real PHP/Docker hardening and startup regression, PostgreSQL, browser, backend/frontend and dependency checks. The local writer-lock suite also passed10 consecutive complete invocations after the deterministic fork fix; no assertion was relaxed and no automatic retry was added to CI.
+
+## Executable integration review
+
+The current DB pins the PHP container ID but does not persist complete independently approved companion/image/network policy or the original SFTP public key. CompanionPolicy deliberately requires independently trusted exact Env/Cmd/Entrypoint; copying these from the inspected container would invalidate its security boundary. The next integration slice needs durable approved resource metadata and SFTP configuration plus a bounded consistent SQLx inventory reader, wired to actual provisioning/deletion. Legacy resources require explicit reviewed adoption rather than silently trusting their current Env. All lifecycle paths (including Caddy, package builds, SFTP/net2ftp, terminal, admin/bot/restore) must use the single cutover point before readiness.
+
+The Node shutdown handler currently does not establish that upgraded terminals or accepted daemon work have finished. This remains an OPEN handoff blocker. The image test issued only completed ping requests, so it cannot close that finding or authorize Rust startup after a real broker crash.
