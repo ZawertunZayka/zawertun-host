@@ -100,6 +100,7 @@ async function main(){
   // executable itself remains read-only and cannot normalize a legacy policy.
   phase='real Rust executable independent native SFTP policy verification';
   await raw.getContainer(record.container_id).update({RestartPolicy:{Name:'no'}});
+  initialContainer=await raw.getContainer(record.container_id).inspect();
   const requestedPort=initialContainer.HostConfig.PortBindings?.['2222/tcp']?.[0]?.HostPort;
   if(requestedPort===''||requestedPort==='0'){
    phase='real Rust executable rejects dynamic SFTP binding';
@@ -111,6 +112,7 @@ async function main(){
    assert.equal(pinned.port,first.port);
    [record]=await sql`select * from project_sftp_configuration where project_id=${project}`;
    initialContainer=await raw.getContainer(record.container_id).inspect();
+   assert.equal(initialContainer.Id,record.container_id);assert.equal(initialContainer.Image,approved.Id);assert.equal(initialContainer.Name,`/zh-sftp-${project}`);assert.equal(initialContainer.Config.Labels?.['zawertun.project'],project);assert.equal(record.owner_id,owner);assert.equal(initialContainer.State.Running,true);
    assert.equal(initialContainer.HostConfig.PortBindings?.['2222/tcp']?.[0]?.HostPort,String(first.port));
    await raw.getContainer(record.container_id).update({RestartPolicy:{Name:'no'}});
   }
