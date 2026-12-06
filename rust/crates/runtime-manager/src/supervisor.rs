@@ -65,6 +65,7 @@ pub struct IdleSupervisor<O: ContainerOperations, G: StartGuard> {
     inventory: Vec<IdleTarget>,
     config: SupervisorConfig,
     cursor: usize,
+    activity_keepalive: Option<std::sync::Arc<crate::activity::ActivityBook>>,
 }
 impl<O: ContainerOperations, G: StartGuard> IdleSupervisor<O, G> {
     /// Trusted startup configuration only. No tenant may change the inventory,
@@ -98,7 +99,16 @@ impl<O: ContainerOperations, G: StartGuard> IdleSupervisor<O, G> {
             inventory,
             config,
             cursor: 0,
+            activity_keepalive: None,
         })
+    }
+
+    pub(crate) fn retain_activity_book(
+        mut self,
+        book: std::sync::Arc<crate::activity::ActivityBook>,
+    ) -> Self {
+        self.activity_keepalive = Some(book);
+        self
     }
 
     /// One bounded batch. Exclusive &mut self prevents overlapping sweeps on

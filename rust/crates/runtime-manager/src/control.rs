@@ -416,6 +416,35 @@ impl<O: ContainerOperations, G: StartGuard> RuntimeControl<O, G> {
         Ok(())
     }
 
+    /// Reject disabled/blocked/uncertain targets before allocating a remote
+    /// activity reservation. Start and acquire still recheck after queuing.
+    pub(crate) async fn admit_activity(
+        &self,
+        owner: Uuid,
+        project: Uuid,
+    ) -> Result<(), ControlError> {
+        let entry = self.project(owner, project).await?;
+        self.guard.authorize_start(project, owner).await?;
+        let _intent = entry
+            .intent_gate
+            .lock()
+            .map_err(|_| ControlError::InvalidState)?;
+        if entry
+            .command_fenced
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(ControlError::Busy);
+        }
+        let state = entry.lifecycle.snapshot().map_err(map_lifecycle)?;
+        if state.desired != Desired::Enabled {
+            return Err(ControlError::Disabled);
+        }
+        if state.runtime == Runtime::Unknown {
+            return Err(ControlError::NeedsReconcile);
+        }
+        Ok(())
+    }
+
     pub async fn acquire(
         &self,
         owner: Uuid,

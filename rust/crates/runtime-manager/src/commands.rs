@@ -118,6 +118,7 @@ struct Inner<O: ContainerOperations, G: StartGuard, S: DesiredStore> {
     slots: Arc<Semaphore>,
     config: CommandConfig,
     supervisor_attached: AtomicBool,
+    activity: Arc<crate::activity::ActivityBook>,
 }
 pub struct DurableCommands<O: ContainerOperations, G: StartGuard, S: DesiredStore>(
     Arc<Inner<O, G, S>>,
@@ -171,6 +172,7 @@ impl<O: ContainerOperations, G: StartGuard, S: DesiredStore> DurableCommands<O, 
             slots: Arc::new(Semaphore::new(config.max_in_flight)),
             config,
             supervisor_attached: AtomicBool::new(false),
+            activity: Arc::new(crate::activity::ActivityBook::default()),
         })))
     }
     /// Startup only: derive the same fixed registry and expose no raw controller
@@ -195,7 +197,7 @@ impl<O: ContainerOperations, G: StartGuard, S: DesiredStore> DurableCommands<O, 
             .supervisor_attached
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
             .map_err(|_| SupervisorError::AlreadyAttached)?;
-        Ok(supervisor)
+        Ok(supervisor.retain_activity_book(self.0.activity.clone()))
     }
 
     fn project(&self, owner: Uuid, project: Uuid) -> Result<Arc<Project>, CommandError> {
@@ -325,6 +327,21 @@ impl<O: ContainerOperations, G: StartGuard, S: DesiredStore> DurableCommands<O, 
             .await
             .map_err(|_| CommandError::WaitTimeout)?
             .map_err(|_| CommandError::WorkerFailed)?
+    }
+    pub(crate) fn activity_book(&self) -> Arc<crate::activity::ActivityBook> {
+        self.0.activity.clone()
+    }
+    pub(crate) async fn validate_activity_target(
+        &self,
+        owner: Uuid,
+        project: Uuid,
+    ) -> Result<(), CommandError> {
+        self.project(owner, project)?;
+        self.0
+            .controller
+            .admit_activity(owner, project)
+            .await
+            .map_err(CommandError::Local)
     }
     /// Gateway/lease admissions must use these guarded entry points; uncertain
     /// persistence cannot be resolved by guessing from local runtime state.

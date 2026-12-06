@@ -6,9 +6,13 @@
 //! to user runtimes. Accepted commands outlive HTTP cancellation. On a timeout
 //! reload durable state/version; never retry the previous CAS blindly.
 //!
-//! No wake/lease endpoint is exposed: a detached token is not evidence that an
-//! HTTP, SFTP, terminal or background operation has actually finished.
+//! Activity uses reserve -> start -> explicit complete. Tokens are allocated
+//! before Docker admission so a lost start ACK cannot lose the server-side
+//! permit. Active/starting records never expire on transport loss or a timer;
+//! uncertain records require independent recovery. The backend must complete
+//! only after the actual HTTP/SFTP/terminal/background operation has finished.
 use crate::{
+    activity::{BookError, Kind},
     commands::{Application, CommandError, DesiredStore, DurableCommands},
     control::{ContainerOperations, ControlError},
     intent::StartGuard,
@@ -21,7 +25,7 @@ use axum::{
     http::{header, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::post,
+    routing::{get, post},
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
@@ -117,6 +121,22 @@ pub fn router<O: ContainerOperations, G: StartGuard, S: DesiredStore>(
         .route(
             "/v1/projects/{project}/owners/{owner}/stop",
             post(stop::<O, G, S>),
+        )
+        .route(
+            "/v1/projects/{project}/owners/{owner}/activity/reserve",
+            post(reserve::<O, G, S>),
+        )
+        .route(
+            "/v1/projects/{project}/owners/{owner}/activity/{token}/start",
+            post(start_activity::<O, G, S>),
+        )
+        .route(
+            "/v1/projects/{project}/owners/{owner}/activity/{token}",
+            get(activity_status::<O, G, S>),
+        )
+        .route(
+            "/v1/projects/{project}/owners/{owner}/activity/{token}/complete",
+            post(complete_activity::<O, G, S>),
         )
         .fallback(|| async { failure(StatusCode::NOT_FOUND, "route_not_found") })
         .with_state(commands)
@@ -218,6 +238,133 @@ async fn apply<O: ContainerOperations, G: StartGuard, S: DesiredStore>(
         })
         .into_response(),
         Err(error) => command_error(error),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Reservation {
+    kind: Kind,
+}
+fn activity_error(error: BookError) -> Response {
+    match error {
+        BookError::Missing => failure(StatusCode::NOT_FOUND, "activity_not_found"),
+        BookError::Full => failure(StatusCode::SERVICE_UNAVAILABLE, "activity_capacity"),
+        BookError::InProgress => failure(StatusCode::CONFLICT, "activity_not_completed"),
+    }
+}
+async fn reserve<O: ContainerOperations, G: StartGuard, S: DesiredStore>(
+    State(commands): State<DurableCommands<O, G, S>>,
+    Path((project, owner)): Path<(String, String)>,
+    body: Result<Json<Reservation>, JsonRejection>,
+) -> Response {
+    let (Some(project), Some(owner)) = (identity(&project), identity(&owner)) else {
+        return failure(StatusCode::NOT_FOUND, "project_not_found");
+    };
+    if let Err(error) = commands.validate_activity_target(owner, project).await {
+        return command_error(error);
+    }
+    let kind = match body {
+        Ok(Json(reservation)) => reservation.kind,
+        Err(error) => {
+            return failure(
+                if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
+                    StatusCode::PAYLOAD_TOO_LARGE
+                } else {
+                    StatusCode::BAD_REQUEST
+                },
+                "invalid_activity",
+            )
+        }
+    };
+    match commands.activity_book().reserve(owner, project, kind).await {
+        Ok(view) => (StatusCode::CREATED, Json(view)).into_response(),
+        Err(error) => activity_error(error),
+    }
+}
+fn activity_identity(project: &str, owner: &str, token: &str) -> Option<(Uuid, Uuid, Uuid)> {
+    Some((identity(project)?, identity(owner)?, identity(token)?))
+}
+async fn start_activity<O: ContainerOperations, G: StartGuard, S: DesiredStore>(
+    State(commands): State<DurableCommands<O, G, S>>,
+    Path((project, owner, token)): Path<(String, String, String)>,
+) -> Response {
+    let Some((project, owner, token)) = activity_identity(&project, &owner, &token) else {
+        return failure(StatusCode::NOT_FOUND, "activity_not_found");
+    };
+    let book = commands.activity_book();
+    match book.start(owner, project, token).await {
+        Ok((view, launch, kind)) => {
+            if launch {
+                // No await between atomic Reserved->Starting and spawning the
+                // owner task. Dropping this HTTP request cannot cancel it.
+                tokio::spawn(async move {
+                    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+                    let result = loop {
+                        let remaining =
+                            deadline.saturating_duration_since(tokio::time::Instant::now());
+                        if remaining.is_zero() {
+                            break Err(true);
+                        }
+                        match commands.wake(owner, project, remaining).await {
+                            Ok(()) => {
+                                break commands
+                                    .acquire(owner, project, kind.lease())
+                                    .await
+                                    .map_err(|_| false)
+                            }
+                            // These results guarantee this attempt made no Docker
+                            // mutation. Never retry ambiguous outcomes.
+                            Err(CommandError::Local(
+                                ControlError::ResourceDenied | ControlError::Busy,
+                            )) => {
+                                tokio::time::sleep(Duration::from_secs(1).min(remaining)).await;
+                            }
+                            // These checks precede Docker admission. A concurrent
+                            // manual stop can invalidate a previously reserved token.
+                            Err(
+                                CommandError::NotFound
+                                | CommandError::Local(
+                                    ControlError::Disabled | ControlError::NotFound,
+                                ),
+                            ) => break Err(true),
+                            Err(_) => break Err(false),
+                        }
+                    };
+                    book.finish(token, result).await;
+                });
+            }
+            (StatusCode::ACCEPTED, Json(view)).into_response()
+        }
+        Err(error) => activity_error(error),
+    }
+}
+async fn activity_status<O: ContainerOperations, G: StartGuard, S: DesiredStore>(
+    State(commands): State<DurableCommands<O, G, S>>,
+    Path((project, owner, token)): Path<(String, String, String)>,
+) -> Response {
+    let Some((project, owner, token)) = activity_identity(&project, &owner, &token) else {
+        return failure(StatusCode::NOT_FOUND, "activity_not_found");
+    };
+    match commands.activity_book().status(owner, project, token).await {
+        Ok(view) => Json(view).into_response(),
+        Err(error) => activity_error(error),
+    }
+}
+async fn complete_activity<O: ContainerOperations, G: StartGuard, S: DesiredStore>(
+    State(commands): State<DurableCommands<O, G, S>>,
+    Path((project, owner, token)): Path<(String, String, String)>,
+) -> Response {
+    let Some((project, owner, token)) = activity_identity(&project, &owner, &token) else {
+        return failure(StatusCode::NOT_FOUND, "activity_not_found");
+    };
+    match commands
+        .activity_book()
+        .complete(owner, project, token)
+        .await
+    {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => activity_error(error),
     }
 }
 
@@ -503,5 +650,189 @@ mod tests {
         server.abort();
         let _ = server.await;
         drop(scheduler);
+    }
+    #[derive(Clone)]
+    struct ActivityOperations {
+        running: Arc<std::sync::atomic::AtomicBool>,
+        starts: Arc<AtomicUsize>,
+        stops: Arc<AtomicUsize>,
+        gate: Arc<Semaphore>,
+        entered: Arc<tokio::sync::Notify>,
+    }
+    impl ContainerOperations for ActivityOperations {
+        async fn inspect(&self, _: Uuid, _: Uuid) -> Result<ProjectState, ControlError> {
+            let running = self.running.load(Ordering::SeqCst);
+            Ok(ProjectState {
+                running,
+                status: if running { "running" } else { "exited" }.into(),
+                exit_code: 0,
+            })
+        }
+        async fn start(&self, _: Uuid) -> Result<(), ControlError> {
+            self.starts.fetch_add(1, Ordering::SeqCst);
+            self.entered.notify_one();
+            self.gate.acquire().await.unwrap().forget();
+            self.running.store(true, Ordering::SeqCst);
+            Ok(())
+        }
+        async fn stop(&self, _: Uuid) -> Result<(), ControlError> {
+            self.stops.fetch_add(1, Ordering::SeqCst);
+            self.running.store(false, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+    #[tokio::test(start_paused = true)]
+    async fn remote_activity_survives_lost_ack_router_drop_and_blocks_manual_drain() {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let store = Store(
+            Arc::new(Mutex::new(Intent {
+                project: id(1),
+                owner: id(2),
+                desired: Desired::Enabled,
+                version: Version {
+                    epoch: id(3),
+                    revision: 0,
+                },
+                eligible: true,
+            })),
+            Arc::new(AtomicUsize::new(0)),
+        );
+        let operations = ActivityOperations {
+            running: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            starts: Arc::new(AtomicUsize::new(0)),
+            stops: Arc::new(AtomicUsize::new(0)),
+            gate: Arc::new(Semaphore::new(0)),
+            entered: Arc::new(tokio::sync::Notify::new()),
+        };
+        let scheduler = Scheduler::new(1, 8, Duration::from_secs(2)).unwrap();
+        let controller = RuntimeControl::new(
+            operations.clone(),
+            scheduler,
+            WriterLock::acquire(&File::open(directory.path()).unwrap()).unwrap(),
+            store.clone(),
+        );
+        controller
+            .register(id(2), id(1), LocalDesired::Enabled)
+            .await
+            .unwrap();
+        controller.reconcile(id(2), id(1)).await.unwrap();
+        let commands = DurableCommands::new(controller, store, CommandConfig::default())
+            .await
+            .unwrap();
+        let mut supervisor = commands
+            .idle_supervisor(crate::supervisor::SupervisorConfig::default())
+            .unwrap();
+        let weak_book = Arc::downgrade(&commands.activity_book());
+        let app = router(commands.clone(), 42);
+        let response = app
+            .clone()
+            .oneshot(request(
+                "activity/reserve",
+                r#"{"kind":"http"}"#.to_owned(),
+                Some(42),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let value: serde_json::Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        let token = Uuid::parse_str(value["token"].as_str().unwrap()).unwrap();
+        let start = format!("activity/{token}/start");
+        let (first, second) = tokio::join!(
+            app.clone()
+                .oneshot(request(&start, String::new(), Some(42))),
+            app.clone()
+                .oneshot(request(&start, String::new(), Some(42)))
+        );
+        assert_eq!(first.unwrap().status(), StatusCode::ACCEPTED);
+        assert_eq!(second.unwrap().status(), StatusCode::ACCEPTED);
+        operations.entered.notified().await;
+        assert_eq!(operations.starts.load(Ordering::SeqCst), 1);
+        let complete = format!("activity/{token}/complete");
+        assert_eq!(
+            app.clone()
+                .oneshot(request(&complete, String::new(), Some(42)))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::CONFLICT
+        );
+        operations.gate.add_permits(1);
+        for _ in 0..30 {
+            if commands
+                .activity_book()
+                .status(id(2), id(1), token)
+                .await
+                .unwrap_or_else(|_| panic!("status"))
+                .state
+                == "active"
+            {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(
+            commands
+                .activity_book()
+                .status(id(2), id(1), token)
+                .await
+                .unwrap_or_else(|_| panic!("status"))
+                .state,
+            "active"
+        );
+        tokio::time::advance(Duration::from_secs(3600)).await;
+        let stopped = app
+            .clone()
+            .oneshot(request("stop", body(0), Some(42)))
+            .await
+            .unwrap();
+        assert_eq!(stopped.status(), StatusCode::OK);
+        assert!(
+            std::str::from_utf8(&to_bytes(stopped.into_body(), 4096).await.unwrap())
+                .unwrap()
+                .contains("draining")
+        );
+        drop(app);
+        drop(commands);
+        let book = weak_book
+            .upgrade()
+            .expect("supervisor must retain the activity book");
+        assert_eq!(
+            book.status(id(2), id(1), token)
+                .await
+                .unwrap_or_else(|_| panic!("status"))
+                .state,
+            "active"
+        );
+        supervisor.sweep().await;
+        assert_eq!(operations.stops.load(Ordering::SeqCst), 0);
+        assert!(book.complete(id(2), id(1), token).await.is_ok());
+        supervisor.sweep().await;
+        assert_eq!(operations.stops.load(Ordering::SeqCst), 1);
+        assert!(matches!(
+            book.start(id(2), id(1), token).await,
+            Err(BookError::Missing)
+        ));
+    }
+    #[tokio::test]
+    async fn manual_stop_rejects_activity_before_reserving_capacity() {
+        let (_directory, app, _store, scheduler) = lab().await;
+        let stopped = app
+            .clone()
+            .oneshot(request("stop", body(0), Some(42)))
+            .await
+            .unwrap();
+        assert_eq!(stopped.status(), StatusCode::OK);
+        let reserved = app
+            .oneshot(request(
+                "activity/reserve",
+                r#"{"kind":"http"}"#.to_owned(),
+                Some(42),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(reserved.status(), StatusCode::FORBIDDEN);
+        assert_eq!(scheduler.pending().await, 0);
     }
 }
