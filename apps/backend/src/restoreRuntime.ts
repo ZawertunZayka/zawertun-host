@@ -1,4 +1,5 @@
 import {stdin} from 'node:process';
+import {resumeRestoredRuntime} from './restoreAdmission.js';
 import {sftpPublicKey,restoredSftpKey} from './sftpConfiguration.js';
 import {z} from 'zod';
 import {db,migrate,sql,maria,decrypt,ensureAdminMariaDb} from './db.js';
@@ -92,20 +93,23 @@ try{
   if(definition.type==='sftp')await setupSftp(definition.project,definition.publicKey,{start:false});
  }
  const running=definitions.filter(definition=>definition.state==='running');
- const starts=[...running.filter(definition=>definition.type==='app'),...running.filter(definition=>definition.type==='sftp')]
-  .map(definition=>definition.type==='app'?cname(definition.project.id):'zh-sftp-'+definition.project.id);
+ const starts=[...running.filter(definition=>definition.type==='app'),...running.filter(definition=>definition.type==='sftp')];
+ const runtimeName=(definition:typeof starts[number])=>definition.type==='app'?cname(definition.project.id):'zh-sftp-'+definition.project.id;
+ let resumed=0;
  try{
   // Every restored start passes through the runtime broker's host memory admission check.
-  for(const name of starts)await docker.getContainer(name).start();
+  for(const definition of starts){
+   if(await resumeRestoredRuntime(sql,{projectId:definition.project.id,ownerId:definition.project.user_id,state:definition.state,runtime:definition.project.runtime},()=>docker.getContainer(runtimeName(definition)).start()))resumed++;
+  }
  }catch(error){
-  for(const name of starts){
-   await docker.getContainer(name).stop({t:5}).catch((failure:{statusCode?:number})=>{
+  for(const definition of starts){
+   await docker.getContainer(runtimeName(definition)).stop({t:5}).catch((failure:{statusCode?:number})=>{
     if(failure.statusCode!==304)console.error('A restored runtime could not be stopped after admission failure');
    });
   }
   throw error;
  }
- console.log(`Recreated ${definitions.length} project containers; resumed ${starts.length} previously running containers`);
+ console.log(`Recreated ${definitions.length} project containers; resumed ${resumed} eligible previously running containers; ${starts.length-resumed} remained stopped`);
 }finally{
  await maria.end();
  await sql.end();
