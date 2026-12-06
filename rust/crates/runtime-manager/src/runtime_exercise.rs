@@ -23,6 +23,7 @@ use zawertun_runtime_inspector::{
     control::ControlError,
     discovery::{discover, DiscoveryConfig, DockerInventoryReader},
     intent::IntentGuard,
+    native_audit::{unchanged_native_inventory, NativeAuditConfig},
     php_audit::{parse_network_pins, unchanged_php_inventory, PhpAuditConfig},
     runtime_api::{self, UnixPeer},
     startup::{PreparedRuntime, StartupConfig},
@@ -242,14 +243,47 @@ pub async fn run(socket: &str) -> Result<(), String> {
     let container_id = private("ZAWERTUN_TEST_CONTAINER_ID")?;
     let network_id = private("ZAWERTUN_TEST_NETWORK_ID")?;
     let image_id = private("ZAWERTUN_TEST_IMAGE_ID")?;
+    let sftp_container_id = private("ZAWERTUN_TEST_SFTP_CONTAINER_ID")?;
+    let sftp_network_id = private("ZAWERTUN_TEST_SFTP_NETWORK_ID")?;
+    let sftp_image_id = private("ZAWERTUN_TEST_SFTP_IMAGE_ID")?;
+    let sftp_port = private("ZAWERTUN_TEST_SFTP_PORT")?
+        .parse::<u16>()
+        .ok()
+        .filter(|port| *port >= 1024)
+        .ok_or("invalid disposable native SFTP port")?;
     if !full_id(&container_id)
         || !full_id(&network_id)
         || !image_id.strip_prefix("sha256:").is_some_and(full_id)
+        || !full_id(&sftp_container_id)
+        || !full_id(&sftp_network_id)
+        || !sftp_image_id.strip_prefix("sha256:").is_some_and(full_id)
+        || container_id == sftp_container_id
+        || network_id == sftp_network_id
     {
         return Err("invalid disposable runtime pins".into());
     }
     let projects = PathBuf::from(private("ZAWERTUN_TEST_PROJECTS_ROOT")?);
     let directory = lab_directory(&projects, project)?;
+    let secrets = PathBuf::from(private("ZAWERTUN_AUDIT_SECRETS_ROOT")?);
+    if secrets
+        != projects
+            .parent()
+            .ok_or("invalid disposable runtime root")?
+            .join("secrets")
+        || std::fs::canonicalize(&secrets).map_err(|_| "invalid disposable secrets directory")?
+            != secrets
+    {
+        return Err("invalid disposable secrets directory".into());
+    }
+    let secrets_directory = open_directory(&secrets)?;
+    let secret_metadata = secrets_directory
+        .metadata()
+        .map_err(|_| "invalid disposable secrets directory")?;
+    if secret_metadata.uid() != unsafe { libc::geteuid() }
+        || secret_metadata.mode() & 0o777 != 0o700
+    {
+        return Err("invalid disposable secrets directory".into());
+    }
     let uri = private("ZAWERTUN_AUDIT_DATABASE_URL")?;
     if uri.len() > 8192 {
         return Err("invalid disposable database configuration".into());
@@ -294,8 +328,20 @@ pub async fn run(socket: &str) -> Result<(), String> {
         .snapshot(300)
         .await
         .map_err(|error| format!("disposable native SFTP snapshot rejected: {error:?}"))?;
-    if !native_records.is_empty() {
-        return Err("disposable one-PHP fixture cannot contain native SFTP records".into());
+    if native_records.len() != 1
+        || native_records[0].project != project
+        || native_records[0].owner != owner
+        || native_records[0].container_id != sftp_container_id
+        || native_records[0].network_id != sftp_network_id
+        || native_records[0].network_name != "zawertun-sftp"
+        || native_records[0].image_id != sftp_image_id
+        || native_records[0].port != sftp_port
+        || !native_records[0].eligible
+        || !native_records[0].restore_mode
+        || native_records[0].runtime != "php"
+        || native_records[0].status != "running"
+    {
+        return Err("disposable native SFTP database identity mismatch".into());
     }
     if records.len() != 1
         || records[0].intent.project != project
@@ -330,6 +376,33 @@ pub async fn run(socket: &str) -> Result<(), String> {
     {
         return Err("disposable approved image identity mismatch".into());
     }
+    let native_image = docker
+        .inspect_image(&sftp_image_id)
+        .await
+        .map_err(|_| "disposable approved SFTP image unavailable")?;
+    let native_image_labels = native_image
+        .config
+        .as_ref()
+        .and_then(|c| c.labels.as_ref())
+        .ok_or("disposable approved SFTP image labels missing")?;
+    if native_image.id.as_deref() != Some(&sftp_image_id)
+        || native_image_labels
+            .get("zawertun.disposable-test")
+            .map(String::as_str)
+            != Some("php-adoption-v1")
+        || native_image_labels
+            .get("zawertun.project")
+            .map(String::as_str)
+            != Some(project.to_string().as_str())
+    {
+        return Err("disposable approved SFTP image identity mismatch".into());
+    }
+    let native_audit = NativeAuditConfig {
+        image_id: &sftp_image_id,
+        apparmor_profile: "docker-default",
+        projects_root: &projects,
+        secrets_root: &secrets,
+    };
     let networks = parse_network_pins(&format!("{project}={network_id},-,-"))
         .map_err(|_| "invalid disposable network pin")?;
     let audit = PhpAuditConfig {
@@ -338,14 +411,14 @@ pub async fn run(socket: &str) -> Result<(), String> {
         projects_root: &projects,
         networks: &networks,
     };
-    // Both authoritative PostgreSQL sources were read even though this fixture
-    // expects no SFTP records. Raw inventory must also contain no companions.
+    // Both authoritative PostgreSQL sources and independently approved images
+    // describe exactly one PHP project and one stopped native SFTP companion.
     let reader = DockerInventoryReader(docker.clone());
     let first = discover(&reader, DiscoveryConfig::default())
         .await
         .map_err(|error| format!("disposable discovery rejected: {error:?}"))?;
-    if first.containers().len() != 1 {
-        return Err("disposable fleet must contain only one stopped PHP container".into());
+    if first.containers().len() != 2 {
+        return Err("disposable fleet must contain only stopped PHP and native SFTP".into());
     }
     let network_labels = first
         .networks()
@@ -376,17 +449,83 @@ pub async fn run(socket: &str) -> Result<(), String> {
     {
         return Err("disposable PHP must be owned and initially stopped".into());
     }
-    let first_fleet =
-        collect_trusted_fleet(&first, &records, &image, &audit, &native_records, None)
-            .map_err(|error| format!("disposable fleet rejected: {error:?}"))?;
-    if first_fleet.projects().len() != 1 || first_fleet.projects()[0].project.running {
+    let raw_native = first
+        .containers()
+        .get(&sftp_container_id)
+        .ok_or("disposable native SFTP container missing")?;
+    if raw_native
+        .inspect
+        .config
+        .as_ref()
+        .and_then(|c| c.labels.as_ref())
+        .and_then(|l| l.get("zawertun.disposable-test"))
+        .map(String::as_str)
+        != Some("php-adoption-v1")
+        || raw_native.inspect.state.as_ref().and_then(|s| s.running) != Some(false)
+    {
+        return Err("disposable native SFTP must be owned and initially stopped".into());
+    }
+    let native_network_labels = first
+        .networks()
+        .get(&sftp_network_id)
+        .and_then(|n| n.labels.as_ref())
+        .ok_or("disposable native SFTP network labels missing")?;
+    if native_network_labels
+        .get("zawertun.disposable-test")
+        .map(String::as_str)
+        != Some("php-adoption-v1")
+        || native_network_labels
+            .get("zawertun.disposable-project")
+            .map(String::as_str)
+            != Some(project.to_string().as_str())
+    {
+        return Err("disposable native SFTP network ownership mismatch".into());
+    }
+    let native_volume = first
+        .volumes()
+        .get(&format!("zh-sshkeys-{project}"))
+        .ok_or("disposable native SFTP key volume missing")?;
+    if native_volume
+        .labels
+        .get("zawertun.disposable-test")
+        .map(String::as_str)
+        != Some("php-adoption-v1")
+        || native_volume
+            .labels
+            .get("zawertun.project")
+            .map(String::as_str)
+            != Some(project.to_string().as_str())
+    {
+        return Err("disposable native SFTP key volume ownership mismatch".into());
+    }
+    let first_fleet = collect_trusted_fleet(
+        &first,
+        &records,
+        &image,
+        &audit,
+        &native_records,
+        Some((&native_image, &native_audit)),
+    )
+    .map_err(|error| format!("disposable fleet rejected: {error:?}"))?;
+    if first_fleet.projects().len() != 1
+        || first_fleet.projects()[0].project.running
+        || first_fleet.companions().len() != 1
+        || first_fleet.companions()[0].running
+    {
         return Err("disposable fleet must initially be stopped".into());
     }
     let second = discover(&reader, DiscoveryConfig::default())
         .await
         .map_err(|error| format!("disposable rediscovery rejected: {error:?}"))?;
-    let fleet = collect_trusted_fleet(&second, &records, &image, &audit, &native_records, None)
-        .map_err(|error| format!("disposable fleet recheck rejected: {error:?}"))?;
+    let fleet = collect_trusted_fleet(
+        &second,
+        &records,
+        &image,
+        &audit,
+        &native_records,
+        Some((&native_image, &native_audit)),
+    )
+    .map_err(|error| format!("disposable fleet recheck rejected: {error:?}"))?;
     if unchanged_php_inventory(&first, &second, &records, &audit).is_err() {
         // Static field names only: never emit either inspect response, Env,
         // labels, paths, credentials or identities while diagnosing drift.
@@ -420,6 +559,8 @@ pub async fn run(socket: &str) -> Result<(), String> {
         }
         return Err("disposable inventory changed".into());
     }
+    unchanged_native_inventory(&first, &second, &native_records)
+        .map_err(|_| "disposable native SFTP inventory changed")?;
     snapshots
         .revalidate(&records, 1)
         .await
@@ -454,6 +595,13 @@ pub async fn run(socket: &str) -> Result<(), String> {
         StartupConfig::default(),
     )
     .map_err(|error| format!("disposable startup rejected: {error:?}"))?;
+    if prepared.summary().projects != 1
+        || prepared.summary().running_projects != 0
+        || prepared.summary().companions != 1
+        || prepared.summary().running_companions != 0
+    {
+        return Err("disposable prepared fleet did not retain stopped native SFTP".into());
+    }
     let store = IntentStore::new(pool.clone());
     let guard = IntentGuard::new(store.clone(), 2, Duration::from_secs(3))
         .ok_or("invalid disposable start guard")?;
@@ -468,8 +616,8 @@ pub async fn run(socket: &str) -> Result<(), String> {
     if pending.summary().running != 0 || pending.summary().projects != 1 {
         return Err("disposable recovery did not establish stopped fleet".into());
     }
-    // This fixture has no gateway, SSH/SFTP, exec, background or other project
-    // services; all managed containers were stopped under our exclusive lease.
+    // This fixture has no active gateway, SSH/SFTP, exec or background session;
+    // both managed containers were stopped under our exclusive writer lease.
     let commands = pending
         .activate_commands_after_quiescence(store.clone(), CommandConfig::default())
         .await
@@ -575,6 +723,16 @@ pub async fn run(socket: &str) -> Result<(), String> {
             != Some(false)
         {
             return Err("disposable runtime did not confirm PHP stop".into());
+        }
+        if docker
+            .inspect_container(&sftp_container_id, None)
+            .await
+            .map_err(|_| "disposable native SFTP final inspection failed")?
+            .state
+            .and_then(|s| s.running)
+            != Some(false)
+        {
+            return Err("disposable runtime changed stopped native SFTP state".into());
         }
         let saved = store
             .load(project, owner)

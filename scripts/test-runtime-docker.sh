@@ -11,7 +11,7 @@ fi
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd -- "$root"
-for executable in docker python3 timeout cargo; do
+for executable in docker python3 timeout cargo ssh-keygen; do
   command -v "$executable" >/dev/null || { echo "Missing $executable" >&2; exit 1; }
 done
 [[ -S /var/run/docker.sock ]] || { echo 'Local Docker socket is required.' >&2; exit 1; }
@@ -41,6 +41,11 @@ container_id=''
 network_id=''
 image_id=''
 postgres_id=''
+sftp_container_id=''
+sftp_image_id=''
+sftp_network_id=''
+sftp_volume=''
+sftp_image_tag="zawertun-disposable/sftp-adoption:$project"
 image_tag="zawertun-disposable/php-adoption:$project"
 marker=php-adoption-v1
 
@@ -82,6 +87,38 @@ cleanup() {
   if (( result != 0 )); then diagnostics; fi
   # Never delete by a broad name/label filter, prune shared state or force image
   # deletion. A matching ownership label is required before each exact cleanup.
+  if [[ -n $sftp_container_id ]]; then
+    actual=$(docker inspect "$sftp_container_id" --format '{{.Id}}:{{.Name}}:{{.Image}}:{{index .Config.Labels "zawertun.disposable-test"}}:{{index .Config.Labels "zawertun.project"}}')
+    if [[ $actual == "$sftp_container_id:/zh-sftp-$project:$sftp_image_id:$marker:$project" ]]; then
+      docker rm -f "$sftp_container_id" >/dev/null || failed=1
+    else
+      echo 'Refusing cleanup of SFTP without immutable fixture identity.' >&2; failed=1
+    fi
+  fi
+  if [[ -n $sftp_volume ]]; then
+    actual=$(docker volume inspect "$sftp_volume" --format '{{.Name}}:{{index .Labels "zawertun.disposable-test"}}:{{index .Labels "zawertun.project"}}')
+    if [[ $actual == "zh-sshkeys-$project:$marker:$project" ]]; then
+      docker volume rm "$sftp_volume" >/dev/null || failed=1
+    else
+      echo 'Refusing cleanup of unowned SFTP key volume.' >&2; failed=1
+    fi
+  fi
+  if [[ -n $sftp_network_id ]]; then
+    actual=$(docker network inspect "$sftp_network_id" --format '{{.Id}}:{{.Name}}:{{index .Labels "zawertun.disposable-test"}}:{{index .Labels "zawertun.disposable-project"}}')
+    if [[ $actual == "$sftp_network_id:zawertun-sftp:$marker:$project" ]]; then
+      docker network rm "$sftp_network_id" >/dev/null || failed=1
+    else
+      echo 'Refusing cleanup of unowned native SFTP network.' >&2; failed=1
+    fi
+  fi
+  if [[ -n $sftp_image_id ]]; then
+    actual=$(docker image inspect "$sftp_image_tag" --format '{{.Id}}:{{index .Config.Labels "zawertun.disposable-test"}}:{{index .Config.Labels "zawertun.project"}}')
+    if [[ $actual == "$sftp_image_id:$marker:$project" ]]; then
+      docker image rm "$sftp_image_tag" >/dev/null || failed=1
+    else
+      echo 'Refusing cleanup of changed SFTP image tag.' >&2; failed=1
+    fi
+  fi
   if [[ -n $container_id ]]; then
     actual=$(docker inspect "$container_id" --format '{{index .Config.Labels "zawertun.disposable-test"}}:{{index .Config.Labels "zawertun.project"}}')
     if [[ $actual == "$marker:$project" ]]; then
@@ -211,6 +248,86 @@ probe_php
 assert_kernel_limits
 
 
+# Add one real native-SFTP companion AFTER the existing PHP-only adoption test.
+# Never replace a global network or bridge already present on the runner.
+if docker network inspect zawertun-sftp >/dev/null 2>&1; then
+  echo 'Refusing to replace an existing native SFTP network.' >&2; exit 1
+fi
+python3 - <<'PYBRIDGE'
+import socket,sys
+if any(name=="zh-sftp" for _,name in socket.if_nameindex()):
+    sys.exit("Refusing to reuse an existing native SFTP bridge")
+PYBRIDGE
+if docker volume inspect "zh-sshkeys-$project" >/dev/null 2>&1; then
+  echo 'Refusing to reuse an existing SFTP key volume.' >&2; exit 1
+fi
+secrets_root="$lab_root/secrets"
+mkdir -m 700 "$secrets_root"
+ssh-keygen -q -t ed25519 -N '' -C disposable-runtime-fixture -f "$secrets_root/id_ed25519"
+chmod 600 "$secrets_root/id_ed25519"
+python3 - "$secrets_root/id_ed25519.pub" "$secrets_root/sftp.env" <<'PYKEY'
+import os,pathlib,re,sys
+key=pathlib.Path(sys.argv[1]).read_text().strip()
+if not re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]+=* disposable-runtime-fixture",key):
+    sys.exit("Invalid disposable SFTP public key")
+with os.fdopen(os.open(sys.argv[2],os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),"w") as target:
+    target.write("PUBLIC_KEY="+key+"\n")
+PYKEY
+ZAWERTUN_LAB_DOCKER_TIMEOUT_SECONDS=300 docker build \
+  --label "zawertun.disposable-test=$marker" --label "zawertun.project=$project" \
+  -t "$sftp_image_tag" -f docker/sftp/Dockerfile docker/sftp >/dev/null
+sftp_image_id=$(docker image inspect "$sftp_image_tag" --format '{{.Id}}')
+sftp_network_id=$(docker network create --driver bridge \
+  --label "zawertun.disposable-test=$marker" --label "zawertun.disposable-project=$project" \
+  --opt com.docker.network.bridge.name=zh-sftp \
+  --opt com.docker.network.bridge.enable_icc=false zawertun-sftp)
+sftp_volume=$(docker volume create --driver local \
+  --label "zawertun.disposable-test=$marker" --label "zawertun.project=$project" \
+  "zh-sshkeys-$project")
+# Reserve an explicit loopback port; Docker must not be asked for an empty
+# HostPort. A collision after close causes create/start to fail, never fallback.
+sftp_port=$(python3 - <<'PYPORT'
+import socket
+with socket.socket() as listener:
+    listener.bind(("127.0.0.1",0))
+    print(listener.getsockname()[1])
+PYPORT
+)
+sftp_container_id=$(docker create --name "zh-sftp-$project" \
+  --network zawertun-sftp --env-file "$secrets_root/sftp.env" \
+  --label "zawertun.disposable-test=$marker" --label "zawertun.project=$project" \
+  --read-only --cap-drop ALL \
+  --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add SETUID --cap-add SETGID --cap-add SYS_CHROOT \
+  --security-opt no-new-privileges:true --ipc private --cgroupns private --restart no \
+  --memory 32m --memory-swap 32m --cpus .1 --pids-limit 24 \
+  --volume "$projects_root/$project:/srv/files:rw" --volume "$sftp_volume:/keys" \
+  --tmpfs /tmp:rw,nosuid,nodev,noexec,size=8m \
+  --publish "127.0.0.1:$sftp_port:2222/tcp" \
+  --log-driver json-file --log-opt max-size=5m --log-opt max-file=2 \
+  "$sftp_image_id")
+# Initialize real network/volume metadata before the writer-lock exercise.
+# No SSH client is ever connected. Confirm both lifecycle boundaries explicitly.
+docker start "$sftp_container_id" >/dev/null
+[[ $(docker inspect "$sftp_container_id" --format '{{.State.Running}}') == true ]] || exit 1
+sftp_keys_ready=false
+for _ in {1..30}; do
+  if docker exec "$sftp_container_id" sh -c 'test -s /keys/ssh_host_ed25519_key && test -s /keys/authorized_keys' >/dev/null 2>&1; then
+    sftp_keys_ready=true; break
+  fi
+  sleep 0.1
+done
+if ! "$sftp_keys_ready"; then
+  echo 'Disposable native SFTP key initialization did not finish.' >&2; exit 1
+fi
+docker stop --time 5 "$sftp_container_id" >/dev/null
+[[ $(docker inspect "$sftp_container_id" --format '{{.State.Running}}') == false ]] || exit 1
+export ZAWERTUN_TEST_SFTP_IMAGE_ID="$sftp_image_id"
+export ZAWERTUN_TEST_SFTP_CONTAINER_ID="$sftp_container_id"
+export ZAWERTUN_TEST_SFTP_NETWORK_ID="$sftp_network_id"
+export ZAWERTUN_TEST_SFTP_PORT="$sftp_port"
+export ZAWERTUN_AUDIT_SECRETS_ROOT="$secrets_root"
+
+
 # Exercise the compiled executable against real SQLx/PostgreSQL and Bollard,
 # not a second fake RecoverySource. This DB has no network and no exposed port.
 pg_image=postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
@@ -269,7 +386,7 @@ print(json.dumps({name:any(phrase in text for phrase in phrases) for name,phrase
   fi
   exit 1
 fi
-python3 - "$project" "$owner" "$container_id" "$root/apps/backend/src/sftpConfiguration.ts" > "$lab_root/runtime.sql" <<'PYSQL'
+python3 - "$project" "$owner" "$container_id" "$root/apps/backend/src/sftpConfiguration.ts" "$sftp_image_id" "$sftp_network_id" "$sftp_container_id" "$sftp_port" "$secrets_root/id_ed25519.pub" > "$lab_root/runtime.sql" <<'PYSQL'
 import pathlib,re,sys,uuid
 project,owner,container=sys.argv[1:4]
 assert str(uuid.UUID(project))==project and str(uuid.UUID(owner))==owner
@@ -294,6 +411,15 @@ migration=literals[0]
 if "${" in migration or "\\" in migration or not migration.strip().startswith("CREATE TABLE IF NOT EXISTS project_sftp_configuration("):
     sys.exit("Private SFTP migration is not a plain unescaped SQL literal")
 print(migration)
+sftp_image,sftp_network,sftp_container,sftp_port,key_path=sys.argv[5:]
+assert re.fullmatch(r"sha256:[0-9a-f]{64}",sftp_image)
+assert re.fullmatch(r"[0-9a-f]{64}",sftp_network) and re.fullmatch(r"[0-9a-f]{64}",sftp_container)
+assert sftp_port.isdecimal() and 1024<=int(sftp_port)<=65535
+key=pathlib.Path(key_path).read_text().strip()
+assert re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]+=* disposable-runtime-fixture",key)
+generation=str(uuid.uuid4())
+print(f"UPDATE projects SET sftp_port={sftp_port} WHERE id='{project}';")
+print(f"INSERT INTO project_sftp_configuration(project_id,owner_id,generation,state,restore_mode,desired_public_key,expected_image_id,network_name,expected_network_id,applied_public_key,applied_image_id,applied_network_name,applied_network_id,container_id,port) VALUES('{project}','{owner}','{generation}','applied',true,'{key}','{sftp_image}','zawertun-sftp','{sftp_network}','{key}','{sftp_image}','zawertun-sftp','{sftp_network}','{sftp_container}',{sftp_port});")
 PYSQL
 cat rust/crates/runtime-store/migrations/001_create_intents.sql >> "$lab_root/runtime.sql"
 printf "INSERT INTO rust_project_intents(project_id,epoch,revision,desired) VALUES('%s','%s',0,'enabled');\n" "$project" "$project" >> "$lab_root/runtime.sql"
@@ -323,6 +449,9 @@ exercise_result=$(timeout --kill-after=10s 180s "$runtime_binary" --exercise-php
 }
 [[ $(docker inspect "$container_id" --format '{{.State.Running}}') == false ]] || {
   echo 'Runtime exercise did not leave its PHP fixture stopped.' >&2; exit 1;
+}
+[[ $(docker inspect "$sftp_container_id" --format '{{.State.Running}}') == false ]] || {
+  echo 'Runtime exercise unexpectedly started its SFTP companion.' >&2; exit 1;
 }
 printf '%s\n' "$exercise_result"
 echo 'Verified actual Rust executable with PostgreSQL desired state and real Docker runtime operations (disposable component test only).'
