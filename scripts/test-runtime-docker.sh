@@ -221,6 +221,8 @@ mkdir "$pg_socket"
 chmod 777 "$pg_socket"
 pg_password=$(python3 -c 'import secrets; print(secrets.token_hex(32))')
 ZAWERTUN_LAB_DOCKER_TIMEOUT_SECONDS=300 docker pull "$pg_image" >/dev/null
+# Official entrypoint initializes via its compiled default Unix socket with
+# PGHOST cleared. Retain that socket in addition to the private host-mounted one.
 postgres_id=$(docker run --detach --name "zh-lab-pg-$project" \
   --label "zawertun.disposable-test=$marker" --label "zawertun.disposable-project=$project" \
   --restart=no --network none --memory 256m --memory-swap 256m --cpus .5 --pids-limit 80 \
@@ -228,16 +230,45 @@ postgres_id=$(docker run --detach --name "zh-lab-pg-$project" \
   --volume "$pg_socket:/run/zh-postgres:rw" \
   --env POSTGRES_USER=zawertun --env POSTGRES_DB=zawertun_runtime_exercise_test \
   --env POSTGRES_PASSWORD="$pg_password" \
-  "$pg_image" postgres -c listen_addresses= -c unix_socket_directories=/run/zh-postgres \
+  "$pg_image" postgres -c listen_addresses= -c unix_socket_directories=/var/run/postgresql,/run/zh-postgres \
   -c shared_buffers=32MB -c max_connections=12)
 pg_ready=false
 for _ in {1..60}; do
-  if docker exec "$postgres_id" pg_isready -h /run/zh-postgres -U zawertun -d zawertun_runtime_exercise_test >/dev/null 2>&1; then
+  # pg_isready alone can succeed against the temporary initialization server.
+  # PID1 becomes postgres only after the official entrypoint finishes setup.
+  if docker exec "$postgres_id" sh -c 'test "$(cat /proc/1/comm)" = postgres && exec pg_isready -h /run/zh-postgres -U zawertun -d zawertun_runtime_exercise_test' >/dev/null 2>&1; then
     pg_ready=true; break
   fi
   sleep 1
 done
-"$pg_ready" || { echo 'Disposable PostgreSQL did not become ready.' >&2; exit 1; }
+if ! "$pg_ready"; then
+  echo 'Disposable PostgreSQL did not become ready.' >&2
+  # No raw logs, environment or connection strings. Print only state fields and
+  # fixed diagnostic categories after checking exact fixture ownership.
+  actual=$(docker inspect "$postgres_id" --format '{{index .Config.Labels "zawertun.disposable-test"}}:{{index .Config.Labels "zawertun.disposable-project"}}')
+  if [[ $actual == "$marker:$project" ]]; then
+    docker inspect "$postgres_id" --format '{{json .State}}' | python3 -c '
+import json,sys
+state=json.load(sys.stdin)
+print(json.dumps({key:state.get(key) for key in ("Running","ExitCode","OOMKilled","Dead","Restarting")},sort_keys=True))
+' >&2 || true
+    docker logs --tail 200 "$postgres_id" 2>&1 | python3 -c '
+import json,sys
+text=sys.stdin.read().lower()
+categories={
+ "permission":("permission denied","operation not permitted"),
+ "storage_full":("no space left on device","disk full"),
+ "socket_missing":("no such file or directory","could not connect to server"),
+ "configuration":("invalid value for parameter","unrecognized configuration parameter","syntax error"),
+ "authentication":("password authentication failed","no pg_hba.conf entry"),
+ "initialization_complete":("postgresql init process complete",),
+ "accepting_connections":("database system is ready to accept connections",),
+}
+print(json.dumps({name:any(phrase in text for phrase in phrases) for name,phrases in categories.items()},sort_keys=True))
+' >&2 || true
+  fi
+  exit 1
+fi
 python3 - "$project" "$owner" "$container_id" > "$lab_root/runtime.sql" <<'PYSQL'
 import re,sys,uuid
 project,owner,container=sys.argv[1:]
