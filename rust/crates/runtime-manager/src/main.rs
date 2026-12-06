@@ -9,6 +9,7 @@ use std::{
 };
 use tokio::net::UnixListener;
 use zawertun_runtime_inspector::{router, Inspector};
+mod runtime_exercise;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -16,6 +17,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("set ZAWERTUN_EXPERIMENTAL_RUNTIME=1 for the isolated experiment".into());
     }
     let args: Vec<_> = env::args_os().collect();
+    if args.len() == 3 && args[1] == "--exercise-php-runtime" {
+        let socket = args[2].to_str().ok_or("invalid Docker socket path")?;
+        runtime_exercise::run(socket)
+            .await
+            .map_err(std::io::Error::other)?;
+        println!("php_runtime_exercised=1 writer_ready=false host_attestation=false");
+        return Ok(());
+    }
     if args.len() == 3 && args[1] == "--audit-php" {
         let socket = args[2].to_str().ok_or("invalid Docker socket path")?;
         let summary = run_php_audit(socket).await.map_err(std::io::Error::other)?;

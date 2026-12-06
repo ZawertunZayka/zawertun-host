@@ -40,6 +40,7 @@ printf '%s\n' "$project" > "$lab_root/.zawertun-disposable-lab"
 container_id=''
 network_id=''
 image_id=''
+postgres_id=''
 image_tag="zawertun-disposable/php-adoption:$project"
 marker=php-adoption-v1
 
@@ -87,6 +88,14 @@ cleanup() {
       docker rm -f "$container_id" >/dev/null || failed=1
     else
       echo 'Refusing cleanup of container without lab ownership labels.' >&2; failed=1
+    fi
+  fi
+  if [[ -n $postgres_id ]]; then
+    actual=$(docker inspect "$postgres_id" --format '{{index .Config.Labels "zawertun.disposable-test"}}:{{index .Config.Labels "zawertun.disposable-project"}}')
+    if [[ $actual == "$marker:$project" ]]; then
+      docker rm -f "$postgres_id" >/dev/null || failed=1
+    else
+      echo 'Refusing cleanup of PostgreSQL without lab ownership labels.' >&2; failed=1
     fi
   fi
   if [[ -n $network_id ]]; then
@@ -200,3 +209,74 @@ timeout --kill-after=10s 600s cargo +1.99.1 test --locked --manifest-path rust/C
   -p zawertun-runtime-inspector --test docker_lab -- --ignored --nocapture
 probe_php
 assert_kernel_limits
+
+
+# Exercise the compiled executable against real SQLx/PostgreSQL and Bollard,
+# not a second fake RecoverySource. This DB has no network and no exposed port.
+pg_image=postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+pg_socket="$lab_root/pgsocket"
+mkdir "$pg_socket"
+# Only this bound child is writable by the image's postgres UID. The enclosing
+# lab stays 0700 and the DB socket is unavailable outside the disposable lab.
+chmod 777 "$pg_socket"
+pg_password=$(python3 -c 'import secrets; print(secrets.token_hex(32))')
+ZAWERTUN_LAB_DOCKER_TIMEOUT_SECONDS=300 docker pull "$pg_image" >/dev/null
+postgres_id=$(docker run --detach --name "zh-lab-pg-$project" \
+  --label "zawertun.disposable-test=$marker" --label "zawertun.disposable-project=$project" \
+  --restart=no --network none --memory 256m --memory-swap 256m --cpus .5 --pids-limit 80 \
+  --tmpfs /var/lib/postgresql/data:rw,nosuid,nodev,size=128m \
+  --volume "$pg_socket:/run/zh-postgres:rw" \
+  --env POSTGRES_USER=zawertun --env POSTGRES_DB=zawertun_runtime_exercise_test \
+  --env POSTGRES_PASSWORD="$pg_password" \
+  "$pg_image" postgres -c listen_addresses= -c unix_socket_directories=/run/zh-postgres \
+  -c shared_buffers=32MB -c max_connections=12)
+pg_ready=false
+for _ in {1..60}; do
+  if docker exec "$postgres_id" pg_isready -h /run/zh-postgres -U zawertun -d zawertun_runtime_exercise_test >/dev/null 2>&1; then
+    pg_ready=true; break
+  fi
+  sleep 1
+done
+"$pg_ready" || { echo 'Disposable PostgreSQL did not become ready.' >&2; exit 1; }
+python3 - "$project" "$owner" "$container_id" > "$lab_root/runtime.sql" <<'PYSQL'
+import re,sys,uuid
+project,owner,container=sys.argv[1:]
+assert str(uuid.UUID(project))==project and str(uuid.UUID(owner))==owner
+assert re.fullmatch(r"[0-9a-f]{64}",container)
+print("CREATE TABLE users(id uuid PRIMARY KEY,disabled boolean NOT NULL DEFAULT false,banned boolean NOT NULL DEFAULT false,banned_until timestamptz);")
+print("CREATE TABLE projects(id uuid PRIMARY KEY,user_id uuid NOT NULL REFERENCES users(id),runtime text NOT NULL,execution_mode text NOT NULL,status text NOT NULL,slug text NOT NULL,container_id text NOT NULL,memory_mb integer NOT NULL,storage_mb integer NOT NULL);")
+print("CREATE TABLE audit_logs(id uuid PRIMARY KEY,user_id uuid REFERENCES users(id),action text NOT NULL);")
+print(f"INSERT INTO users(id) VALUES('{owner}');")
+print(f"INSERT INTO projects VALUES('{project}','{owner}','php','docker','running','ci-php-lab','{container}',128,500);")
+PYSQL
+cat rust/crates/runtime-store/migrations/001_create_intents.sql >> "$lab_root/runtime.sql"
+printf "INSERT INTO rust_project_intents(project_id,epoch,revision,desired) VALUES('%s','%s',0,'enabled');\n" "$project" "$project" >> "$lab_root/runtime.sql"
+docker exec -i "$postgres_id" psql -X -v ON_ERROR_STOP=1 -h /run/zh-postgres -U zawertun -d zawertun_runtime_exercise_test < "$lab_root/runtime.sql" >/dev/null
+export ZAWERTUN_EXPERIMENTAL_RUNTIME=1
+export ZAWERTUN_AUDIT_DATABASE_URL
+ZAWERTUN_AUDIT_DATABASE_URL=$(python3 - "$pg_socket" "$pg_password" <<'PYURI'
+import sys,urllib.parse
+print("postgres://zawertun:"+urllib.parse.quote(sys.argv[2],safe="")+"@localhost/zawertun_runtime_exercise_test?"+urllib.parse.urlencode({"host":sys.argv[1]}))
+PYURI
+)
+unset pg_password
+export ZAWERTUN_AUDIT_PHP_IMAGE_ID="$image_id"
+export ZAWERTUN_AUDIT_APPARMOR_PROFILE=docker-default
+export ZAWERTUN_AUDIT_PROJECTS_ROOT="$projects_root"
+export ZAWERTUN_AUDIT_PHP_NETWORKS="$project=$network_id,-,-"
+timeout --kill-after=10s 600s cargo +1.99.1 build --locked --manifest-path rust/Cargo.toml \
+  -p zawertun-runtime-inspector --bin zawertun-runtime-inspector
+runtime_binary="$root/rust/target/debug/zawertun-runtime-inspector"
+# Existing in-process profile test above remains intact. Its HTTP request/exec
+# probes have completed; this one isolated PHP workload is now explicitly idle.
+docker stop --time 5 "$container_id" >/dev/null
+[[ $(docker inspect "$container_id" --format '{{.State.Running}}') == false ]] || exit 1
+exercise_result=$(timeout --kill-after=10s 180s "$runtime_binary" --exercise-php-runtime /var/run/docker.sock)
+[[ $exercise_result == 'php_runtime_exercised=1 writer_ready=false host_attestation=false' ]] || {
+  echo 'Rust executable did not complete its bounded runtime exercise.' >&2; exit 1;
+}
+[[ $(docker inspect "$container_id" --format '{{.State.Running}}') == false ]] || {
+  echo 'Runtime exercise did not leave its PHP fixture stopped.' >&2; exit 1;
+}
+printf '%s\n' "$exercise_result"
+echo 'Verified actual Rust executable with PostgreSQL desired state and real Docker runtime operations (disposable component test only).'
