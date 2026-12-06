@@ -28,13 +28,17 @@ pub fn policy() -> PhpPolicy<'static> {
         image_id: IMAGE,
         network_id: NETWORK,
         lsm: LsmExpectation::AppArmor("docker-default"),
+        expected_image_entrypoint: &["docker-php-entrypoint"],
+        expected_image_command: &["/bin/sh", "-c", "php-fpm -D && exec nginx"],
+        expected_environment: &["HOME=/var/www/html", "PATH=/usr/local/bin:/usr/bin:/bin"],
     }
 }
 pub fn fixture() -> Value {
     json!({
         "Id":"c".repeat(64),"Name":format!("/zh-p-{}",project()),"Image":IMAGE,
         "AppArmorProfile":"docker-default","ProcessLabel":PROCESS_LABEL,"MountLabel":MOUNT_LABEL,
-        "Config":{"User":"1000:1000","WorkingDir":"/var/www/html","Volumes":{},
+        "Config":{"Entrypoint":["docker-php-entrypoint"],"Cmd":["/bin/sh","-c","php-fpm -D && exec nginx"],
+            "Env":["HOME=/var/www/html","PATH=/usr/local/bin:/usr/bin:/bin"],"User":"1000:1000","WorkingDir":"/var/www/html","Volumes":{},
             "Labels":{"zawertun.project":project().to_string(),"zawertun.owner":owner().to_string()}},
         "State":{"Running":true,"Status":"running","Paused":false,"Restarting":false,"Dead":false},
         "HostConfig":{

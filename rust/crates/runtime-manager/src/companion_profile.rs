@@ -99,7 +99,7 @@ fn empty<T>(value: &Option<Vec<T>>) -> bool {
 fn blank(value: &Option<String>) -> bool {
     value.as_ref().is_none_or(String::is_empty)
 }
-fn strings_equal(actual: &Option<Vec<String>>, expected: &[&str]) -> bool {
+pub(crate) fn strings_equal(actual: &Option<Vec<String>>, expected: &[&str]) -> bool {
     match actual {
         None => expected.is_empty(),
         Some(values) => values
@@ -108,7 +108,7 @@ fn strings_equal(actual: &Option<Vec<String>>, expected: &[&str]) -> bool {
             .eq(expected.iter().copied()),
     }
 }
-fn same_set<'a>(actual: impl IntoIterator<Item = &'a str>, expected: &[&str]) -> bool {
+pub(crate) fn same_set<'a>(actual: impl IntoIterator<Item = &'a str>, expected: &[&str]) -> bool {
     let actual: Vec<_> = actual
         .into_iter()
         .take(expected.len().saturating_add(1))
@@ -117,7 +117,7 @@ fn same_set<'a>(actual: impl IntoIterator<Item = &'a str>, expected: &[&str]) ->
         && actual.iter().copied().collect::<HashSet<_>>().len() == actual.len()
         && expected.iter().all(|v| actual.contains(v))
 }
-fn environment_valid(env: &[&str]) -> bool {
+pub(crate) fn environment_valid(env: &[&str]) -> bool {
     let mut keys = HashSet::new();
     env.len() <= 128
         && env.iter().all(|value| {

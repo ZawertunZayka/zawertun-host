@@ -4,6 +4,7 @@
 //! additionally be opened/verified by the storage broker; effective cgroups,
 //! seccomp/LSM enforcement, firewall and complete discovery need host checks.
 //! No configuration or legacy restart policy is modified here.
+use crate::companion_profile::{environment_valid, same_set, strings_equal};
 use crate::inventory::{
     verify_resource_profile, ProfileError, ResourceCeilings, VerifiedResourceProfile,
 };
@@ -57,6 +58,11 @@ pub struct PhpPolicy<'a> {
     pub image_id: &'a str,
     pub network_id: &'a str,
     pub lsm: LsmExpectation<'a>,
+    /// From the independently approved immutable image, never this container.
+    pub expected_image_entrypoint: &'a [&'a str],
+    pub expected_image_command: &'a [&'a str],
+    /// Approved image defaults merged with trusted per-project configuration.
+    pub expected_environment: &'a [&'a str],
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -64,6 +70,7 @@ pub enum PhpProfileError {
     Policy,
     Resource(ProfileError),
     Image,
+    Command,
     Isolation,
     Mounts,
     Network,
@@ -109,6 +116,14 @@ pub fn verify_php_configuration(
             .projects_root
             .components()
             .any(|c| !matches!(c, Component::RootDir | Component::Normal(_)))
+        || !environment_valid(policy.expected_environment)
+        || policy.expected_image_entrypoint.len() > 16
+        || policy.expected_image_command.len() > 32
+        || policy
+            .expected_image_entrypoint
+            .iter()
+            .chain(policy.expected_image_command)
+            .any(|value| value.len() > 4096 || value.contains(['\0', '\r', '\n']))
         || !id(policy.network_id)
         || !policy.image_id.strip_prefix("sha256:").is_some_and(id)
     {
@@ -120,6 +135,21 @@ pub fn verify_php_configuration(
         return Err(PhpProfileError::Image);
     }
     let config = value.config.as_ref().ok_or(PhpProfileError::Isolation)?;
+    if config.env.as_ref().is_some_and(|env| env.len() > 128) {
+        return Err(PhpProfileError::Command);
+    }
+    let environment = config
+        .env
+        .as_ref()
+        .map(|values| values.iter().map(String::as_str).collect::<Vec<_>>())
+        .unwrap_or_default();
+    if !strings_equal(&config.entrypoint, policy.expected_image_entrypoint)
+        || !strings_equal(&config.cmd, policy.expected_image_command)
+        || !environment_valid(&environment)
+        || !same_set(environment.iter().copied(), policy.expected_environment)
+    {
+        return Err(PhpProfileError::Command);
+    }
     let host = value
         .host_config
         .as_ref()

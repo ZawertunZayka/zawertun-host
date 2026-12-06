@@ -466,3 +466,77 @@ fn accepts_unset_oom_disable_from_cgroups_v2_but_never_enabled() {
         PhpProfileError::Isolation,
     );
 }
+
+#[test]
+fn rejects_launch_override_extra_environment_and_duplicate_keys() {
+    for (path, replacement) in [
+        ("/Config/Entrypoint", json!(["/bin/sh", "-c"])),
+        ("/Config/Entrypoint", Value::Null),
+        ("/Config/Cmd", json!(["/bin/sh", "-c", "sleep infinity"])),
+        (
+            "/Config/Cmd",
+            json!(["-c", "/bin/sh", "php-fpm -D && exec nginx"]),
+        ),
+        ("/Config/Cmd", Value::Null),
+        (
+            "/Config/Env",
+            json!([
+                "HOME=/var/www/html",
+                "PATH=/usr/local/bin:/usr/bin:/bin",
+                "LD_PRELOAD=/var/www/html/evil.so"
+            ]),
+        ),
+        (
+            "/Config/Env",
+            json!([
+                "HOME=/var/www/html",
+                "PATH=/usr/local/bin:/usr/bin:/bin",
+                "HOME=/var/www/html"
+            ]),
+        ),
+        (
+            "/Config/Env",
+            json!(["HOME=/tmp", "PATH=/usr/local/bin:/usr/bin:/bin"]),
+        ),
+        (
+            "/Config/Env",
+            json!(["HOME=/var/www/html", "PATH=/usr/local/bin:/usr/bin:/bin\n"]),
+        ),
+        ("/Config/Env", Value::Null),
+    ] {
+        rejects(path, replacement, PhpProfileError::Command);
+    }
+    let mut reordered = fixture();
+    reordered["Config"]["Env"].as_array_mut().unwrap().reverse();
+    assert!(verify_php_configuration(&decode(reordered), project(), owner(), &policy()).is_ok());
+}
+
+#[test]
+fn invalid_trusted_launch_policy_is_rejected_before_container_adoption() {
+    let value = decode(fixture());
+    for environment in [
+        &["HOME=/var/www/html", "HOME=/tmp"][..],
+        &["missing_separator"][..],
+        &["HOME=/var/www/html\n"][..],
+        &["=value"][..],
+    ] {
+        let mut bad = policy();
+        bad.expected_environment = environment;
+        assert_eq!(
+            verify_php_configuration(&value, project(), owner(), &bad).err(),
+            Some(PhpProfileError::Policy)
+        );
+    }
+    let mut bad = policy();
+    bad.expected_image_command = &["/bin/sh\0"];
+    assert_eq!(
+        verify_php_configuration(&value, project(), owner(), &bad).err(),
+        Some(PhpProfileError::Policy)
+    );
+    let oversized = ["arg"; 33];
+    bad.expected_image_command = &oversized;
+    assert_eq!(
+        verify_php_configuration(&value, project(), owner(), &bad).err(),
+        Some(PhpProfileError::Policy)
+    );
+}

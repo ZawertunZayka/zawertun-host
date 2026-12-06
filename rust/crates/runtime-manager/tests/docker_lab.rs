@@ -80,6 +80,47 @@ async fn real_php_configuration_network_and_pinned_stop_start() {
     .unwrap();
     let lock_directory = File::open(root.parent().expect("private lab root")).unwrap();
     let writer = WriterLock::acquire(&lock_directory).unwrap();
+    // Defaults are obtained from the independently pinned approved image,
+    // not from the untrusted container under examination.
+    let approved_image = docker.inspect_image(&image_id).await.unwrap();
+    assert_eq!(approved_image.id.as_deref(), Some(image_id.as_str()));
+    let defaults = approved_image
+        .config
+        .as_ref()
+        .expect("approved image config");
+    let entrypoint: Vec<_> = defaults
+        .entrypoint
+        .as_ref()
+        .into_iter()
+        .flatten()
+        .map(String::as_str)
+        .collect();
+    let command: Vec<_> = defaults
+        .cmd
+        .as_ref()
+        .into_iter()
+        .flatten()
+        .map(String::as_str)
+        .collect();
+    let mut environment = std::collections::BTreeMap::new();
+    for value in defaults.env.as_ref().into_iter().flatten() {
+        let (key, value) = value
+            .split_once('=')
+            .expect("valid approved image environment");
+        assert!(environment
+            .insert(key.to_owned(), value.to_owned())
+            .is_none());
+    }
+    environment.insert("HOME".to_owned(), "/var/www/html".to_owned());
+    environment.insert(
+        "PS1".to_owned(),
+        "project@ci-php-lab:/var/www/html$ ".to_owned(),
+    );
+    let environment: Vec<_> = environment
+        .into_iter()
+        .map(|(key, value)| format!("{key}={value}"))
+        .collect();
+    let environment_refs: Vec<_> = environment.iter().map(String::as_str).collect();
     let make_policy = || PhpPolicy {
         resources: ResourceCeilings {
             memory_bytes: 128 * 1024 * 1024,
@@ -90,6 +131,9 @@ async fn real_php_configuration_network_and_pinned_stop_start() {
         image_id: &image_id,
         network_id: &network_id,
         lsm: LsmExpectation::AppArmor("docker-default"),
+        expected_image_entrypoint: &entrypoint,
+        expected_image_command: &command,
+        expected_environment: &environment_refs,
     };
     let policy = make_policy();
     let inspected = docker.inspect_container(&container_id, None).await.unwrap();
