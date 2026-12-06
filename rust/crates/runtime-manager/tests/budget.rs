@@ -90,6 +90,7 @@ struct Fake {
     fail_start: AtomicBool,
     fail_stop: AtomicBool,
     fail_inspect: AtomicBool,
+    post_start_inspect_error: Mutex<Option<ControlError>>,
     block_start: AtomicBool,
     entered: Notify,
     release: Semaphore,
@@ -103,6 +104,7 @@ impl Fake {
             fail_start: AtomicBool::new(false),
             fail_stop: AtomicBool::new(false),
             fail_inspect: AtomicBool::new(false),
+            post_start_inspect_error: Mutex::new(None),
             block_start: AtomicBool::new(false),
             entered: Notify::new(),
             release: Semaphore::new(0),
@@ -115,6 +117,11 @@ impl ContainerOperations for Operations {
     async fn inspect(&self, p: Uuid, o: Uuid) -> Result<ProjectState, ControlError> {
         if o != id(99) {
             return Err(ControlError::NotFound);
+        }
+        if self.0.starts.load(Ordering::SeqCst) > 0 {
+            if let Some(error) = *self.0.post_start_inspect_error.lock().unwrap() {
+                return Err(error);
+            }
         }
         if self.0.fail_inspect.load(Ordering::SeqCst) {
             return Err(ControlError::DockerUnavailable);
@@ -397,4 +404,44 @@ async fn cancelled_blocking_reservation_stores_token_before_releasing_operation_
     assert_eq!(fake.starts.load(Ordering::SeqCst), 0);
     adapter.reconcile_project(id(1), id(99)).await.unwrap();
     adapter.start(id(2)).await.unwrap();
+}
+
+#[tokio::test]
+async fn failed_post_start_confirmation_is_never_safe_to_retry() {
+    for error in [
+        ControlError::Busy,
+        ControlError::ResourceDenied,
+        ControlError::DockerUnavailable,
+    ] {
+        let (adapter, fake, _) = setup(false);
+        *fake.post_start_inspect_error.lock().unwrap() = Some(error);
+        assert_eq!(
+            adapter.start(id(1)).await,
+            Err(ControlError::NeedsReconcile)
+        );
+        assert_eq!(fake.starts.load(Ordering::SeqCst), 1);
+        assert_eq!(fake.running.lock().unwrap().get(&id(1)), Some(&true));
+        // Inspection capacity has recovered, but that cannot silently turn an
+        // uncertain accepted mutation into a retry or a released reservation.
+        *fake.post_start_inspect_error.lock().unwrap() = None;
+        assert_eq!(
+            adapter.inspect(id(1), id(99)).await,
+            Err(ControlError::NeedsReconcile)
+        );
+        assert_eq!(
+            adapter.start(id(1)).await,
+            Err(ControlError::NeedsReconcile)
+        );
+        assert_eq!(
+            adapter.start(id(2)).await,
+            Err(ControlError::ResourceDenied)
+        );
+        assert_eq!(fake.starts.load(Ordering::SeqCst), 1);
+        // The mock has finished all operations: this is explicit quiescent
+        // recovery, followed by confirmed stop, before capacity is reused.
+        adapter.reconcile_project(id(1), id(99)).await.unwrap();
+        adapter.stop(id(1)).await.unwrap();
+        adapter.start(id(2)).await.unwrap();
+        assert_eq!(fake.starts.load(Ordering::SeqCst), 2);
+    }
 }

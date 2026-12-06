@@ -279,7 +279,16 @@ impl<O: ContainerOperations, M: Metrics> ContainerOperations for BudgetedOperati
         .await
         .map_err(|_| ControlError::OperationPanicked)??;
         self.0.operations.start(project).await?;
-        let after = self.0.operations.inspect(project, entry.owner).await?;
+        // Docker has accepted start. A subsequent inspect Busy is NOT the
+        // pre-mutation admission Busy promised by ContainerOperations::start.
+        // Keep the uncertain reservation and require independent recovery for
+        // every failed confirmation; never advertise this outcome as retryable.
+        let after = self
+            .0
+            .operations
+            .inspect(project, entry.owner)
+            .await
+            .map_err(|_| ControlError::NeedsReconcile)?;
         self.observe(&entry, &after)?;
         if after.running {
             Ok(())
