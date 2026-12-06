@@ -67,9 +67,11 @@ async function harness(t,{hostMemory=4096*1024*1024,images=[]}={}){
   else if(url.pathname.endsWith('/json')&&url.pathname.startsWith('/containers/')){
    const name=url.pathname.split('/')[2];
    const actual=name==='zh-caddy'?'zh-caddy':`zh-p-${id}`;
-   res.end(JSON.stringify({Id:containerId,Name:'/'+actual,Config:{Hostname:'school-site',Labels:{'zawertun.project':id},Env:['SECRET=hidden']},
+   res.end(JSON.stringify({Id:containerId,Name:'/'+actual,Image:'sha256:'+ 'd'.repeat(64),Config:{Hostname:'school-site',Labels:{'zawertun.project':id},Env:['SECRET=hidden']},
     State:{Running:true,Status:'running'},HostConfig:{Binds:['secret']},NetworkSettings:{Networks:{},Ports:{}}}));
-  }else if(url.pathname==='/containers/create'){res.statusCode=201;res.end(JSON.stringify({Id:containerId}));}
+  }else if(url.pathname==='/images/zawertun/sftp:local/json'){res.end(JSON.stringify({Id:'sha256:'+'d'.repeat(64)}));}
+  else if(url.pathname==='/networks/zawertun-egress'){res.end(JSON.stringify({Id:'e'.repeat(64),Name:'zawertun-egress',Driver:'bridge',Internal:false,Options:{'com.docker.network.bridge.enable_icc':'true'},Containers:{secretPeer:{Name:'private-peer'}}}));}
+  else if(url.pathname==='/containers/create'){res.statusCode=201;res.end(JSON.stringify({Id:containerId}));}
   else if(url.pathname.endsWith('/exec')){res.statusCode=201;res.end(JSON.stringify({Id:execId}));}
   else if(url.pathname===`/exec/${execId}/start`){res.end('validation output');}
   else if(url.pathname===`/exec/${execId}/json`){res.end(JSON.stringify({ExitCode:0}));}
@@ -264,4 +266,28 @@ test('concurrent project and SFTP starts cannot overbook the host memory budget'
  assert.equal(denial.reason.statusCode,409);
  const allocated=containers.filter(row=>row.State.Running).reduce((total,row)=>total+row.HostConfig.Memory,0);
  assert.ok(allocated<=512*1024*1024);
+});
+
+
+test('approved native SFTP image inspection exposes only its immutable ID',async t=>{
+ const {docker,requests}=await harness(t);
+ const image=await docker.getImage('zawertun/sftp:local').inspect();
+ assert.deepEqual(image,{Id:'sha256:'+'d'.repeat(64)});
+ await assert.rejects(docker.getImage('zawertun/sftp:pkg-'+ 'a'.repeat(16)).inspect(),{statusCode:403});
+ await assert.rejects(docker.getImage('private/secret:local').inspect(),{statusCode:403});
+ const info=await docker.getContainer(`zh-p-${id}`).inspect();
+ assert.equal(info.Image,'sha256:'+'d'.repeat(64));
+ assert.equal(info.Config.Env,undefined);
+ assert.ok(requests.every(request=>request.method==='GET'));
+});
+
+
+test('native SFTP network lookup is fixed-name, read-only and omits peers',async t=>{
+ const {docker,requests}=await harness(t);
+ const info=await docker.getNetwork('zawertun-egress').inspect();
+ assert.equal(info.Id,'e'.repeat(64));assert.equal(info.Driver,'bridge');
+ assert.equal(info.Containers,undefined);assert.equal(info.Labels,undefined);
+ await assert.rejects(docker.getNetwork('zawertun-egress').remove(),{statusCode:403});
+ await assert.rejects(docker.getNetwork('zawertun-net').inspect(),{statusCode:403});
+ assert.ok(requests.every(request=>request.method==='GET'));
 });

@@ -286,7 +286,7 @@ export class RuntimeBroker {
      });
     });return;
    }
-   let match=/^\/images\/(zawertun\/(?:php|static):(?:local|pkg-[0-9a-f]{16}))\/json$/.exec(path);
+   let match=/^\/images\/(zawertun\/(?:php|static):(?:local|pkg-[0-9a-f]{16})|zawertun\/sftp:local)\/json$/.exec(path);
    if(request.method==='GET'&&match){
     const response=await this.daemonJson('GET',`/images/${match[1]}/json`);
     this.json(reply,200,{Id:response.body.Id});return;
@@ -325,7 +325,7 @@ export class RuntimeBroker {
   const name=String(info.Name).replace(/^\//,'');
   if(request.method==='GET'&&action==='json'){
    this.json(reply,200,{
-    Id:info.Id,Name:info.Name,State:{Running:info.State.Running,Status:info.State.Status,ExitCode:info.State.ExitCode},
+    Id:info.Id,Name:info.Name,Image:info.Image,State:{Running:info.State.Running,Status:info.State.Status,ExitCode:info.State.ExitCode},
     Config:{Hostname:info.Config.Hostname,Labels:info.Config.Labels},
     NetworkSettings:{Networks:info.NetworkSettings.Networks,Ports:info.NetworkSettings.Ports},
    });return;
@@ -368,6 +368,17 @@ export class RuntimeBroker {
  }
 
  async networkRequest(request,reply,reference,action,bytes){
+  // Read only the independently configured native-SFTP network. Never expose
+  // its peer list, or permit backend mutation of a global infrastructure net.
+  if(request.method==='GET'&&!action&&reference===this.limits.sftpNetwork){
+   requirePolicy(new URL(request.url,'http://runtime').search==='');
+   const {body}=await this.daemonJson('GET',`/networks/${reference}`);
+   requirePolicy(body.Name===reference&&body.Driver==='bridge'&&body.Internal===false&&/^[0-9a-f]{64}$/.test(body.Id));
+   if(reference==='zawertun-sftp')requirePolicy(body.Options?.['com.docker.network.bridge.enable_icc']==='false'&&body.Options?.['com.docker.network.bridge.name']==='zh-sftp');
+   const options={};
+   for(const name of ['com.docker.network.bridge.enable_icc','com.docker.network.bridge.name'])if(typeof body.Options?.[name]==='string')options[name]=body.Options[name];
+   this.json(reply,200,{Id:body.Id,Name:body.Name,Driver:body.Driver,Internal:body.Internal,Options:options});return;
+  }
   const info=await this.network(reference);
   if(request.method==='GET'&&!action){this.json(reply,200,info);return;}
   if(request.method==='DELETE'&&!action){
