@@ -1,5 +1,14 @@
 # Audyt ZSTI Host
 
+## Delta rust-core — 6 grudnia 2026
+
+- Naprawiono: queued wake mógł wykonać start podczas oczekiwania manual CAS. Pre-CAS epoch/admission fence i regresja blokują stare queued wake oraz nowe leases przed zapisem.
+- Naprawiono: idle/manual-drain supervisor ignorował command fence. Test przed poprawką zatrzymał oba chronione projekty; obecnie candidate i worker odraczają bez Docker. Akceptacja background stop jest atomowa z fence pod intent gate.
+- Dodano: DurableCommands z ograniczoną liczbą zadań, CAS/audit, przetrwaniem rozłączenia klienta oraz zamknięciem admissions przy niepewnym commit/drift/deletion/local failure. Sealed recovery activation nie wydaje raw controller.
+- Dodano: pojedynczy supervisor z tego samego inventory,6 nowych testów;214 lokalnych Rust tests i CI47663352675 dla f9e3212 przeszły. Rzeczywisty PostgreSQL potwierdził CAS/audit/recovery; Docker job jest testem regresji, nie pełnym testem300 witryn.
+- Otwarte: zaufany policy collector, executable/sole-writer handoff, gateway i rzeczywiste leases, kernel/network isolation acceptance,300-site/soak/crash/backup-restore. Eksperymentalne mutacje nadal nie są włączone na serwerze.
+
+
 ## Delta rust-core — 4 grudnia 2026
 
 - Naprawiono: nietransakcyjne count+insert school-email względem innych procesów rejestracji; oba tryby szkolne używają wspólnej blokady PostgreSQL. Potwierdzono realnym testem dwóch żądań na jedno miejsce.
