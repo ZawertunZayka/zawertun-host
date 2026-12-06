@@ -51,7 +51,7 @@ function close(server){
  return new Promise(resolve=>server.close(resolve));
 }
 
-async function harness(t,{hostMemory=4096*1024*1024,images=[]}={}){
+async function harness(t,{hostMemory=4096*1024*1024,images=[],approvedImageId='sha256:'+'d'.repeat(64),projectNetwork}={}){
  const directory=await mkdtemp(path.join(os.tmpdir(),'zh-runtime-'));
  const daemonPath=path.join(directory,'daemon.sock'),brokerPath=path.join(directory,'runtime.sock');
  const requests=[];
@@ -69,7 +69,11 @@ async function harness(t,{hostMemory=4096*1024*1024,images=[]}={}){
    const actual=name==='zh-caddy'?'zh-caddy':`zh-p-${id}`;
    res.end(JSON.stringify({Id:containerId,Name:'/'+actual,Image:'sha256:'+ 'd'.repeat(64),Config:{Hostname:'school-site',Labels:{'zawertun.project':id},Env:['SECRET=hidden']},
     State:{Running:true,Status:'running'},HostConfig:{Binds:['secret']},NetworkSettings:{Networks:{},Ports:{}}}));
-  }else if(url.pathname==='/images/zawertun/sftp:local/json'){res.end(JSON.stringify({Id:'sha256:'+'d'.repeat(64)}));}
+  }else if(/^\/images\/(?:zawertun\/(?:php|static):(?:local|pkg-[0-9a-f]{16})|zawertun\/sftp:local)\/json$/.test(url.pathname)){
+   const imageId=typeof approvedImageId==='function'?approvedImageId(url.pathname):approvedImageId;
+   res.end(JSON.stringify({Id:imageId,Config:{Env:['SECRET=hidden'],Cmd:['private-command']},RootFS:{Layers:['private-layer']}}));
+  }
+  else if(url.pathname===`/networks/zh-net-${id}`){res.end(JSON.stringify(projectNetwork??{Id:'e'.repeat(64),Name:`zh-net-${id}`,Driver:'bridge',Internal:true,Options:{'com.docker.network.bridge.name':'zh'+id.replaceAll('-','').slice(0,10)},Labels:{'zawertun.project':id},Containers:{[containerId]:{Name:'zh-caddy'}}}));}
   else if(url.pathname==='/networks/zawertun-egress'){res.end(JSON.stringify({Id:'e'.repeat(64),Name:'zawertun-egress',Driver:'bridge',Internal:false,Options:{'com.docker.network.bridge.enable_icc':'true'},Containers:{secretPeer:{Name:'private-peer'}}}));}
   else if(url.pathname==='/containers/create'){res.statusCode=201;res.end(JSON.stringify({Id:containerId}));}
   else if(url.pathname.endsWith('/exec')){res.statusCode=201;res.end(JSON.stringify({Id:execId}));}
@@ -290,4 +294,63 @@ test('native SFTP network lookup is fixed-name, read-only and omits peers',async
  await assert.rejects(docker.getNetwork('zawertun-egress').remove(),{statusCode:403});
  await assert.rejects(docker.getNetwork('zawertun-net').inspect(),{statusCode:403});
  assert.ok(requests.every(request=>request.method==='GET'));
+});
+
+
+test('approved project image references expose only validated immutable IDs',async t=>{
+ const {docker,requests}=await harness(t);
+ for(const runtime of ['php','static'])for(const suffix of ['local','pkg-'+'a'.repeat(16)]){
+  assert.deepEqual(await docker.getImage(`zawertun/${runtime}:${suffix}`).inspect(),{Id:'sha256:'+'d'.repeat(64)});
+ }
+ for(const name of ['private/secret:local','zawertun/php:latest','zawertun/php:pkg-'+'A'.repeat(16),'sha256:'+'d'.repeat(64)]){
+  await assert.rejects(docker.getImage(name).inspect(),{statusCode:403});
+ }
+ assert.equal(requests.filter(request=>request.url.startsWith('/images/')).length,4);
+ const malformed=await harness(t,{approvedImageId:'sha256:short'});
+ await assert.rejects(malformed.docker.getImage('zawertun/php:local').inspect(),{statusCode:403});
+});
+
+test('pinned project creation independently approves the tag and forwards the original SHA',async t=>{
+ const {docker,requests}=await harness(t);
+ const approved=await docker.getImage('zawertun/php:local').inspect();
+ const spec=projectSpec();
+ spec.Image=approved.Id;
+ spec.Labels['zawertun.approved-image-ref']='zawertun/php:local';
+ await docker.createContainer(spec);
+ const imageReads=requests.filter(request=>request.url==='/images/zawertun/php:local/json');
+ assert.equal(imageReads.length,2,'creation must not trust the previous client lookup');
+ const mutation=requests.find(request=>request.url.startsWith('/containers/create'));
+ assert.equal(JSON.parse(mutation.bytes).Image,approved.Id);
+ assert.equal(JSON.parse(mutation.bytes).Labels['zawertun.approved-image-ref'],'zawertun/php:local');
+});
+
+test('pinned image provenance cannot approve arbitrary IDs or survive retagging',async t=>{
+ let reads=0;
+ const {docker,requests}=await harness(t,{approvedImageId:()=> 'sha256:'+(++reads===1?'d':'f').repeat(64)});
+ const approved=await docker.getImage('zawertun/php:local').inspect();
+ const spec=projectSpec();spec.Image=approved.Id;spec.Labels['zawertun.approved-image-ref']='zawertun/php:local';
+ await assert.rejects(docker.createContainer(spec),{statusCode:403});
+ for(const reference of [undefined,'private/secret:local','sha256:'+'d'.repeat(64)]){
+  const invalid=projectSpec();invalid.Image='sha256:'+'d'.repeat(64);
+  if(reference!==undefined)invalid.Labels['zawertun.approved-image-ref']=reference;
+  await assert.rejects(docker.createContainer(invalid),{statusCode:403});
+ }
+ const mismatch=projectSpec();mismatch.Labels['zawertun.approved-image-ref']='zawertun/static:local';
+ await assert.rejects(docker.createContainer(mismatch),{statusCode:403});
+ assert.ok(requests.every(request=>request.method==='GET'));
+ assert.equal(reads,2);
+});
+
+test('project network inspection requires canonical identity driver bridge and ownership',async t=>{
+ const network={Id:'e'.repeat(64),Name:`zh-net-${id}`,Driver:'bridge',Internal:true,
+  Options:{'com.docker.network.bridge.name':'zh'+id.replaceAll('-','').slice(0,10)},
+  Labels:{'zawertun.project':id},Containers:{[containerId]:{Name:'zh-caddy'}}};
+ const {docker}=await harness(t,{projectNetwork:network});
+ const observed=await docker.getNetwork(network.Name).inspect();
+ assert.equal(observed.Id,network.Id);assert.deepEqual(observed.Options,network.Options);
+ assert.equal(observed.Containers[containerId].Name,'zh-caddy','existing cleanup compatibility');
+ for(const changed of [{Id:'short'},{Name:`zh-net-${'0'.repeat(8)}-${id.slice(9)}`},{Driver:'overlay'},{Internal:false},{Options:{}},{Labels:{'zawertun.project':'foreign'}},{Labels:{...network.Labels,'zawertun.net2ftp':'private'}}]){
+  const denied=await harness(t,{projectNetwork:{...network,...changed}});
+  await assert.rejects(denied.docker.getNetwork(network.Name).inspect(),{statusCode:403});
+ }
 });

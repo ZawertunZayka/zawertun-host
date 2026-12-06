@@ -4,7 +4,7 @@ import {fstatSync,lstatSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {
  containerIdentity,containerSpec,networkIdentity,networkSpec,volumeIdentity,volumeSpec,
- execSpec,networkAttachment,validatePackageBuild,packageImageBudget,exact,requirePolicy,denied,
+ execSpec,networkAttachment,validatePackageBuild,packageImageBudget,projectImageReference,exact,requirePolicy,denied,
 } from './policy.mjs';
 
 const token=/^(?:[0-9a-f]{64}|zh-[a-z0-9-]{1,100})$/;
@@ -325,8 +325,17 @@ export class RuntimeBroker {
    if(request.method==='POST'&&path==='/containers/create'){
     const body=jsonBody(bytes);
     const name=url.searchParams.get('name');
-    containerSpec(body,name,this.limits);
+    const pinned=typeof body.Image==='string'&&/^sha256:[0-9a-f]{64}$/.test(body.Image);
+    const approved=body.Labels?.['zawertun.approved-image-ref'];
+    if(pinned)requirePolicy(projectImageReference(approved));
+    // Validate the fixed recipe before any daemon lookup. An explicit tag label
+    // is provenance input only; fresh independent lookup below grants approval.
+    containerSpec(pinned?{...body,Image:approved}:body,name,this.limits);
     await this.serialized(async()=>{
+     if(pinned){
+      const image=await this.daemonJson('GET',`/images/${approved}/json`);
+      requirePolicy(image.body?.Id===body.Image);
+     }
      requirePolicy((await this.allContainers()).length<this.limits.projects*5);
      const response=await this.daemonJson('POST','/containers/create?'+new URLSearchParams({name}),body);
      this.json(reply,response.statusCode,response.body);
@@ -371,7 +380,9 @@ export class RuntimeBroker {
    }
    let match=/^\/images\/(zawertun\/(?:php|static):(?:local|pkg-[0-9a-f]{16})|zawertun\/sftp:local)\/json$/.exec(path);
    if(request.method==='GET'&&match){
+    requirePolicy(url.search==='');
     const response=await this.daemonJson('GET',`/images/${match[1]}/json`);
+    requirePolicy(typeof response.body?.Id==='string'&&/^sha256:[0-9a-f]{64}$/.test(response.body.Id));
     this.json(reply,200,{Id:response.body.Id});return;
    }
    match=/^\/containers\/([^/]+)\/(json|start|stop|restart|kill|logs|exec)$/.exec(path);
@@ -472,7 +483,20 @@ export class RuntimeBroker {
    this.json(reply,200,{Id:body.Id,Name:body.Name,Driver:body.Driver,Internal:body.Internal,Options:options});return;
   }
   const info=await this.network(reference);
-  if(request.method==='GET'&&!action){this.json(reply,200,info);return;}
+  if(request.method==='GET'&&!action){
+   requirePolicy(new URL(request.url,'http://runtime').search==='');
+   const identity=networkIdentity(info);
+   if(identity.kind==='net'){
+    const bridge='zh'+identity.id.replaceAll('-','').slice(0,10);
+    requirePolicy(/^[0-9a-f]{64}$/.test(info.Id)&&info.Driver==='bridge'&&
+     info.Options?.['com.docker.network.bridge.name']===bridge&&
+     info.Labels?.['zawertun.net2ftp']===undefined&&
+     (reference===info.Name||reference===info.Id));
+   }
+   // Preserve the existing endpoint/peer projection required by project cleanup
+   // and Net2FTP compatibility; this is not a new generic network endpoint.
+   this.json(reply,200,info);return;
+  }
   if(request.method==='DELETE'&&!action){
    const result=await this.daemonJson('DELETE',`/networks/${info.Id}`);
    this.json(reply,result.statusCode,result.body);return;

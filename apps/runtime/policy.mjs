@@ -101,6 +101,10 @@ function hostConfig(memory,cpu,pids,rootfs=true){
  };
 }
 
+export function projectImageReference(value){
+ return typeof value==='string'&&/^zawertun\/(php|static):(local|pkg-[0-9a-f]{16})$/.test(value);
+}
+
 export function containerSpec(body,name,limits){
  const {kind,id}=nameParts(containerName,name);
  const labels={'zawertun.project':id};
@@ -109,7 +113,9 @@ export function containerSpec(body,name,limits){
  const sftpCaps=['CHOWN','DAC_OVERRIDE','SETUID','SETGID','SYS_CHROOT'];
  let expected;
  if(kind==='p'){
-  requirePolicy(/^zawertun\/(php|static):(local|pkg-[0-9a-f]{16})$/.test(body.Image));
+  requirePolicy(projectImageReference(body.Image));
+  const approved=body.Labels?.['zawertun.approved-image-ref'];
+  if(approved!==undefined)requirePolicy(approved===body.Image&&projectImageReference(approved));
   requirePolicy(/^[a-z][a-z0-9-]{1,30}[a-z0-9]$/.test(body.Hostname));
   requirePolicy(projectId.test(body.Labels?.['zawertun.owner']));
   const memory=body.HostConfig?.Memory;
@@ -117,7 +123,7 @@ export function containerSpec(body,name,limits){
   expected={
    Image:body.Image,Hostname:body.Hostname,User:'1000:1000',WorkingDir:'/var/www/html',
    Env:['HOME=/var/www/html',`PS1=project@${body.Hostname}:/var/www/html$ `],
-   Labels:{...labels,'zawertun.owner':body.Labels['zawertun.owner']},
+   Labels:{...labels,'zawertun.owner':body.Labels['zawertun.owner'],...(approved===undefined?{}:{'zawertun.approved-image-ref':approved})},
    HostConfig:{
     ...hostConfig(memory,Math.floor(limits.cpu*1e9),limits.pids),
     NetworkMode:`zh-net-${id}`,Binds:[`${projectBind}:/var/www/html:rw`],
