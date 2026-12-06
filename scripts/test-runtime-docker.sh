@@ -343,15 +343,71 @@ spec={"Image":image,"Env":["PUBLIC_KEY="+key],
 with os.fdopen(os.open(target,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),"w") as output:
     json.dump(spec,output,separators=(",",":"))
 PYCREATE
-# Bollard's pinned default API is also v1.53. No remote context/proxy, raw
-# response logging, retries, or alternate Docker host is permitted here.
-(umask 077; : > "$secrets_root/sftp-create-response.json")
+# Bollard's pinned default API is v1.53. Inspect only the fixed local version
+# endpoint; report validated version numbers, never arbitrary daemon metadata.
+(umask 077; : > "$secrets_root/engine-version.json")
 curl --silent --show-error --fail --noproxy '*' --unix-socket /var/run/docker.sock \
+  --connect-timeout 3 --max-time 10 --max-filesize 8192 \
+  --output "$secrets_root/engine-version.json" http://localhost/version
+python3 - "$secrets_root/engine-version.json" <<'PYVERSION'
+import json,pathlib,re,sys
+with pathlib.Path(sys.argv[1]).open("rb") as source:
+    raw=source.read(8193)
+if len(raw)>8192:
+    sys.exit("Docker version response exceeded fixture bound")
+try:
+    metadata=json.loads(raw)
+except (ValueError,TypeError):
+    sys.exit("Docker version response was not valid metadata")
+versions=[]
+for key in ("MinAPIVersion","ApiVersion"):
+    value=metadata.get(key)
+    if not isinstance(value,str) or not re.fullmatch(r"1\.[0-9]{1,3}",value):
+        sys.exit("Docker API version numbers were not valid")
+    versions.append(tuple(map(int,value.split("."))))
+minimum,maximum=versions
+print(f"Disposable Engine API range: minimum={minimum[0]}.{minimum[1]} maximum={maximum[0]}.{maximum[1]} requested=1.53",file=sys.stderr)
+if not minimum<=(1,53)<=maximum:
+    sys.exit("Disposable Engine does not support the pinned v1.53 fixture API")
+PYVERSION
+# No proxy, retries, or alternate Docker host. Preserve rejection details ONLY
+# in this private file, then emit fixed categories rather than raw daemon text.
+(umask 077; : > "$secrets_root/sftp-create-response.json")
+if create_status=$(curl --silent --show-error --fail-with-body --noproxy '*' --unix-socket /var/run/docker.sock \
   --connect-timeout 3 --max-time 30 --max-filesize 8192 \
   --request POST --header 'Content-Type: application/json' \
   --data-binary "@$secrets_root/sftp-create.json" \
-  --output "$secrets_root/sftp-create-response.json" \
-  "http://localhost/v1.53/containers/create?name=zh-sftp-$project"
+  --output "$secrets_root/sftp-create-response.json" --write-out '%{http_code}' \
+  "http://localhost/v1.53/containers/create?name=zh-sftp-$project"); then
+  create_transport=0
+else
+  create_transport=$?
+fi
+if [[ $create_transport != 0 || $create_status != 201 ]]; then
+  python3 - "$secrets_root/sftp-create-response.json" "$create_status" "$create_transport" <<'PYREJECT'
+import json,pathlib,re,sys
+with pathlib.Path(sys.argv[1]).open("rb") as source:
+    raw=source.read(8193)
+text=raw[:8192].decode("utf-8",errors="replace").lower()
+categories={
+ "version_too_new":("client version", "too new"),
+ "api_version":("api version", "client version", "maximum supported", "minimum supported"),
+ "json":("invalid json", "cannot unmarshal", "unmarshal", "syntax error", "invalid character", "unknown field"),
+ "capability":("capabil", "capadd", "capdrop"),
+ "seccomp":("seccomp",),"apparmor":("apparmor",),
+ "cgroup":("cgroup",),"ipc":("ipc",),
+ "port":("port", "binding"),"network":("network", "endpoint"),
+ "image":("image",),
+ "invalid_configuration":("invalid", "unsupported", "must be", "unknown"),
+}
+checks={name:(all(phrase in text for phrase in phrases) if name=="version_too_new" else any(phrase in text for phrase in phrases)) for name,phrases in categories.items()}
+checks["response_truncated"]=len(raw)>8192
+status=sys.argv[2] if re.fullmatch(r"[0-9]{3}",sys.argv[2]) else "invalid"
+transport=int(sys.argv[3]) if re.fullmatch(r"[0-9]{1,3}",sys.argv[3]) else -1
+print("SFTP create rejected: "+json.dumps({"http_status":status,"curl_status":transport,"categories":checks},sort_keys=True),file=sys.stderr)
+PYREJECT
+  exit 1
+fi
 sftp_container_id=$(python3 - "$secrets_root/sftp-create-response.json" <<'PYCREATED'
 import json,pathlib,re,sys
 response=json.loads(pathlib.Path(sys.argv[1]).read_text())
