@@ -126,6 +126,37 @@ fn endpoint_members(
     }
     Ok(())
 }
+/// Reuse the exact native-network policy for a read-only audit. The caller
+/// must separately pin the immutable network ID and provide the complete set of
+/// independently verified running native-SFTP endpoints. This is configuration
+/// validation, not host firewall attestation or a writer-readiness proof.
+pub(crate) fn verify_native_network(
+    network: &NetworkInspect,
+    expected: &BTreeMap<String, String>,
+) -> Result<(), FleetError> {
+    let options = network.options.as_ref().ok_or(FleetError::Network)?;
+    if !network_base(network, false)
+        || network.name.as_deref() != Some("zawertun-sftp")
+        || options.len() != 2
+        || options
+            .get("com.docker.network.bridge.name")
+            .map(String::as_str)
+            != Some("zh-sftp")
+        || options
+            .get("com.docker.network.bridge.enable_icc")
+            .map(String::as_str)
+            != Some("false")
+        || network.labels.as_ref().is_some_and(|l| {
+            ["zawertun.project", "zawertun.owner", "zawertun.net2ftp"]
+                .iter()
+                .any(|key| l.contains_key(*key))
+        })
+    {
+        return Err(FleetError::Network);
+    }
+    endpoint_members(network, expected)
+}
+
 fn add_infrastructure(
     value: &NetworkInspect,
     expected: &mut BTreeMap<String, String>,
@@ -198,7 +229,7 @@ fn project_network(
     }
     endpoint_members(value, &expected)
 }
-fn verify_volume(
+pub(crate) fn verify_volume(
     volume: &Volume,
     spec: &TrustedCompanion<'_>,
     project: Uuid,
@@ -459,32 +490,12 @@ pub fn verify_fleet(
                 )?;
             }
             NetworkUse::Native => {
-                let options = network.options.as_ref().ok_or(FleetError::Network)?;
-                if !network_base(network, false)
-                    || network.name.as_deref() != Some("zawertun-sftp")
-                    || options.len() != 2
-                    || options
-                        .get("com.docker.network.bridge.name")
-                        .map(String::as_str)
-                        != Some("zh-sftp")
-                    || options
-                        .get("com.docker.network.bridge.enable_icc")
-                        .map(String::as_str)
-                        != Some("false")
-                    || network.labels.as_ref().is_some_and(|l| {
-                        ["zawertun.project", "zawertun.owner", "zawertun.net2ftp"]
-                            .iter()
-                            .any(|key| l.contains_key(*key))
-                    })
-                {
-                    return Err(FleetError::Network);
-                }
                 let peers = companions
                     .iter()
                     .filter(|p| p.kind == Kind::Sftp && p.running)
                     .map(|p| (p.container_id.clone(), format!("zh-sftp-{}", p.project)))
                     .collect();
-                endpoint_members(network, &peers)?;
+                verify_native_network(network, &peers)?;
             }
         }
     }
@@ -492,4 +503,86 @@ pub fn verify_fleet(
         projects,
         companions,
     })
+}
+
+#[cfg(test)]
+mod native_reference_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn network() -> NetworkInspect {
+        serde_json::from_value(json!({
+            "Name":"zawertun-sftp", "Driver":"bridge", "Scope":"local",
+            "Internal":false, "Ingress":false, "Attachable":false,
+            "ConfigOnly":false,
+            "Options":{
+                "com.docker.network.bridge.name":"zh-sftp",
+                "com.docker.network.bridge.enable_icc":"false"
+            },
+            "Labels":{}, "Containers":{}
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn native_policy_requires_exact_isolation_options_and_no_project_labels() {
+        assert_eq!(verify_native_network(&network(), &BTreeMap::new()), Ok(()));
+        let mut value = network();
+        value.internal = Some(true);
+        assert_eq!(
+            verify_native_network(&value, &BTreeMap::new()),
+            Err(FleetError::Network)
+        );
+        let mut value = network();
+        value
+            .options
+            .as_mut()
+            .unwrap()
+            .insert("additional-option".into(), "value".into());
+        assert_eq!(
+            verify_native_network(&value, &BTreeMap::new()),
+            Err(FleetError::Network)
+        );
+        for label in ["zawertun.project", "zawertun.owner", "zawertun.net2ftp"] {
+            let mut value = network();
+            value
+                .labels
+                .as_mut()
+                .unwrap()
+                .insert(label.into(), "untrusted".into());
+            assert_eq!(
+                verify_native_network(&value, &BTreeMap::new()),
+                Err(FleetError::Network)
+            );
+        }
+    }
+
+    #[test]
+    fn native_policy_requires_complete_exact_endpoint_identity() {
+        let id = "a".repeat(64);
+        let expected = BTreeMap::from([(id.clone(), "zh-sftp-project".into())]);
+        assert_eq!(
+            verify_native_network(&network(), &expected),
+            Err(FleetError::Network)
+        );
+        let mut value = network();
+        value.containers =
+            Some(serde_json::from_value(json!({id.clone():{"Name":"zh-sftp-project"}})).unwrap());
+        assert_eq!(verify_native_network(&value, &expected), Ok(()));
+        assert_eq!(
+            verify_native_network(&value, &BTreeMap::new()),
+            Err(FleetError::Network)
+        );
+        value
+            .containers
+            .as_mut()
+            .unwrap()
+            .get_mut(&id)
+            .unwrap()
+            .name = Some("wrong-name".into());
+        assert_eq!(
+            verify_native_network(&value, &expected),
+            Err(FleetError::Network)
+        );
+    }
 }

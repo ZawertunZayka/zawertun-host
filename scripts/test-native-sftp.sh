@@ -7,7 +7,7 @@ if [[ ${GITHUB_ACTIONS:-} != true || ${CI:-} != true || ${RUNNER_ENVIRONMENT:-} 
 fi
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd -- "$repo"
-for tool in docker python3 timeout node npm sudo ssh-keygen sftp; do command -v "$tool" >/dev/null || { echo "Missing fixture tool: $tool" >&2; exit 1; }; done
+for tool in docker python3 timeout node npm sudo ssh-keygen sftp cargo; do command -v "$tool" >/dev/null || { echo "Missing fixture tool: $tool" >&2; exit 1; }; done
 [[ -S /var/run/docker.sock ]] || { echo 'Local Docker socket is required.' >&2; exit 1; }
 sudo -n true
 unset DOCKER_HOST DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH BUILDX_BUILDER BUILDKIT_HOST
@@ -125,6 +125,7 @@ PY
 ssh-keygen -q -t ed25519 -N '' -f "$lab/key1"
 ssh-keygen -q -t ed25519 -N '' -f "$lab/key2"
 chmod 600 "$lab/key1" "$lab/key2"
+command timeout --kill-after=10s 600s cargo +1.99.1 build --locked --manifest-path "$repo/rust/Cargo.toml" -p zawertun-runtime-inspector --bin zawertun-runtime-inspector
 command timeout --kill-after=10s 600s docker --host unix:///var/run/docker.sock build --label "$label=$token" --tag "$image" "$repo/docker/sftp"
 image_id=$(docker image inspect "$image" --format '{{.Id}}')
 command timeout --kill-after=10s 600s docker --host unix:///var/run/docker.sock build --label "$label=$token" --tag "$broker_image" "$repo/apps/runtime"
@@ -157,5 +158,5 @@ sudo -n env GITHUB_ACTIONS=true CI=true RUNNER_ENVIRONMENT=github-hosted ZAWERTU
   ZH_NATIVE_TOKEN="$token" ZH_NATIVE_PROJECT="$project" ZH_NATIVE_OWNER="$owner" ZH_NATIVE_DIRECTORY="$lab" \
   ZH_NATIVE_BROKER_ID="$broker" ZH_NATIVE_POSTGRES_ID="$postgres" ZH_NATIVE_PG_PORT="$pg_port" \
   ZH_NATIVE_SOCKET_VOLUME="$sockets" ZH_NATIVE_SOCKET="$socket_root/runtime.sock" \
-  ZH_NATIVE_IMAGE_ID="$image_id" ZH_NATIVE_NETWORK_ID="$network" \
+  ZH_NATIVE_IMAGE_ID="$image_id" ZH_NATIVE_NETWORK_ID="$network" ZH_NATIVE_RUST_AUDIT_BIN="$repo/rust/target/debug/zawertun-runtime-inspector" \
   timeout --kill-after=10s 240s "$node_binary" --import "$repo/apps/backend/node_modules/tsx/dist/loader.mjs" "$repo/tests/native-sftp-docker.ts"

@@ -63,6 +63,40 @@ async function main(){
   assert.equal(record.state,'applied');assert.equal(record.desired_public_key,publicKey1);assert.equal(record.applied_public_key,publicKey1);assert.equal(record.expected_image_id,approved.Id);assert.equal(record.expected_network_id,approvedNetwork.Id);assert.equal(record.port,first.port);
   assert.equal((await sql`select sftp_port from projects where id=${project}`)[0].sftp_port,first.port);
   const initialContainer=await raw.getContainer(record.container_id).inspect();assert.equal(initialContainer.Name,`/zh-sftp-${project}`);assert.equal(initialContainer.State.Running,true);assert.equal(initialContainer.HostConfig.ReadonlyRootfs,true);assert.equal(initialContainer.HostConfig.Memory,32*1024*1024);assert.equal(initialContainer.Config.Labels?.['zawertun.project'],project);
+  phase='real Rust executable rejects legacy restart policy';
+  const auditBinary=required('ZH_NATIVE_RUST_AUDIT_BIN');assert.equal(auditBinary,path.resolve('rust/target/debug/zawertun-runtime-inspector'));
+  const auditInfo=await lstat(auditBinary);assert.ok(auditInfo.isFile()&&!auditInfo.isSymbolicLink()&&(auditInfo.mode&0o111)!==0);
+  async function audit(expectedError?:string){
+   const options={timeout:60000,killSignal:'SIGKILL' as const,maxBuffer:65536,env:{...process.env,
+    ZAWERTUN_EXPERIMENTAL_RUNTIME:'1',ZAWERTUN_AUDIT_DATABASE_URL:`postgres://zawertun@127.0.0.1:${pgPort}/zawertun?sslmode=disable`,
+    ZAWERTUN_AUDIT_SFTP_IMAGE_ID:approved.Id,ZAWERTUN_AUDIT_APPARMOR_PROFILE:'docker-default',
+    ZAWERTUN_AUDIT_PROJECTS_ROOT:'/opt/zawertun-host/data/projects',ZAWERTUN_AUDIT_SECRETS_ROOT:'/opt/zawertun-host/data/net2ftp-secrets'}};
+   try{
+    const result=await run(auditBinary,['--audit-native-sftp','/var/run/docker.sock'],options);
+    assert.equal(expectedError,undefined,'audit unexpectedly accepted unsafe configuration');
+    assert.match(result.stdout,/native_sftp_metadata_verified=1 running=1 writer_ready=false host_attestation=false/);
+    assert.ok(!result.stdout.includes(publicKey1)&&!result.stdout.includes(publicKey2));
+   }catch(error){
+    const result=error as {code?:number;stderr?:string;stdout?:string};
+    if(!expectedError||result.code!==1||!String(result.stderr).includes(expectedError))throw new Error('Rust executable audit did not return expected result');
+    assert.ok(!String(result.stderr).includes(publicKey1)&&!String(result.stderr).includes(publicKey2));
+   }
+  }
+  await audit('Profile(Restart)');
+  // Only this positively identified disposable container is changed. The Rust
+  // executable itself remains read-only and cannot normalize a legacy policy.
+  phase='real Rust executable independent native SFTP policy verification';
+  await raw.getContainer(record.container_id).update({RestartPolicy:{Name:'no'}});
+  await audit();
+  phase='real Rust executable rejects persisted key drift';
+  await sql`update project_sftp_configuration set desired_public_key=${publicKey2},applied_public_key=${publicKey2} where project_id=${project}`;
+  await audit('Profile(Command)');
+  await sql`update project_sftp_configuration set desired_public_key=${publicKey1},applied_public_key=${publicKey1} where project_id=${project}`;
+  phase='real Rust executable rejects uncertain policy';
+  await sql`update project_sftp_configuration set state='uncertain' where project_id=${project}`;
+  await audit('NeedsRecovery');
+  await sql`update project_sftp_configuration set state='applied' where project_id=${project}`;
+  await audit();
   const volumeName=`zh-sshkeys-${project}`;
   const volume=await raw.getVolume(volumeName).inspect();assert.equal(volume.Labels?.[label],token);assert.equal(volume.Driver,'local');
   const hostKeyPath=path.join(volume.Mountpoint,'ssh_host_ed25519_key.pub');
@@ -107,7 +141,7 @@ async function main(){
   const resumed=await raw.getContainer(restoredRecord.container_id).inspect();assert.equal(resumed.State.Running,true);assert.equal(resumed.NetworkSettings.Networks?.['zawertun-sftp']?.NetworkID,approvedNetwork.Id);
   await retry(()=>sftp(key2,probe));await sftp(key2,batch);assert.deepEqual(await readFile(secondDownload),payload);await sftp(key1,probe,true);
   assert.equal((await readFile(hostKeyPath,'utf8')).trim(),hostPublicKey);
-  console.log('Verified real native SFTP provisioning, PostgreSQL policy, SSH transfer/key rotation, preserved files/host key and stopped restore-mode resume (component test only)');
+  console.log('Verified real Rust executable SFTP policy audit (read-only metadata, not writer readiness), native SFTP provisioning, PostgreSQL policy, SSH transfer/key rotation, preserved files/host key and stopped restore-mode resume (component test only)');
  }finally{await sql.end({timeout:5});}
 }
 main().catch(error=>{const code=typeof error?.code==='string'&&/^(?:SFTP_[A-Z_]+|ERR_ASSERTION|ECONNREFUSED|ETIMEDOUT|[0-9A-Z]{5})$/.test(error.code)?error.code:'UNCLASSIFIED';const status=Number.isInteger(error?.statusCode)?error.statusCode:'none';console.error(`Native SFTP fixture failed during ${phase}; code=${code} status=${status}; raw errors/keys suppressed`);process.exitCode=1;});

@@ -4,6 +4,8 @@ use std::{
     env,
     os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt},
     path::PathBuf,
+    str::FromStr,
+    time::Duration,
 };
 use tokio::net::UnixListener;
 use zawertun_runtime_inspector::{router, Inspector};
@@ -14,8 +16,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("set ZAWERTUN_EXPERIMENTAL_RUNTIME=1 for the isolated experiment".into());
     }
     let args: Vec<_> = env::args_os().collect();
+    if args.len() == 3 && args[1] == "--audit-native-sftp" {
+        let socket = args[2].to_str().ok_or("invalid Docker socket path")?;
+        let summary = run_native_audit(socket)
+            .await
+            .map_err(std::io::Error::other)?;
+        println!(
+            "native_sftp_metadata_verified={} running={} writer_ready=false host_attestation=false",
+            summary.projects, summary.running
+        );
+        return Ok(());
+    }
+
     if args.len() != 3 {
-        return Err("usage: zawertun-runtime-inspector DOCKER_SOCKET PRIVATE_SOCKET".into());
+        return Err("usage: zawertun-runtime-inspector DOCKER_SOCKET PRIVATE_SOCKET | --audit-native-sftp DOCKER_SOCKET".into());
     }
     let socket = PathBuf::from(&args[2]);
     let parent = socket.parent().ok_or("socket needs a private directory")?;
@@ -48,4 +62,101 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     result?;
     Ok(())
+}
+
+// One-shot diagnostics use the existing executable, no additional daemon or
+// listener. Missing private configuration fails closed; never read .env or
+// echo credentials/keys/configuration from driver errors.
+async fn run_native_audit(
+    socket: &str,
+) -> Result<zawertun_runtime_inspector::native_audit::NativeAuditSummary, String> {
+    use sqlx::{
+        postgres::{PgConnectOptions, PgPoolOptions},
+        ConnectOptions,
+    };
+    use zawertun_runtime_inspector::{
+        discovery::{discover, DiscoveryConfig, DockerInventoryReader},
+        native_audit::{unchanged_native_inventory, verify_native_snapshot, NativeAuditConfig},
+    };
+    use zawertun_runtime_store::sftp::SftpSnapshotStore;
+    let private =
+        |name| env::var(name).map_err(|_| "missing private audit configuration".to_owned());
+    let uri = private("ZAWERTUN_AUDIT_DATABASE_URL")?;
+    if uri.len() > 8192 {
+        return Err("invalid audit connection configuration".into());
+    }
+    let image_id = private("ZAWERTUN_AUDIT_SFTP_IMAGE_ID")?;
+    if !image_id.strip_prefix("sha256:").is_some_and(|id| {
+        id.len() == 64
+            && id
+                .bytes()
+                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+    }) {
+        return Err("invalid approved image identity".into());
+    }
+    let apparmor = private("ZAWERTUN_AUDIT_APPARMOR_PROFILE")?;
+    if apparmor.is_empty()
+        || apparmor.len() > 256
+        || apparmor.contains("unconfined")
+        || !apparmor
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"_.:/-".contains(&c))
+    {
+        return Err("invalid independent AppArmor policy".into());
+    }
+    let projects = PathBuf::from(private("ZAWERTUN_AUDIT_PROJECTS_ROOT")?);
+    let secrets = PathBuf::from(private("ZAWERTUN_AUDIT_SECRETS_ROOT")?);
+    let options = PgConnectOptions::from_str(&uri)
+        .map_err(|_| "invalid audit connection configuration")?
+        .disable_statement_logging();
+    let pool = tokio::time::timeout(
+        Duration::from_secs(5),
+        PgPoolOptions::new()
+            .max_connections(2)
+            .acquire_timeout(Duration::from_secs(3))
+            .connect_with(options),
+    )
+    .await
+    .map_err(|_| "audit database connection timed out")?
+    .map_err(|_| "audit database unavailable")?;
+    let result = tokio::time::timeout(Duration::from_secs(180), async {
+        let store = SftpSnapshotStore::new(pool.clone());
+        let records = store
+            .snapshot(300)
+            .await
+            .map_err(|error| format!("audit snapshot rejected: {error:?}"))?;
+        let docker = Docker::connect_with_unix(socket, 5, API_DEFAULT_VERSION)
+            .map_err(|_| "audit Docker connection unavailable".to_owned())?;
+        let image = docker
+            .inspect_image(&image_id)
+            .await
+            .map_err(|_| "approved audit image unavailable".to_owned())?;
+        let reader = DockerInventoryReader(docker);
+        let first = discover(&reader, DiscoveryConfig::default())
+            .await
+            .map_err(|error| format!("audit discovery rejected: {error:?}"))?;
+        let config = NativeAuditConfig {
+            image_id: &image_id,
+            apparmor_profile: &apparmor,
+            projects_root: &projects,
+            secrets_root: &secrets,
+        };
+        let summary = verify_native_snapshot(&first, &records, &image, &config)
+            .map_err(|error| format!("native SFTP audit rejected: {error:?}"))?;
+        let second = discover(&reader, DiscoveryConfig::default())
+            .await
+            .map_err(|error| format!("audit rediscovery rejected: {error:?}"))?;
+        unchanged_native_inventory(&first, &second, &records)
+            .map_err(|error| format!("audit changed: {error:?}"))?;
+        store
+            .revalidate(&records, 300)
+            .await
+            .map_err(|error| format!("audit database changed: {error:?}"))?;
+        Ok::<_, String>(summary)
+    })
+    .await
+    .map_err(|_| "native SFTP audit timed out".to_owned())
+    .and_then(|value| value);
+    let _ = tokio::time::timeout(Duration::from_secs(3), pool.close()).await;
+    result
 }

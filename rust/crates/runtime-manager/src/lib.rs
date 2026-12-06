@@ -12,6 +12,7 @@ pub mod discovery;
 pub mod fleet_profile;
 pub mod intent;
 pub mod inventory;
+pub mod native_audit;
 pub mod network_profile;
 pub mod php_profile;
 pub mod recovery;
