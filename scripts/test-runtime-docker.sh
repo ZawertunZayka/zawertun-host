@@ -11,7 +11,7 @@ fi
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd -- "$root"
-for executable in docker python3 timeout cargo ssh-keygen; do
+for executable in docker python3 timeout cargo ssh-keygen curl; do
   command -v "$executable" >/dev/null || { echo "Missing $executable" >&2; exit 1; }
 done
 [[ -S /var/run/docker.sock ]] || { echo 'Local Docker socket is required.' >&2; exit 1; }
@@ -69,6 +69,41 @@ print(json.dumps({"Id":raw.get("Id"),"Name":raw.get("Name"),"Image":raw.get("Ima
  "Networks":{name:{key:value.get(key) for key in ("NetworkID","EndpointID")} for name,value in networks.items()},
  "AppArmorProfile":raw.get("AppArmorProfile"),"ProcessLabel":raw.get("ProcessLabel"),"MountLabel":raw.get("MountLabel")},sort_keys=True))
 ' >&2 || true
+  fi
+  if [[ -n $sftp_container_id ]]; then
+    docker inspect "$sftp_container_id" --format '{{json .}}' | python3 -c '
+import json,sys
+raw=json.load(sys.stdin)
+expected_id,expected_image,project,marker=sys.argv[1:]
+config=raw.get("Config") or {};host=raw.get("HostConfig") or {};labels=config.get("Labels") or {}
+if (raw.get("Id")!=expected_id or raw.get("Image")!=expected_image or raw.get("Name")!="/zh-sftp-"+project
+    or labels.get("zawertun.project")!=project or labels.get("zawertun.disposable-test")!=marker):
+    sys.exit("Refusing SFTP diagnostics without exact fixture ownership")
+caps={"CHOWN","DAC_OVERRIDE","SETUID","SETGID","SYS_CHROOT"}
+actual_caps=host.get("CapAdd") or []
+masked={"/proc/acpi","/proc/asound","/proc/interrupts","/proc/kcore","/proc/keys","/proc/latency_stats","/proc/sched_debug","/proc/scsi","/proc/timer_list","/proc/timer_stats","/sys/devices/virtual/powercap","/sys/firmware"}
+readonly={"/proc/bus","/proc/fs","/proc/irq","/proc/sys","/proc/sysrq-trigger"}
+checks={
+ "root_user":config.get("User") in ("","root","0"),
+ "readonly_root":host.get("ReadonlyRootfs") is True,"not_privileged":host.get("Privileged") is False,
+ "cap_drop_all":host.get("CapDrop")==["ALL"],
+ "native_caps_exact":len(actual_caps)==5 and set(actual_caps)==caps,
+ "native_caps_prefixed":len(actual_caps)==5 and set(actual_caps)=={"CAP_"+cap for cap in caps},
+ "no_new_privileges":host.get("SecurityOpt")==["no-new-privileges:true"],
+ "apparmor_default":raw.get("AppArmorProfile")=="docker-default",
+ "private_cgroups":host.get("CgroupnsMode")=="private","private_ipc":host.get("IpcMode")=="private",
+ "no_host_namespaces":all(host.get(key) in (None,"") for key in ("PidMode","UtsMode","UTSMode","UsernsMode")),
+ "runtime_runc":host.get("Runtime")=="runc",
+ "no_devices":all(not host.get(key) for key in ("Devices","DeviceRequests","DeviceCgroupRules")),
+ "no_extra_groups":not host.get("GroupAdd"),"no_sysctls":not host.get("Sysctls"),
+ "oom_killer_enabled":host.get("OomKillDisable") is not True,
+ "no_oom_protection":(host.get("OomScoreAdj") or 0)>=0,
+ "no_realtime_cpu":all(not host.get(key) for key in ("CpuRealtimePeriod","CpuRealtimeRuntime")),
+ "masked_baseline":masked.issubset(host.get("MaskedPaths") or []),
+ "readonly_baseline":readonly.issubset(host.get("ReadonlyPaths") or []),
+}
+print("SFTP isolation predicates: "+json.dumps(checks,sort_keys=True))
+' "$sftp_container_id" "$sftp_image_id" "$project" "$marker" >&2 || true
   fi
   if [[ -n $network_id ]]; then
     docker network inspect "$network_id" --format '{{json .}}' | python3 -c '
@@ -265,14 +300,6 @@ secrets_root="$lab_root/secrets"
 mkdir -m 700 "$secrets_root"
 ssh-keygen -q -t ed25519 -N '' -C disposable-runtime-fixture -f "$secrets_root/id_ed25519"
 chmod 600 "$secrets_root/id_ed25519"
-python3 - "$secrets_root/id_ed25519.pub" "$secrets_root/sftp.env" <<'PYKEY'
-import os,pathlib,re,sys
-key=pathlib.Path(sys.argv[1]).read_text().strip()
-if not re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]+=* disposable-runtime-fixture",key):
-    sys.exit("Invalid disposable SFTP public key")
-with os.fdopen(os.open(sys.argv[2],os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),"w") as target:
-    target.write("PUBLIC_KEY="+key+"\n")
-PYKEY
 ZAWERTUN_LAB_DOCKER_TIMEOUT_SECONDS=300 docker build \
   --label "zawertun.disposable-test=$marker" --label "zawertun.project=$project" \
   -t "$sftp_image_tag" -f docker/sftp/Dockerfile docker/sftp >/dev/null
@@ -293,20 +320,53 @@ with socket.socket() as listener:
     print(listener.getsockname()[1])
 PYPORT
 )
-sftp_container_id=$(docker create --name "zh-sftp-$project" \
-  --network zawertun-sftp --env-file "$secrets_root/sftp.env" \
-  --label "zawertun.disposable-test=$marker" --label "zawertun.project=$project" \
-  --read-only --cap-drop ALL \
-  --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add SETUID --cap-add SETGID --cap-add SYS_CHROOT \
-  --security-opt no-new-privileges:true --ipc private --cgroupns private --restart no \
-  --memory 32m --memory-swap 32m --cpus .1 --pids-limit 24 \
-  --volume "$projects_root/$project:/srv/files:rw" --volume "$sftp_volume:/keys" \
-  --tmpfs /tmp:rw,nosuid,nodev,noexec,size=8m \
-  --publish "127.0.0.1:$sftp_port:2222/tcp" \
-  --log-driver json-file --log-opt max-size=5m --log-opt max-file=2 \
-  "$sftp_image_id")
+# Use the exact Engine API recipe emitted by nativeSftp.ts. Docker CLI may
+# normalize capability spelling differently; do not relax Rust adoption policy
+# to accommodate a synthetic CLI recipe. Request/key data stay private on disk.
+python3 - "$project" "$projects_root" "$sftp_volume" "$sftp_port" "$sftp_image_id" "$marker" "$secrets_root/id_ed25519.pub" "$secrets_root/sftp-create.json" <<'PYCREATE'
+import json,os,pathlib,re,sys,uuid
+project,projects,volume,port,image,marker,key_path,target=sys.argv[1:]
+assert str(uuid.UUID(project))==project and re.fullmatch(r"sha256:[0-9a-f]{64}",image)
+assert volume=="zh-sshkeys-"+project and port.isdecimal() and 1024<=int(port)<=65535
+key=pathlib.Path(key_path).read_text().strip()
+assert re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]+=* disposable-runtime-fixture",key)
+spec={"Image":image,"Env":["PUBLIC_KEY="+key],
+ "Labels":{"zawertun.project":project,"zawertun.disposable-test":marker},
+ "ExposedPorts":{"2222/tcp":{}},"HostConfig":{
+  "NetworkMode":"zawertun-sftp","Binds":[projects+"/"+project+":/srv/files:rw",volume+":/keys"],
+  "ReadonlyRootfs":True,"CapDrop":["ALL"],"CapAdd":["CHOWN","DAC_OVERRIDE","SETUID","SETGID","SYS_CHROOT"],
+  "SecurityOpt":["no-new-privileges:true"],"Memory":32*1024*1024,"MemorySwap":32*1024*1024,
+  "NanoCpus":100000000,"PidsLimit":24,"Tmpfs":{"/tmp":"rw,nosuid,nodev,noexec,size=8m"},
+  "PortBindings":{"2222/tcp":[{"HostIp":"127.0.0.1","HostPort":port}]},
+  "LogConfig":{"Type":"json-file","Config":{"max-size":"5m","max-file":"2"}},
+  "RestartPolicy":{"Name":"no"}}}
+with os.fdopen(os.open(target,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),"w") as output:
+    json.dump(spec,output,separators=(",",":"))
+PYCREATE
+# Bollard's pinned default API is also v1.53. No remote context/proxy, raw
+# response logging, retries, or alternate Docker host is permitted here.
+(umask 077; : > "$secrets_root/sftp-create-response.json")
+curl --silent --show-error --fail --noproxy '*' --unix-socket /var/run/docker.sock \
+  --connect-timeout 3 --max-time 30 --max-filesize 8192 \
+  --request POST --header 'Content-Type: application/json' \
+  --data-binary "@$secrets_root/sftp-create.json" \
+  --output "$secrets_root/sftp-create-response.json" \
+  "http://localhost/v1.53/containers/create?name=zh-sftp-$project"
+sftp_container_id=$(python3 - "$secrets_root/sftp-create-response.json" <<'PYCREATED'
+import json,pathlib,re,sys
+response=json.loads(pathlib.Path(sys.argv[1]).read_text())
+identifier=response.get("Id")
+if not isinstance(identifier,str) or not re.fullmatch(r"[0-9a-f]{64}",identifier):
+    sys.exit("Disposable SFTP create did not confirm an immutable container ID")
+print(identifier)
+PYCREATED
+)
 # Initialize real network/volume metadata before the writer-lock exercise.
-# No SSH client is ever connected. Confirm both lifecycle boundaries explicitly.
+# No SSH client is ever connected. Confirm exact ownership before mutation.
+actual=$(docker inspect "$sftp_container_id" --format '{{.Id}}:{{.Name}}:{{.Image}}:{{index .Config.Labels "zawertun.disposable-test"}}:{{index .Config.Labels "zawertun.project"}}')
+if [[ $actual != "$sftp_container_id:/zh-sftp-$project:$sftp_image_id:$marker:$project" ]]; then
+  echo 'Refusing to start SFTP without exact disposable fixture identity.' >&2; exit 1
+fi
 docker start "$sftp_container_id" >/dev/null
 [[ $(docker inspect "$sftp_container_id" --format '{{.State.Running}}') == true ]] || exit 1
 sftp_keys_ready=false
