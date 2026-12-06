@@ -9,7 +9,7 @@ import {eq} from 'drizzle-orm';
 import {writeFile,rename} from 'node:fs/promises';
 import tar from 'tar-stream';
 import {createHash} from 'node:crypto';
-import {projectProxySite} from './projectProxy.js';
+import {projectProxySite,routingProjects} from './projectProxy.js';
 import {hasProjectContainer} from './projectLifecycle.js';
 import {net2FtpProxySite} from './net2ftpProxy.js';
 export const cname=(id:string)=>'zh-p-'+id;
@@ -32,7 +32,7 @@ export function reloadProxy(){
  return next;
 }
 async function applyProxyConfig(){
- const rows=(await sql`select id,slug,runtime,execution_mode,status from projects where status in ('running','stopped')`) as unknown as {id:string;slug:string;runtime:string;execution_mode:string;status:string}[];
+ const rows=await routingProjects(sql);
  for(const p of rows.filter(hasProjectContainer))for(const name of ['zh-caddy','zh-mariadb']){try{await docker.getNetwork(nname(p.id)).connect({Container:name,EndpointConfig:{Aliases:name==='zh-mariadb'?['database']:[]}});}catch(e:any){if(!String(e.message).includes('already exists'))throw e;}}
  const activeNet2Ftp=await docker.listContainers({filters:JSON.stringify({label:['zawertun.net2ftp=app'],status:['running']})});
  const activeIds=new Set(activeNet2Ftp.map(c=>c.Labels?.['zawertun.project']).filter((id):id is string=>typeof id==='string'&&/^[0-9a-f-]{36}$/i.test(id)));

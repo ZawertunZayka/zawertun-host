@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import postgres from 'postgres';
+import {routingProjects} from '../src/projectProxy.js';
 import {resumeRestoredRuntime} from '../src/restoreAdmission.js';
 
 test('restore admission rechecks current owner/project and serializes account blocking with start',async()=>{
@@ -13,18 +14,23 @@ test('restore admission rechecks current owner/project and serializes account bl
  let starts=0;const start=async()=>{starts++;};
  try{
   await admin`create schema ${admin(schema)}`;
-  await first.unsafe(`CREATE TABLE users(id uuid PRIMARY KEY,disabled boolean NOT NULL DEFAULT false,banned boolean NOT NULL DEFAULT false,banned_until timestamptz);CREATE TABLE projects(id uuid PRIMARY KEY,user_id uuid NOT NULL REFERENCES users(id),runtime text NOT NULL,execution_mode text NOT NULL,status text NOT NULL);`);
+  await first.unsafe(`CREATE TABLE users(id uuid PRIMARY KEY,disabled boolean NOT NULL DEFAULT false,banned boolean NOT NULL DEFAULT false,banned_until timestamptz);CREATE TABLE projects(id uuid PRIMARY KEY,user_id uuid NOT NULL REFERENCES users(id),slug text NOT NULL DEFAULT 'student-site',runtime text NOT NULL,execution_mode text NOT NULL,status text NOT NULL);`);
   await first`insert into users(id) values(${owner}),(${other})`;
   await first`insert into projects(id,user_id,runtime,execution_mode,status) values(${id},${owner},'php','docker','running')`;
   assert.equal(await resumeRestoredRuntime(first,input,start),true);assert.equal(starts,1);
+  assert.deepEqual((await routingProjects(first)).map(row=>row.id),[id]);
   await first`update users set disabled=true where id=${owner}`;
   assert.equal(await resumeRestoredRuntime(first,input,start),false);assert.equal(starts,1);
+  assert.deepEqual(await routingProjects(first),[]);
   await first`update users set disabled=false,banned=true,banned_until=null where id=${owner}`;
   assert.equal(await resumeRestoredRuntime(first,input,start),false);
+  assert.deepEqual(await routingProjects(first),[]);
   await first`update users set banned_until=now()+interval '1 hour' where id=${owner}`;
   assert.equal(await resumeRestoredRuntime(first,input,start),false);
+  assert.deepEqual(await routingProjects(first),[]);
   await first`update users set banned_until=now()-interval '1 second' where id=${owner}`;
   assert.equal(await resumeRestoredRuntime(first,input,start),true);assert.equal(starts,2);
+  assert.deepEqual((await routingProjects(first)).map(row=>row.id),[id]);
   await first`update projects set status='stopped' where id=${id}`;
   assert.equal(await resumeRestoredRuntime(first,input,start),false);
   await first`update projects set status='deleting' where id=${id}`;
