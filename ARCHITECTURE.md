@@ -1,5 +1,9 @@
 # Zawertun Engine — architektura i granice odbioru
 
+## Executable composition boundary — 6 grudnia 2026
+
+PreparedRuntime/VerifiedFleet i DurableCommands są już używane przez istniejący executable w restricted disposable-CI flow, razem z rzeczywistym PostgreSQL i Bollard. Kontrola żądanego stanu ma osobny, niewystawiony publicznie Axum router z Unix peer credentials. Nie powstał nowy daemon dla każdego modułu. Publiczne wake i przekazanie writera dla całej instalacji nadal wymagają pełnego protokołu leases i aktualizowanego inventory; weryfikacja jednego początkowo zatrzymanego PHP jest tylko zakresem integracji.
+
 ## Źródło polityki PHP — 6 grudnia 2026
 
 runtime-store::php zbiera tożsamość PHP i istniejące trwałe intents w read-only repeatable-read transakcji. Limity czasu i liczby rekordów są obowiązkowe. Właściciel, status, eligibility, wersja intent, slug, ID kontenera i przydziały podlegają ponownej walidacji. Niezależne przypięcia obrazu/sieci i domyślne polecenie zatwierdzonego obrazu pozostają osobnym źródłem wdrożenia. Nie powstaje nowy daemon, tabela kopii polityki ani drugi właściciel Docker.

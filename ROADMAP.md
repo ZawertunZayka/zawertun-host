@@ -1,5 +1,9 @@
 # Plan wydania ZSTI Host v1.0
 
+## Runtime integration — 6 grudnia 2026
+
+Połączono istniejące komponenty w rzeczywistym, restricted CI executable oraz dodano prywatny API enable/stop. Kolejne zależności production: pełna niezależna polityka companions/net2ftp i wszystkich obrazów, bezpieczne dynamiczne odświeżanie inventory, ciągły service lifecycle, protokół leases HTTP/SFTP/terminal/background oraz autoryzowane backend integration. Sprawdzenie pojedynczego disposable PHP nie zamyka żadnego z tych remaining gates.
+
 ## Najbliższy zakres wykonawczy — 6 grudnia 2026
 
 Zrealizowano SQLx źródło PHP i przypięcie polityki uruchomienia do zatwierdzonego obrazu oraz konfiguracji projektu. Dalej: połączyć pełne polityki PHP/SFTP/net2ftp w VerifiedFleet, niezależne quiescence i przekazanie writera, następnie rzeczywisty supervisor i leases gateway. Długie testy wydajności i pełny odbiór pozostają etapem końcowym; przy zmianach wykonywane są krótkie testy danego komponentu oraz istniejące automatyczne CI.

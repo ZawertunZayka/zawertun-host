@@ -1,5 +1,11 @@
 # Historia zmian
 
+## 2026-12-06 — executable runtime composition
+
+- Istniejący Rust executable łączy prawdziwy PostgreSQL, pełny fleet verifier, writer lock, planner/ledger, Bollard, durable commands i supervisor w chronionym CI-only trybie.
+- Dodano Unix peer authenticated bounded desired-state API enable/stop z CAS; nie wystawiono publicznego listenera ani niepełnego wake/lease API.
+- Rozszerzono istniejący Docker lab o rzeczywisty izolowany PostgreSQL i uruchomienie executabla; testy komponentów nie są raportowane jako capacity300.
+
 ## 2026-12-06 — PHP trusted collection
 
 - SQLx: ograniczony, spójny i tylko do odczytu snapshot PHP z istniejących projektów oraz rust_project_intents; ponowna walidacja wykrywa drift.

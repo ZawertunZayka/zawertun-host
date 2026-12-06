@@ -1,5 +1,9 @@
 # Bieżący stan ZSTI Host
 
+## Rzeczywista kompozycja Runtime Manager — 6 grudnia 2026
+
+Połączono w istniejącym executable realne SQLx intents, pełne VerifiedFleet, shared WriterLock, LinuxMetrics/ledger, Scheduler, recovery, DurableCommands i supervisor w trybie ściśle ograniczonym do disposable CI. Scenariusz wykonuje rzeczywiste wake i manual drain chroniony aktywnym HTTP lease, a następnie potwierdza stop i odmowę auto-wake. Dodano prywatny API enable/stop z kernel Unix peer credentials, CAS i bounded admission; rzeczywisty executable używa tego Unix HTTP transportu dla manual stop;  nie wystawiono wake bez protokołu leases. Lokalne focused tests API6/6 i CLI refusal2/2 passed; rzeczywisty nowy scenariusz Docker+PG oczekuje wyniku CI. CI47703400152 i47703405543 dla wcześniejszego2f46a00 zakończone success. Production writer pozostaje wyłączony. Szczegóły: docs/RUNTIME_EXECUTABLE.md.
+
 ## Integracja źródła PHP — 6 grudnia 2026
 
 Dodano read-only SQLx snapshot PHP: istniejący intent, właściciel, immutable container ID, slug i przydziały dysku/RAM. Skan zachowuje konta zablokowane oraz ręcznie zatrzymane projekty; brak bootstrap, drift i niepoprawne rekordy blokują przejęcie. Obraz i sieć wymagają niezależnych przypięć wdrożenia. Walidator PHP sprawdza teraz również pełne Entrypoint/Cmd/Env, z oczekiwaniami z zatwierdzonego obrazu i zaufanej konfiguracji projektu. Lokalnie 5 testów store oraz 15 PHP, 5 fleet i 4 startup passed. Rzeczywista rozszerzona próba PostgreSQL i Docker pozostaje w CI. Nie włączono writera ani nie zmieniono serwera. Istniejący binary obsługuje teraz --audit-php z niezależnymi przypięciami obrazu/sieci, dwoma discovery i rewalidacją DB; nowe7 component tests passed. Cały CLI Docker+PG nie ma jeszcze realnego pozytywnego acceptance; szczegóły w docs/PHP_AUDIT.md.

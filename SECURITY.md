@@ -1,5 +1,9 @@
 # Bezpieczeństwo ZSTI Host
 
+## Granica prywatnego Runtime API — 6 grudnia 2026
+
+Private desired-state API wymaga kernel SO_PEERCRED UID z rzeczywistego Unix listenera; bez wymaganej informacji połączenia odmawia obsługi. Nie ufa nagłówkom UID. Backend nadal autoryzuje actor/project/owner przez istniejące Entra/session/permissions, a Rust coordinator sprawdza odzyskane owner registry oraz trwałą wersję CAS. Brak wake endpoint chroni przed przedwczesnym zwalnianiem zdalnych leases. CI executable writer dopuszcza wyłącznie jawnie przypięty, oznaczony i początkowo zatrzymany disposable PHP fixture oraz lokalny socket nazwanej testowej bazy. Nie jest to flaga zezwalająca na production handoff.
+
 ## PHP launch policy — 6 grudnia 2026
 
 Sam immutable image ID nie wystarcza do bezpiecznego przejęcia kontenera: Entrypoint, Cmd i Env mogą być nadpisane przy tworzeniu. Walidator PHP wymaga ich zgodności z niezależnie zatwierdzonymi wartościami, odrzuca zduplikowane/malformed zmienne i nieznane dodatki. Kolejność argumentów polecenia ma znaczenie; kolejność poprawnych unikalnych zmiennych nie ma. SQLx źródło nie uznaje Docker metadata za źródło polityki obrazu/sieci i nie wykonuje bootstrap. Nie zastępuje to host attestation ani przekazania wyłącznego writera.

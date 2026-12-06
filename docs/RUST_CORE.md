@@ -1,5 +1,9 @@
 # Rust core — etap eksperymentalny
 
+## Kompozycja executabla i prywatne sterowanie — 6 grudnia 2026
+
+Istniejący binary otrzymał restricted disposable-CI --exercise-php-runtime, który konsumuje pełny VerifiedFleet i realny PostgreSQL source w PreparedRuntime/recovery, a następnie używa prawdziwego Bollard przez scheduler oraz atomic ledger. Nie ma fake metrics ani zamiennika bazy; CPU/RAM/cgroups/PSI czytane są na bieżąco. Jedyny PHP fixture musi być zatrzymany, restart=no i bez companions przed aktywacją. Aktywny HTTP lease chroni kontener podczas manual drain, a po zwolnieniu supervisor potwierdza stop; ręcznie zatrzymany projekt nie budzi się od wake. Nowy prywatny router enable/stop weryfikuje rzeczywisty Unix UID i CAS; jego actual Unix HTTP test przeszedł lokalnie. Zakres i remaining gates: RUNTIME_EXECUTABLE.md. To jeszcze nie deployable mixed-fleet writer.
+
 ## PHP w istniejącym executable — 6 grudnia 2026
 
 Dodano opt-in `--audit-php DOCKER_SOCKET`. Istniejący binary łączy bounded SQLx PhpSnapshotStore z pełnym raw discovery, niezależnym zatwierdzonym image ID i prywatnymi przypięciami sieci/peerów, waliduje dwa snapshoty, następnie ponownie sprawdza PostgreSQL. Cmd/Entrypoint/Env pochodzą z zatwierdzonego obrazu, HOME z przepisu platformy, PS1 z aktualnego slug w PostgreSQL. Pełny zbiór discovered zh-p musi odpowiadać zbiorowi PHP; legacy static containers wymagają osobnego postępowania. Ręcznie zatrzymany lub zablokowany projekt nie może być running. To etap zbierania zaufanej konfiguracji dla Runtime Manager, bez Docker mutations i bez VerifiedFleet.
