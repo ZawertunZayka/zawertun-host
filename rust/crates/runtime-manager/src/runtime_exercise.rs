@@ -8,7 +8,6 @@ use sqlx::{
     ConnectOptions,
 };
 use std::{
-    collections::BTreeMap,
     env,
     fs::{File, OpenOptions},
     os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt},
@@ -23,17 +22,17 @@ use zawertun_runtime_inspector::{
     commands::{CommandConfig, CommandError},
     control::ControlError,
     discovery::{discover, DiscoveryConfig, DockerInventoryReader},
-    fleet_profile::{verify_fleet, TrustedProject},
     intent::IntentGuard,
-    inventory::ResourceCeilings,
-    php_audit::{parse_network_pins, unchanged_php_inventory, verify_php_snapshot, PhpAuditConfig},
-    php_profile::{LsmExpectation, PhpPolicy},
+    php_audit::{parse_network_pins, unchanged_php_inventory, PhpAuditConfig},
     runtime_api::{self, UnixPeer},
     startup::{PreparedRuntime, StartupConfig},
     supervisor::SupervisorConfig,
+    trusted_fleet::collect_trusted_fleet,
     writer_lock::WriterLock,
 };
-use zawertun_runtime_store::{php::PhpSnapshotStore, Desired, IntentStore, Version};
+use zawertun_runtime_store::{
+    php::PhpSnapshotStore, sftp::SftpSnapshotStore, Desired, IntentStore, Version,
+};
 use zawertun_scheduler::Scheduler;
 
 fn private(name: &str) -> Result<String, String> {
@@ -290,6 +289,14 @@ pub async fn run(socket: &str) -> Result<(), String> {
         .snapshot(1)
         .await
         .map_err(|error| format!("disposable PHP snapshot rejected: {error:?}"))?;
+    let native_snapshots = SftpSnapshotStore::new(pool.clone());
+    let native_records = native_snapshots
+        .snapshot(300)
+        .await
+        .map_err(|error| format!("disposable native SFTP snapshot rejected: {error:?}"))?;
+    if !native_records.is_empty() {
+        return Err("disposable one-PHP fixture cannot contain native SFTP records".into());
+    }
     if records.len() != 1
         || records[0].intent.project != project
         || records[0].intent.owner != owner
@@ -323,64 +330,16 @@ pub async fn run(socket: &str) -> Result<(), String> {
     {
         return Err("disposable approved image identity mismatch".into());
     }
-    let entrypoint: Vec<_> = defaults
-        .entrypoint
-        .as_ref()
-        .into_iter()
-        .flatten()
-        .map(String::as_str)
-        .collect();
-    let command: Vec<_> = defaults
-        .cmd
-        .as_ref()
-        .into_iter()
-        .flatten()
-        .map(String::as_str)
-        .collect();
-    let mut environment = BTreeMap::new();
-    for value in defaults.env.as_ref().into_iter().flatten() {
-        let (key, value) = value
-            .split_once('=')
-            .ok_or("invalid disposable image environment")?;
-        if environment
-            .insert(key.to_owned(), value.to_owned())
-            .is_some()
-        {
-            return Err("invalid disposable image environment".into());
-        }
-    }
-    environment.insert("HOME".to_owned(), "/var/www/html".to_owned());
-    environment.insert(
-        "PS1".to_owned(),
-        "project@ci-php-lab:/var/www/html$ ".to_owned(),
-    );
-    let environment: Vec<_> = environment
-        .into_iter()
-        .map(|(key, value)| format!("{key}={value}"))
-        .collect();
-    let environment_refs: Vec<_> = environment.iter().map(String::as_str).collect();
-    let make_policy = || TrustedProject {
-        project,
-        owner,
-        container_id: &container_id,
-        php: PhpPolicy {
-            resources: ResourceCeilings {
-                memory_bytes: 128 * 1024 * 1024,
-                nano_cpus: 250_000_000,
-                pids: 64,
-            },
-            projects_root: &projects,
-            image_id: &image_id,
-            network_id: &network_id,
-            lsm: LsmExpectation::AppArmor("docker-default"),
-            expected_image_entrypoint: &entrypoint,
-            expected_image_command: &command,
-            expected_environment: &environment_refs,
-        },
-        php_infrastructure_ids: &[],
-        net2ftp_ingress_ids: &[],
-        companions: vec![],
+    let networks = parse_network_pins(&format!("{project}={network_id},-,-"))
+        .map_err(|_| "invalid disposable network pin")?;
+    let audit = PhpAuditConfig {
+        image_id: &image_id,
+        apparmor_profile: "docker-default",
+        projects_root: &projects,
+        networks: &networks,
     };
+    // Both authoritative PostgreSQL sources were read even though this fixture
+    // expects no SFTP records. Raw inventory must also contain no companions.
     let reader = DockerInventoryReader(docker.clone());
     let first = discover(&reader, DiscoveryConfig::default())
         .await
@@ -417,26 +376,17 @@ pub async fn run(socket: &str) -> Result<(), String> {
     {
         return Err("disposable PHP must be owned and initially stopped".into());
     }
-    let first_fleet = verify_fleet(&first, vec![make_policy()])
-        .map_err(|error| format!("disposable fleet rejected: {error:?}"))?;
+    let first_fleet =
+        collect_trusted_fleet(&first, &records, &image, &audit, &native_records, None)
+            .map_err(|error| format!("disposable fleet rejected: {error:?}"))?;
     if first_fleet.projects().len() != 1 || first_fleet.projects()[0].project.running {
         return Err("disposable fleet must initially be stopped".into());
     }
     let second = discover(&reader, DiscoveryConfig::default())
         .await
         .map_err(|error| format!("disposable rediscovery rejected: {error:?}"))?;
-    let fleet = verify_fleet(&second, vec![make_policy()])
+    let fleet = collect_trusted_fleet(&second, &records, &image, &audit, &native_records, None)
         .map_err(|error| format!("disposable fleet recheck rejected: {error:?}"))?;
-    let networks = parse_network_pins(&format!("{project}={network_id},-,-"))
-        .map_err(|_| "invalid disposable network pin")?;
-    let audit = PhpAuditConfig {
-        image_id: &image_id,
-        apparmor_profile: "docker-default",
-        projects_root: &projects,
-        networks: &networks,
-    };
-    verify_php_snapshot(&second, &records, &image, &audit)
-        .map_err(|error| format!("disposable PHP policy rejected: {error:?}"))?;
     if unchanged_php_inventory(&first, &second, &records, &audit).is_err() {
         // Static field names only: never emit either inspect response, Env,
         // labels, paths, credentials or identities while diagnosing drift.
@@ -474,6 +424,10 @@ pub async fn run(socket: &str) -> Result<(), String> {
         .revalidate(&records, 1)
         .await
         .map_err(|error| format!("disposable database changed: {error:?}"))?;
+    native_snapshots
+        .revalidate(&native_records, 300)
+        .await
+        .map_err(|error| format!("disposable native SFTP database changed: {error:?}"))?;
     let ledger = Ledger::new(
         Policy {
             memory_reserve_bytes: 512 * 1024 * 1024,

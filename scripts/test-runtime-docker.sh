@@ -269,16 +269,31 @@ print(json.dumps({name:any(phrase in text for phrase in phrases) for name,phrase
   fi
   exit 1
 fi
-python3 - "$project" "$owner" "$container_id" > "$lab_root/runtime.sql" <<'PYSQL'
-import re,sys,uuid
-project,owner,container=sys.argv[1:]
+python3 - "$project" "$owner" "$container_id" "$root/apps/backend/src/sftpConfiguration.ts" > "$lab_root/runtime.sql" <<'PYSQL'
+import pathlib,re,sys,uuid
+project,owner,container=sys.argv[1:4]
 assert str(uuid.UUID(project))==project and str(uuid.UUID(owner))==owner
 assert re.fullmatch(r"[0-9a-f]{64}",container)
 print("CREATE TABLE users(id uuid PRIMARY KEY,disabled boolean NOT NULL DEFAULT false,banned boolean NOT NULL DEFAULT false,banned_until timestamptz);")
-print("CREATE TABLE projects(id uuid PRIMARY KEY,user_id uuid NOT NULL REFERENCES users(id),runtime text NOT NULL,execution_mode text NOT NULL,status text NOT NULL,slug text NOT NULL,container_id text NOT NULL,memory_mb integer NOT NULL,storage_mb integer NOT NULL);")
+print("CREATE TABLE projects(id uuid PRIMARY KEY,user_id uuid NOT NULL REFERENCES users(id),runtime text NOT NULL,execution_mode text NOT NULL,status text NOT NULL,slug text NOT NULL,container_id text NOT NULL,memory_mb integer NOT NULL,storage_mb integer NOT NULL,sftp_port integer);")
 print("CREATE TABLE audit_logs(id uuid PRIMARY KEY,user_id uuid REFERENCES users(id),action text NOT NULL);")
 print(f"INSERT INTO users(id) VALUES('{owner}');")
-print(f"INSERT INTO projects VALUES('{project}','{owner}','php','docker','running','ci-php-lab','{container}',128,500);")
+print(f"INSERT INTO projects(id,user_id,runtime,execution_mode,status,slug,container_id,memory_mb,storage_mb) VALUES('{project}','{owner}','php','docker','running','ci-php-lab','{container}',128,500);")
+# Reuse the production migration verbatim. Reject future interpolation/escaping
+# rather than invent a divergent fixture schema or execute TypeScript imports.
+with pathlib.Path(sys.argv[4]).open("rb") as source:
+    raw=source.read(65537)
+if len(raw)>65536:
+    sys.exit("Private SFTP schema source exceeds the lab extraction bound")
+text=raw.decode("utf-8")
+exports=re.findall(r"(?m)^export const sftpConfigurationMigration\b",text)
+literals=re.findall(r"(?m)^export const sftpConfigurationMigration=`([^`]*)`;",text)
+if len(exports)!=1 or len(literals)!=1:
+    sys.exit("Expected exactly one literal private SFTP migration export")
+migration=literals[0]
+if "${" in migration or "\\" in migration or not migration.strip().startswith("CREATE TABLE IF NOT EXISTS project_sftp_configuration("):
+    sys.exit("Private SFTP migration is not a plain unescaped SQL literal")
+print(migration)
 PYSQL
 cat rust/crates/runtime-store/migrations/001_create_intents.sql >> "$lab_root/runtime.sql"
 printf "INSERT INTO rust_project_intents(project_id,epoch,revision,desired) VALUES('%s','%s',0,'enabled');\n" "$project" "$project" >> "$lab_root/runtime.sql"
