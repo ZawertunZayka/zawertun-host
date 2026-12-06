@@ -146,6 +146,8 @@ async fn run_native_audit(
         let second = discover(&reader, DiscoveryConfig::default())
             .await
             .map_err(|error| format!("audit rediscovery rejected: {error:?}"))?;
+        verify_native_snapshot(&second, &records, &image, &config)
+            .map_err(|error| format!("native SFTP re-audit rejected: {error:?}"))?;
         unchanged_native_inventory(&first, &second, &records)
             .map_err(|error| format!("audit changed: {error:?}"))?;
         store

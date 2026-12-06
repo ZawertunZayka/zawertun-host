@@ -9,7 +9,7 @@ use crate::{
     fleet_profile::{verify_native_network, verify_volume, TrustedCompanion},
     php_profile::LsmExpectation,
 };
-use bollard::models::ImageInspect;
+use bollard::models::{ContainerInspectResponse, ImageInspect};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -183,6 +183,23 @@ pub fn verify_native_snapshot(
     })
 }
 
+// Mounts is runtime metadata, not ordered command/configuration input. The
+// daemon may enumerate its mount map in a different order. Preserve every
+// element and all fields (including duplicates), and normalize only this order.
+fn same_container_metadata(
+    left: &ContainerInspectResponse,
+    right: &ContainerInspectResponse,
+) -> bool {
+    let mut left = left.clone();
+    let mut right = right.clone();
+    for value in [&mut left, &mut right] {
+        if let Some(mounts) = value.mounts.as_mut() {
+            mounts.sort_by(|a, b| a.destination.cmp(&b.destination));
+        }
+    }
+    left == right
+}
+
 /// A second complete discovery detects live metadata drift. Stable observations
 /// still cannot prove exclusive ownership or replace independent recovery.
 pub fn unchanged_native_inventory(
@@ -211,7 +228,7 @@ pub fn unchanged_native_inventory(
             .get(&record.container_id)
             .ok_or(NativeAuditError::Changed)?;
         let volume = format!("zh-sshkeys-{}", record.project);
-        if a.inspect != b.inspect
+        if !same_container_metadata(&a.inspect, &b.inspect)
             || first.networks().get(&record.network_id) != second.networks().get(&record.network_id)
             || first.volumes().get(&volume) != second.volumes().get(&volume)
         {

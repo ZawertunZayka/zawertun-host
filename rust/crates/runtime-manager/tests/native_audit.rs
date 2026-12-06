@@ -305,3 +305,88 @@ fn executable_redacts_malformed_private_uri_and_rejects_unconfined_policy_before
         assert!(!stderr.contains(sentinel));
     }
 }
+
+#[tokio::test]
+async fn independently_valid_mount_order_permutation_is_not_configuration_drift() {
+    let source = Source::new(true);
+    let first = discover(&source, DiscoveryConfig::default()).await.unwrap();
+    let mut permuted = Source::new(true);
+    permuted.containers.get_mut(CONTAINER).unwrap()["Mounts"]
+        .as_array_mut()
+        .unwrap()
+        .reverse();
+    let second = discover(&permuted, DiscoveryConfig::default())
+        .await
+        .unwrap();
+    for inventory in [&first, &second] {
+        assert_eq!(
+            verify_native_snapshot(inventory, &[record()], &image(), &config()),
+            Ok(NativeAuditSummary {
+                projects: 1,
+                running: 1
+            })
+        );
+    }
+    assert_eq!(
+        unchanged_native_inventory(&first, &second, &[record()]),
+        Ok(())
+    );
+}
+
+#[tokio::test]
+async fn mount_permutation_does_not_hide_source_writability_or_mode_changes() {
+    let first = discover(&Source::new(true), DiscoveryConfig::default())
+        .await
+        .unwrap();
+    for (field, invalid) in [
+        ("Source", json!("/foreign/volume/_data")),
+        ("RW", json!(false)),
+        ("Mode", json!("ro")),
+        ("Mode", json!("z")),
+    ] {
+        let mut changed = Source::new(true);
+        let mounts = changed.containers.get_mut(CONTAINER).unwrap()["Mounts"]
+            .as_array_mut()
+            .unwrap();
+        mounts.reverse();
+        let keys = mounts
+            .iter_mut()
+            .find(|mount| mount["Destination"] == "/keys")
+            .unwrap();
+        keys[field] = invalid;
+        let second = discover(&changed, DiscoveryConfig::default())
+            .await
+            .unwrap();
+        assert_eq!(
+            unchanged_native_inventory(&first, &second, &[record()]),
+            Err(NativeAuditError::Changed),
+            "{field}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn mount_canonicalization_does_not_reorder_command_arguments() {
+    let mut source = Source::new(true);
+    source.containers.get_mut(CONTAINER).unwrap()["Config"]["Cmd"] =
+        json!(["/start.sh", "--first", "--second"]);
+    let mut approved = image();
+    approved.config.as_mut().unwrap().cmd = Some(vec![
+        "/start.sh".into(),
+        "--first".into(),
+        "--second".into(),
+    ]);
+    let first = discover(&source, DiscoveryConfig::default()).await.unwrap();
+    assert!(verify_native_snapshot(&first, &[record()], &approved, &config()).is_ok());
+    source.containers.get_mut(CONTAINER).unwrap()["Config"]["Cmd"] =
+        json!(["/start.sh", "--second", "--first"]);
+    let second = discover(&source, DiscoveryConfig::default()).await.unwrap();
+    assert_eq!(
+        verify_native_snapshot(&second, &[record()], &approved, &config()),
+        Err(NativeAuditError::Profile(CompanionError::Command))
+    );
+    assert_eq!(
+        unchanged_native_inventory(&first, &second, &[record()]),
+        Err(NativeAuditError::Changed)
+    );
+}

@@ -116,8 +116,8 @@ async function main(){
    assert.equal(initialContainer.HostConfig.PortBindings?.['2222/tcp']?.[0]?.HostPort,String(first.port));
    await raw.getContainer(record.container_id).update({RestartPolicy:{Name:'no'}});
   }
-  phase='real Rust executable verifies fixed native SFTP policy';
-  await audit();
+  phase='real Rust executable verifies fixed native SFTP policy repeatedly';
+  for(let attempt=0;attempt<5;attempt++)await audit();
   phase='real Rust executable rejects persisted key drift';
   await sql`update project_sftp_configuration set desired_public_key=${publicKey2},applied_public_key=${publicKey2} where project_id=${project}`;
   await audit('Profile(Command)');
@@ -126,6 +126,7 @@ async function main(){
   await sql`update project_sftp_configuration set state='uncertain' where project_id=${project}`;
   await audit('NeedsRecovery');
   await sql`update project_sftp_configuration set state='applied' where project_id=${project}`;
+  phase='real Rust executable verifies restored policy after uncertainty';
   await audit();
   const volumeName=`zh-sshkeys-${project}`;
   const volume=await raw.getVolume(volumeName).inspect();assert.equal(volume.Labels?.[label],token);assert.equal(volume.Driver,'local');

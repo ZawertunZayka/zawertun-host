@@ -41,3 +41,7 @@ The real Docker fixture reports Mode=z for the private named key volume whose Bi
 ## Dynamic initial port is not adoption-ready
 
 Legacy first provisioning may request a dynamic HostPort and save only the assigned effective port. The audit requires both configured and effective bindings to match the private saved port, and intentionally rejects an unpinned request. Existing key-configuration workflow already reconstructs using the saved port; the disposable test uses that real workflow before positive audit. This is not an automatic production migration or repair. A controlled, independently reconciled reconstruction and quiescence remain necessary before writer handoff.
+
+## Snapshot order
+
+Each discovery independently passes the same strict native policy. The final comparison ignores only ordering of runtime Mounts metadata (known disjoint destinations), retaining all elements and fields. It does not normalize ordered commands, environment or requested bind configuration, and never deduplicates entries. Changing a mount source, writable flag or mode is still drift. Repeated stable metadata remains observational rather than exclusive writer proof.
