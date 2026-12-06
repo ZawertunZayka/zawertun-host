@@ -12,8 +12,11 @@ import {slug,packages,safePath,allowedOrigin,projectTerminalOptions} from './sec
 import {storage} from './storage.js';
 import {reserveProject,readProjectCapacity} from './projectCapacity.js';
 import {config,net2FtpEnabled} from './config.js';
-import {docker,cname,inspect,exclusive,createRuntime,removeRuntime,reloadProxy,runningSlot,setupSftp,stopSftp} from './runtime.js';
+import {docker,cname,inspect,exclusive,createRuntime,reloadProxy,runningSlot,setupSftp,stopSftp} from './runtime.js';
 import {removeProjectRuntime,rollbackProvision} from './projectProvisioning.js';
+import {reconcileProvisioningFailure} from './projectProvisioningFailure.js';
+import {finalizeProjectProvisioning,requireProvisionedFileMutation} from './projectProvisioningCompletion.js';
+import {RuntimeConfigurationStore} from './runtimeConfiguration.js';
 import {PassThrough} from 'node:stream';
 import {normalizeExecutionMode} from './executionMode.js';
 import {applyStaticProjectAction,hasProjectContainer,projectStatus,requireProjectContainer,withProjectContainer} from './projectLifecycle.js';
@@ -123,20 +126,22 @@ export async function routes(app:FastifyInstance){
   const {execution_mode:modeInput,capacity_request_id,...b}=input;const execution_mode=normalizeExecutionMode(b.runtime,modeInput);
   const p=await reserveProject(sql,{ownerId:req.user.id,name:b.name,slug:b.slug,runtime:b.runtime,executionMode:execution_mode,memoryMb:config.PROJECT_MEMORY_MB,userStorageMb:config.USER_STORAGE_MB,projectStorageMb:config.PROJECT_STORAGE_MB,capacityRequestId:capacity_request_id},projectCapacityLimits);
   if(p.reservation_replay){const {reservation_replay,...result}=p;reply.code(200);return result;}
+  const phase={runtimeConfirmed:false,finalizationAttempted:false};
   try{
    await withProjectContainer(p,()=>runningSlot());
    await storage({op:'allocate',id:p.id,size:p.storage_mb});
    await storage({op:'write',id:p.id,path:b.runtime==='php'?'index.php':'index.html',content:b.runtime==='php'?'<?php echo "Zawertun Host works!"; ?>':'<!doctype html><title>Zawertun Host</title><h1>Zawertun Host works!</h1>'});
-   await withProjectContainer(p,()=>createRuntime(p));
-   await db.transaction(async tx=>{
-    await tx.insert(domains).values({id:randomUUID(),project_id:p.id,hostname:`${p.slug}.${config.BASE_DOMAIN}`});
-    await tx.update(projects).set({status:'running'}).where(eq(projects.id,p.id));
-   });
+   await withProjectContainer(p,async()=>{await createRuntime(p);phase.runtimeConfirmed=true;});
+   phase.finalizationAttempted=true;
+   await finalizeProjectProvisioning(sql,p,`${p.slug}.${config.BASE_DOMAIN}`);
    await reloadProxy();
   }catch(error){
-   try {await rollbackProvision(p);}
-   catch {req.log.error({projectId:p.id},'Project provisioning cleanup pending');}
-   await reloadProxy().catch(()=>req.log.error({projectId:p.id},'Proxy reconciliation pending'));
+   await reconcileProvisioningFailure(phase,error,{
+    rollback:()=>rollbackProvision(p),reconcileProxy:()=>reloadProxy(),
+    cleanupPending:()=>req.log.error({projectId:p.id},'Project provisioning cleanup pending'),
+    proxyPending:()=>req.log.error({projectId:p.id},'Proxy reconciliation pending'),
+    preserved:()=>req.log.warn({projectId:p.id},'Provisioning outcome retained for independent reconciliation')
+   });
    throw error;
   }
   p.status='running';
@@ -147,6 +152,7 @@ export async function routes(app:FastifyInstance){
  for(const action of ['start','stop','restart'] as const)app.post(`/api/projects/:id/${action}`,async(req:any)=>exclusive(async()=>{
   const p=await owned(req,'project_control');
   if(await applyStaticProjectAction(p,action,{updateStatus:async status=>{await db.update(projects).set({status}).where(eq(projects.id,p.id));},reloadProxy})){await audit(req.user.id,`project.${action}:${p.id}`);return {ok:true};}
+  await new RuntimeConfigurationStore(sql).assertApplied(p.id,p.user_id,{allowBlockedStop:action==='stop'});
   const c=docker.getContainer(cname(p.id));const state=await inspect(p.id);
   if(action!=='stop'&&!state?.State.Running)await runningSlot();
   let proxyChanged=false;
@@ -164,8 +170,8 @@ export async function routes(app:FastifyInstance){
   const b=Buffer.isBuffer(log)?log:Buffer.from(log as any);let content='';for(let i=0;i+8<=b.length;){const size=b.readUInt32BE(i+4);if(i+8+size>b.length)break;content+=b.subarray(i+8,i+8+size).toString();i+=8+size;}return {logs:content.slice(-131072)};
  });
  app.get('/api/projects/:id/files',async(req:any)=>{const p=await owned(req,'files');const path=safePath(req.query.path??'');const format=z.enum(['utf8','base64']).parse(req.query.format??'utf8');return storage({id:p.id,op:req.query.read==='1'?'read':'list',path,format});});
- app.post('/api/projects/:id/files',{bodyLimit:29*1024*1024},async(req:any)=>{const p=await owned(req,'files');const b=z.object({op:z.enum(['write','mkdir','rename','extract']),path:z.string(),to:z.string().optional(),content:z.string().max(20*1024*1024).optional(),base64:z.string().max(28*1024*1024).optional()}).parse(req.body);safePath(b.path);if(b.to)safePath(b.to);return storage({id:p.id,...b});});
- app.delete('/api/projects/:id/files',async(req:any)=>{const p=await owned(req,'files');return storage({id:p.id,op:'delete',path:safePath(req.query.path)});});
+ app.post('/api/projects/:id/files',{bodyLimit:29*1024*1024},async(req:any)=>{const p=await owned(req,'files');requireProvisionedFileMutation(p);const b=z.object({op:z.enum(['write','mkdir','rename','extract']),path:z.string(),to:z.string().optional(),content:z.string().max(20*1024*1024).optional(),base64:z.string().max(28*1024*1024).optional()}).parse(req.body);safePath(b.path);if(b.to)safePath(b.to);return storage({id:p.id,...b});});
+ app.delete('/api/projects/:id/files',async(req:any)=>{const p=await owned(req,'files');requireProvisionedFileMutation(p);return storage({id:p.id,op:'delete',path:safePath(req.query.path)});});
  app.get('/api/projects/:id/database',async(req:any)=>{const p=await owned(req,'databases');requireProjectContainer(p);if(req.query?.summary==='1'){const [{count}]=await sql`select count(*)::int as count from databases where project_id=${p.id}`;return {count};}return (await db.select().from(databases).where(eq(databases.project_id,p.id))).map(d=>({id:d.id,db_name:d.db_name,db_user:d.db_user,password:decrypt(d.encrypted_password),host:'database',port:3306,phpmyadmin:`https://db.${config.BASE_DOMAIN}`}));});
  app.post('/api/projects/:id/database',async(req:any,reply)=>exclusive(async()=>{
   const p=await owned(req,'databases');requireProjectContainer(p);const [{count}]=await sql`select count(*)::int as count from databases d join projects p on p.id=d.project_id where p.user_id=${p.user_id}`;
@@ -180,16 +186,16 @@ export async function routes(app:FastifyInstance){
   await audit(req.user.id,`database.create:${p.id}`);reply.code(201);return {ok:true};
  }));
  app.post('/api/projects/:id/packages',async(req:any)=>exclusive(async()=>{
-  const p=await owned(req,'project_control');requireProjectContainer(p);const b=z.object({packages}).parse(req.body);const state=await inspect(p.id);if(!state?.State.Running)await runningSlot();
-  const {imageFor}=await import('./runtime.js');await imageFor(p.runtime,b.packages);await removeRuntime(p.id);await createRuntime(p,b.packages);await db.update(projects).set({status:'running',packages:JSON.stringify(b.packages)}).where(eq(projects.id,p.id));await audit(req.user.id,`packages.rebuild:${p.id}`);return {ok:true};
+  const p=await owned(req,'project_control');requireProjectContainer(p);await new RuntimeConfigurationStore(sql).assertApplied(p.id,p.user_id);const b=z.object({packages}).parse(req.body);const start=p.status==='running',state=await inspect(p.id);if(start&&!state?.State.Running)await runningSlot();
+  const {imageFor}=await import('./runtime.js');await imageFor(p.runtime,b.packages);await createRuntime(p,b.packages,{start,restore:false,replaceExisting:true});await db.update(projects).set({packages:JSON.stringify(b.packages)}).where(eq(projects.id,p.id));await audit(req.user.id,`packages.rebuild:${p.id}`);return {ok:true};
  }));
- app.post('/api/projects/:id/sftp',async(req:any)=>exclusive(async()=>{const p=await owned(req,'sftp');requireProjectContainer(p);if(!(await inspect(p.id))?.State.Running)throw fail(409,'Start the project first');const b=z.object({publicKey:sftpPublicKey}).parse(req.body);const result=await setupSftp(p,b.publicKey);await audit(req.user.id,`sftp.key:${p.id}`);return result;}));
+ app.post('/api/projects/:id/sftp',async(req:any)=>exclusive(async()=>{const p=await owned(req,'sftp');requireProjectContainer(p);await new RuntimeConfigurationStore(sql).assertApplied(p.id,p.user_id);if(!(await inspect(p.id))?.State.Running)throw fail(409,'Start the project first');const b=z.object({publicKey:sftpPublicKey}).parse(req.body);const result=await setupSftp(p,b.publicKey);await audit(req.user.id,`sftp.key:${p.id}`);return result;}));
  app.post('/api/projects/:id/net2ftp',{config:{rateLimit:{max:4,timeWindow:'1 minute'}},handler:async(req:any,reply)=>exclusive(async()=>{const p=await owned(req,'sftp');if(!net2FtpEnabled)return reply.code(503).send({error:'NET2FTP_UNAVAILABLE'});requireProjectContainer(p);if(!net2FtpAvailable(p)||!(await inspect(p.id))?.State.Running)throw fail(409,'Net2FTP requires a running PHP project');const result=await ensureNet2Ftp(p,{maxRunning:config.NET2FTP_MAX_RUNNING});await reloadProxy();await audit(req.user.id,`net2ftp.start:${p.id}`);return result;})});
  app.delete('/api/projects/:id/net2ftp',async(req:any)=>exclusive(async()=>{const p=await owned(req,'sftp');await stopNet2Ftp(p.id);await reloadProxy();await audit(req.user.id,`net2ftp.stop:${p.id}`);return {ok:true};}));
  app.get('/api/projects/:id/net2ftp/authorize',async(req:any,reply)=>{const p=await owned(req,'sftp');if(!net2FtpEnabled)return reply.code(503).send({error:'NET2FTP_UNAVAILABLE'});if(!net2FtpAvailable(p)||!(await inspect(p.id))?.State.Running)return reply.code(404).send();const runtime=await docker.getContainer(`zh-n2f-${p.id}`).inspect().catch(()=>null);if(!runtime?.State?.Running||runtime.Config?.Labels?.['zawertun.project']!==p.id||runtime.Config?.Labels?.['zawertun.net2ftp']!=='app')return reply.code(404).send();return reply.code(204).send();});
- app.get('/api/projects/:id/terminal',{websocket:true,preValidation:async(req:any)=>{if(!allowedOrigin(req.headers.origin,[config.PANEL_ORIGIN,config.LOCAL_ORIGIN]))throw fail(403,'Invalid origin');requireProjectContainer(await owned(req,'terminal'));}},(ws,req:any)=>{
+ app.get('/api/projects/:id/terminal',{websocket:true,preValidation:async(req:any)=>{if(!allowedOrigin(req.headers.origin,[config.PANEL_ORIGIN,config.LOCAL_ORIGIN]))throw fail(403,'Invalid origin');const p=await owned(req,'terminal');requireProjectContainer(p);await new RuntimeConfigurationStore(sql).assertApplied(p.id,p.user_id);}},(ws,req:any)=>{
   let stream:any,timer:any;let closed=false;const finish=()=>{closed=true;clearInterval(timer);stream?.destroy();};ws.on('close',finish);ws.on('error',finish);
-  (async()=>{const p=await owned(req,'terminal');requireProjectContainer(p);const c=docker.getContainer(cname(p.id));if(!(await c.inspect()).State.Running)throw Error('Project is stopped');
+  (async()=>{const p=await owned(req,'terminal');requireProjectContainer(p);await new RuntimeConfigurationStore(sql).assertApplied(p.id,p.user_id);const c=docker.getContainer(cname(p.id));if(!(await c.inspect()).State.Running)throw Error('Project is stopped');
    const exec=await c.exec(projectTerminalOptions(p.slug));
    stream=await exec.start({hijack:true,stdin:true,Tty:true});if(closed){stream.destroy();return;}
    stream.on('data',(b:Buffer)=>{if(ws.bufferedAmount>1024*1024){ws.close(1009);return;}if(ws.readyState===1)ws.send(b.toString());});stream.on('end',()=>ws.close());stream.on('error',()=>ws.close());

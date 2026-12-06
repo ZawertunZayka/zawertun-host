@@ -1,4 +1,18 @@
 const messages:Record<string,string>={
+ 'RUNTIME_CONFIGURATION_INVALID': 'Sprawdź konfigurację środowiska projektu.',
+ 'RUNTIME_CONFIGURATION_NOT_FOUND': 'Projekt lub jego konfiguracja są niedostępne.',
+ 'RUNTIME_CONFIGURATION_PROJECT_STATE': 'Stan projektu nie pozwala teraz zmienić środowiska.',
+ 'RUNTIME_CONFIGURATION_ACCOUNT_BLOCKED': 'Zablokowane konto nie może uruchamiać ani przebudowywać projektów.',
+ 'RUNTIME_CONFIGURATION_DRIFT': 'Konfiguracja projektu zmieniła się. Skontaktuj się z administratorem.',
+ 'RUNTIME_CONFIGURATION_CONFLICT': 'Stan konfiguracji zmienił się. Odśwież panel.',
+ 'RUNTIME_CONFIGURATION_NEEDS_RECOVERY': 'Poprzednia operacja projektu wymaga sprawdzenia przez administratora.',
+ 'RUNTIME_CONFIGURATION_PERSISTENCE_UNCERTAIN': 'Nie potwierdzono zapisu środowiska. Dane zachowano; administrator musi sprawdzić stan operacji.',
+ 'RUNTIME_CONFIGURATION_UNCERTAIN': 'Nie potwierdzono utworzenia środowiska. Dane zachowano; nie ponawiaj operacji przed sprawdzeniem przez administratora.',
+ 'PROJECT_RUNTIME_POLICY_UNAVAILABLE': 'Środowisko projektu jest chwilowo niedostępne.',
+ 'PROJECT_PROVISIONING_ACCOUNT_BLOCKED': 'Konto zostało zablokowane podczas tworzenia projektu. Dane zachowano.',
+ 'PROJECT_PROVISIONING_STATE_CHANGED': 'Projekt nie jest gotowy do tej operacji albo jego stan się zmienił. Odśwież panel.',
+ 'PROJECT_PROVISIONING_PERSISTENCE_UNCERTAIN': 'Nie potwierdzono zakończenia tworzenia projektu. Dane zachowano; skontaktuj się z administratorem.',
+
  'SFTP_KEY_INVALID': 'Wklej prawidłowy klucz publiczny SSH w jednej linii.',
  'SFTP_CONFIGURATION_RESTORE_MISMATCH': 'Dane SFTP w kopii są niespójne. Administrator musi sprawdzić konfigurację przed odtworzeniem.',
  'SFTP_CONFIGURATION_INVALID': 'Sprawdź dane konfiguracji SFTP.',

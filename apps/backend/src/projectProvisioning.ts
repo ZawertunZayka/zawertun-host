@@ -33,9 +33,10 @@ export async function rollbackProvision(project:{id:string;execution_mode:string
 export function recoverProvisioning(onFailure:(projectId:string)=>void){
  return exclusive(async()=>{
   const pending=await db.select().from(projects).where(inArray(projects.status,['creating','provision_failed']));
-  for(const project of pending){
-   try {await rollbackProvision(project);}
-   catch {onFailure(project.id);}
-  }
+  // A backend restart does not prove that earlier Docker/DB requests ended.
+  // Replaying destructive cleanup by name could erase an already committed or
+  // replaced project. Retain every ambiguous row/quota until independent
+  // runtime/storage reconciliation; explicit user deletion is a separate action.
+  for(const project of pending)onFailure(project.id);
  });
 }
