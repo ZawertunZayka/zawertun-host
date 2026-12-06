@@ -1,6 +1,6 @@
 import type {FastifyInstance} from 'fastify';
 
-const publicServiceErrors=new Set(['UPLOAD_BUSY','REPORT_CAPACITY_REACHED','Storage is busy','PASSWORD_BUSY']);
+const publicServiceErrors=new Set(['UPLOAD_BUSY','REPORT_CAPACITY_REACHED','Storage is busy','PASSWORD_BUSY','SFTP_CONFIGURATION_UNCERTAIN','SFTP_CONFIGURATION_PERSISTENCE_UNCERTAIN','SFTP_POLICY_UNAVAILABLE','SFTP_POLICY_DRIFT','SFTP_RUNTIME_UNCONFIRMED']);
 
 export function registerErrorHandler(app:FastifyInstance){
  app.setErrorHandler((error:any,_req,reply)=>{

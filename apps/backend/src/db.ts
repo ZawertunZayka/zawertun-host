@@ -3,6 +3,7 @@ import {drizzle} from 'drizzle-orm/postgres-js';
 import mysql from 'mysql2/promise';
 import {config} from './config.js';
 import {projectRequestMigration} from './projectRequestSchema.js';
+import {sftpConfigurationMigration} from './sftpConfiguration.js';
 import {postgresAdminRoleSql} from './postgresAdmin.js';
 import * as schema from './schema.js';
 import {randomUUID,randomBytes,createCipheriv,createDecipheriv} from 'node:crypto';
@@ -120,6 +121,7 @@ CREATE TABLE IF NOT EXISTS platform_settings(key text PRIMARY KEY,value text NOT
 CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at);
 `);
   await tx.unsafe(projectRequestMigration);
+  await tx.unsafe(sftpConfigurationMigration);
  });
 }
 export async function audit(uid:string,action:string){await db.insert(schema.audit_logs).values({id:randomUUID(),user_id:uid,action});}

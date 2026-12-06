@@ -2,6 +2,8 @@ import {docker} from './dockerClient.js';
 export {docker} from './dockerClient.js';
 import {config} from './config.js';
 import {sql,db} from './db.js';
+import {SftpConfigurationStore} from './sftpConfiguration.js';
+import {provisionNativeSftp} from './nativeSftp.js';
 import {projects} from './schema.js';
 import {eq} from 'drizzle-orm';
 import {writeFile,rename} from 'node:fs/promises';
@@ -93,25 +95,7 @@ await db.update(projects).set({container_id:c.id}).where(eq(projects.id,p.id));
 export async function runningSlot(){const rows=await docker.listContainers({filters:JSON.stringify({label:['zawertun.project'],status:['running']})});if(rows.filter(x=>!x.Names.some(n=>n.includes('sftp'))).length>=config.MAX_RUNNING)throw Object.assign(new Error('Global running project limit reached'),{statusCode:409});}
 export async function removeRuntime(id:string){const c=docker.getContainer(cname(id));await c.remove({force:true}).catch((e:any)=>{if(e.statusCode!==404)throw e});}
 export async function setupSftp(p:any,key:string,{start=true}={}){
- if(!start&&!p.sftp_port)throw new Error('A saved SFTP port is required for restoration');
- await docker.getContainer('zh-sftp-'+p.id).remove({force:true}).catch((e:any)=>{if(e.statusCode!==404)throw e});
- const volumeName='zh-sshkeys-'+p.id;
- await docker.createVolume({Name:volumeName});
- const c=await docker.createContainer({name:'zh-sftp-'+p.id,Image:'zawertun/sftp:local',Env:[`PUBLIC_KEY=${key}`],Labels:{'zawertun.project':p.id},ExposedPorts:{'2222/tcp':{}},HostConfig:{NetworkMode:process.env.ZAWERTUN_NATIVE_SFTP_NETWORK==='zawertun-sftp'?'zawertun-sftp':'zawertun-egress',Binds:[`/opt/zawertun-host/data/projects/${p.id}:/srv/files:rw`,`${volumeName}:/keys`],ReadonlyRootfs:true,CapDrop:['ALL'],CapAdd:['CHOWN','DAC_OVERRIDE','SETUID','SETGID','SYS_CHROOT'],SecurityOpt:['no-new-privileges:true'],Memory:32*1024*1024,MemorySwap:32*1024*1024,NanoCpus:100000000,PidsLimit:24,Tmpfs:{'/tmp':'rw,nosuid,nodev,noexec,size=8m'},PortBindings:{'2222/tcp':[{HostIp:'127.0.0.1',HostPort:p.sftp_port?String(p.sftp_port):''}]},LogConfig:logConfig,RestartPolicy:{Name:'unless-stopped'}}});
- let port=p.sftp_port;
- if(start){
-  try{
-   await c.start();
-   const info=await c.inspect();
-   const published=info.NetworkSettings?.Ports?.['2222/tcp']?.[0]?.HostPort;
-   port=Number(published);
-   if(!info.State?.Running||!Number.isInteger(port)||port<1024||port>65535)throw new Error('SFTP failed to publish a loopback port');
-   await db.update(projects).set({sftp_port:port}).where(eq(projects.id,p.id));
-  }catch(error){
-   await c.remove({force:true}).catch(()=>{});
-   throw error;
-  }
- }
- return {port,user:'project',host:'127.0.0.1',path:'/files'};
+ return provisionNativeSftp(p,key,{start},{docker,configurations:new SftpConfigurationStore(sql),
+  networkName:process.env.ZAWERTUN_NATIVE_SFTP_NETWORK==='zawertun-sftp'?'zawertun-sftp':'zawertun-egress',logConfig});
 }
 export async function stopSftp(id:string){await docker.getContainer('zh-sftp-'+id).stop({t:3}).catch((e:any)=>{if(![304,404].includes(e.statusCode))throw e});}

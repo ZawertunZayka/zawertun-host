@@ -1,4 +1,5 @@
 import {stdin} from 'node:process';
+import {sftpPublicKey,restoredSftpKey} from './sftpConfiguration.js';
 import {z} from 'zod';
 import {db,migrate,sql,maria,decrypt,ensureAdminMariaDb} from './db.js';
 import {databases,projects} from './schema.js';
@@ -6,7 +7,7 @@ import {hasProjectContainer} from './projectLifecycle.js';
 import {packages} from './security.js';
 import {cname,docker,createRuntime,setupSftp} from './runtime.js';
 
-const publicKey=z.string().max(2000).regex(/^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256) [A-Za-z0-9+/]+=*(?: [^\r\n]*)?$/);
+const publicKey=sftpPublicKey;
 const manifestSchema=z.object({
  images:z.array(z.object({id:z.uuid(),sizeMb:z.number().int().min(64).max(4096)})),
  containers:z.array(z.object({
@@ -44,6 +45,9 @@ try{
  }
  await ensureAdminMariaDb();
  const projectById=new Map((await db.select().from(projects)).map(project=>[project.id,project]));
+ const sftpIds=manifest.containers.filter(container=>container.type==='sftp').map(container=>container.id);
+ const sftpRows=sftpIds.length?await sql<{project_id:string;owner_id:string;state:string;applied_public_key:string|null;port:number|null}[]>`select project_id,owner_id,state,applied_public_key,port from project_sftp_configuration where project_id=any(${sftpIds}::uuid[])`:[];
+ const savedSftp=new Map(sftpRows.map(row=>[row.project_id,row]));
  const imageById=new Map(manifest.images.map(image=>[image.id,image.sizeMb]));
  const containerNames=new Set<string>();
  const appIds=new Set(manifest.containers.filter(container=>container.type==='app').map(container=>container.id));
@@ -59,7 +63,7 @@ try{
    if(!appIds.has(container.id)||!container.publicKey||!project.sftp_port||project.sftp_port>65535){
     throw new Error(`Incomplete SFTP configuration: ${container.id}`);
    }
-   return {type:'sftp' as const,project,publicKey:container.publicKey,state:container.state};
+   return {type:'sftp' as const,project,publicKey:restoredSftpKey(project,container.publicKey,savedSftp.get(project.id)),state:container.state};
   }
   z.enum(['static','php']).parse(project.runtime);
   return {type:'app' as const,project,packages:packages.parse(JSON.parse(project.packages)),state:container.state};
