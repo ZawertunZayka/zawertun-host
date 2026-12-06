@@ -22,6 +22,10 @@ jobs:
         env:
           ZAWERTUN_DISPOSABLE_DOCKER_TESTS: '1'
         run: bash scripts/test-runtime-writer.sh
+      - name: Real native SFTP provisioning, PostgreSQL policy and SSH rotation
+        env:
+          ZAWERTUN_DISPOSABLE_DOCKER_TESTS: '1'
+        run: bash scripts/test-native-sftp.sh
   rust-experiments:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -161,7 +165,7 @@ jobs:
     timeout-minutes: 10
     strategy:
       matrix:
-        fixture: [accountSecurity, microsoftAuth, schoolEmail, support, retiredMessenger, publicApi, net2ftpGate, projectCapacity, projectRequests]
+        fixture: [accountSecurity, microsoftAuth, schoolEmail, support, retiredMessenger, publicApi, net2ftpGate, projectCapacity, projectRequests, sftpConfiguration]
     services:
       postgres:
         image: postgres:17-alpine

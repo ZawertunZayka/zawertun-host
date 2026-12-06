@@ -1,5 +1,12 @@
 # Plan wydania ZSTI Host v1.0
 
+## Trwała konfiguracja native SFTP — 6 grudnia 2026
+
+Dodano prywatną tabelę desired/applied SFTP z generation fence, blokadami user→project→configuration i atomowym zapisem portu. Rzeczywisty workflow zapisuje zamiar przed Docker, sprawdza niezależnie zatwierdzony obraz/sieć oraz nie usuwa kontenera po niepewnym commit. Nie odtwarza zaufanej konfiguracji z Docker Env. Uzupełniono ograniczony broker o read-only ID obrazu i filtrowane parametry skonfigurowanej sieci SFTP. Ponowne sprawdzenie blokady konta przy finalizacji zapobiega zatwierdzeniu startu po cofnięciu uprawnień; operator restore pozostaje zapisanym osobno trybem tworzenia zatrzymanego kontenera.
+
+Lokalnie: backend162/162, broker23/23, TypeScript backend/frontend i bash syntax OK. Dodano rzeczywisty PostgreSQL concurrency fixture i disposable Docker/SSH test transferu, chroot, rotacji kluczy, zachowania plików/host key i stopped restore. Ich wynik CI jest jeszcze oczekiwany. Nie jest to pełny backup/restore ani test 300 witryn. Rust executable nadal read-only; trusted fleet collector i pełne quiescence/lease handoff pozostają blokadami. Nie zmieniano production.
+
+
 Next concrete executable dependency: persist independently approved resource/image/network metadata and validated SFTP configuration through real provisioning/deletion, then expose a bounded consistent SQLx inventory snapshot. Legacy adoption and old Node terminal/daemon drain remain explicit gates; do not activate from Docker metadata alone.
 
 ## Shared runtime writer protocol — 2026-12-06
