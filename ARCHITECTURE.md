@@ -1,5 +1,10 @@
 # Zawertun Engine — architektura i granice odbioru
 
+## Durable runtime commands — 2026-12-06
+
+DurableCommands consumes a recovered controller, derives its owner registry internally, and exposes CAS desired-state changes plus guarded wake/lease admissions. Up to32 owned command tasks, at most one per project; rejected concurrent commands have no persistence side effects. Admission fencing invalidates pre-existing queued wake epochs before CAS. Successful PostgreSQL persistence precedes local application; active manual-stop leases return Draining for the existing supervisor. An uncertain commit/application stays fenced and requires independent DB/runtime quiescence and full recovery.
+
+
 ## Runtime startup integration — 2026-12-04
 
 PreparedRuntime consumes a sealed VerifiedFleet once, derives the pinned Bollard targets, all PHP budget profiles, running companion reservations and recovery owner set together. The prepared object privately retains the writer lease and exposes only aggregate counts until recovery succeeds. PendingRecovery retains the separate session-quiescence activation gate. Scheduler failure classification distinguishes resource admission denial and pre-mutation busy from uncertain runtime failure.

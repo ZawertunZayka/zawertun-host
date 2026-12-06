@@ -1,5 +1,10 @@
 # Plan wydania ZSTI Host v1.0
 
+## Durable runtime commands — 2026-12-06
+
+Implemented durable manual command boundary and pre-CAS wake/lease fencing. Sole-writer executable, trusted deployment policy collector, gateway/session integration, full300-site/60-minute/restore acceptance remain open. No production activation.
+
+
 ## Runtime startup integration — 2026-12-04
 
 PreparedRuntime composition implemented and unit/integration tested. Next: independently trusted policy collector, production sole-writer handoff, durable command handling and gateway/session leases. The executable remains read-only. No300-site acceptance claim.

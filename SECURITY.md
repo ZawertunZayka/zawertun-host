@@ -1,5 +1,10 @@
 # Bezpieczeństwo ZSTI Host
 
+## Durable runtime commands — 2026-12-06
+
+Manual command actors still require independent backend authorization; these library methods grant no public access. DurableCommands must be the sole manual desired-state writer. PostgreSQL commits are never inferred from caller timeouts. Missing projects/intents, legacy drift, invalid source responses, DB ambiguity or failed application close project admissions. Old queued wakes are fenced before persistence; already accepted operations and live leases drain normally. Do not retain raw controller/manual-writer bypasses or reset uncertainty without independent DB/runtime quiescence.
+
+
 ## Runtime startup integration — 2026-12-04
 
 Composed startup prevents accidental omission of running companion reservations or mismatch of recovery targets and pinned Docker IDs. The writer lock must be acquired before fresh inventory and retained across preparation; cooperative locking cannot stop legacy writers or Docker restart policies. Stopped companions have no admission path in this controller. Classified ResourceDenied/Busy is valid only before privileged mutation; uncertain errors still keep lifecycle/resources conservative.

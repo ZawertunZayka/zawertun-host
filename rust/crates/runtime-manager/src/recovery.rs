@@ -100,6 +100,17 @@ impl<O: ContainerOperations, G: StartGuard> PendingRecovery<O, G> {
     pub fn activate_after_quiescence(self) -> RuntimeControl<O, G> {
         self.controller
     }
+
+    /// Same independently established quiescence requirement, but consume the
+    /// raw controller directly into the durable command/admission boundary.
+    /// The caller receives no clone with which to bypass its uncertainty latch.
+    pub async fn activate_commands_after_quiescence<S: crate::commands::DesiredStore>(
+        self,
+        store: S,
+        config: crate::commands::CommandConfig,
+    ) -> Result<crate::commands::DurableCommands<O, G, S>, crate::commands::CommandError> {
+        crate::commands::DurableCommands::new(self.controller, store, config).await
+    }
 }
 
 pub struct RecoveryPlan {

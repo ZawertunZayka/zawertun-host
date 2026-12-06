@@ -1,5 +1,12 @@
 # Historia zmian
 
+## Durable runtime commands — 2026-12-06
+
+- Add bounded PostgreSQL CAS/manual-command coordination, cancellation-safe owned work and per-project uncertainty latches.
+- Fence queued wake and fresh leases before persistence; retain active sessions and accepted runtime work.
+- Add10 concurrency/failure regressions and real PostgreSQL command/audit/recovery coverage.
+
+
 ## Runtime startup integration — 2026-12-04
 
 - Compose verified Docker fleet, complete companion resource accounting and staged durable-state recovery behind a private PreparedRuntime.

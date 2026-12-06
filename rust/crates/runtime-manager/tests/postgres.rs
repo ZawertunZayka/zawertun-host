@@ -6,6 +6,7 @@ use sqlx::{
 use std::time::Duration;
 use uuid::Uuid;
 use zawertun_runtime_inspector::{
+    commands::{Application, CommandConfig, CommandError},
     control::ControlError,
     intent::{PostgresStartGuard, StartGuard},
 };
@@ -156,7 +157,7 @@ async fn postgres_guard_rechecks_durable_stop_owner_lockout_and_database_failure
         guard.authorize_start(project, outsider).await,
         Err(ControlError::NotFound)
     );
-    let stopped = store
+    let mut stopped = store
         .set_desired(
             project,
             owner,
@@ -177,16 +178,88 @@ async fn postgres_guard_rechecks_durable_stop_owner_lockout_and_database_failure
         (pending.summary().projects, pending.summary().running),
         (1, 0)
     );
-    let recovered = pending.activate_after_quiescence(); // Fake lab has no surviving sessions.
+    // Fake lab has no surviving sessions. Activation returns only the guarded
+    // durable-command surface, not a bypassing raw controller clone.
+    let commands = pending
+        .activate_commands_after_quiescence(store.clone(), CommandConfig::default())
+        .await
+        .unwrap();
     assert_eq!(
-        recovered
+        commands.wake(owner, project, Duration::from_secs(1)).await,
+        Err(CommandError::Local(ControlError::Disabled))
+    );
+    assert_eq!(counters.mutations.load(Ordering::SeqCst), 0);
+    assert_eq!(counters.inspected.load(Ordering::SeqCst), 1);
+    // Real SQLx CAS and audit, composed with the recovered controller. The fake
+    // runtime is stopped: enabling only changes desired state, not Docker.
+    let audit_before: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_logs")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let enabled = commands
+        .set_desired(
+            owner,
+            owner,
+            project,
+            stopped.version,
+            Desired::Enabled,
+            Duration::from_secs(2),
+        )
+        .await
+        .unwrap();
+    assert_eq!(enabled.application, Application::Enabled);
+    assert_eq!(
+        commands
+            .set_desired(
+                owner,
+                owner,
+                project,
+                stopped.version,
+                Desired::ManualStopped,
+                Duration::from_secs(2)
+            )
+            .await,
+        Err(CommandError::Persistence(
+            zawertun_runtime_store::Error::StaleVersion
+        ))
+    );
+    let applied = commands
+        .set_desired(
+            owner,
+            owner,
+            project,
+            enabled.intent.version,
+            Desired::ManualStopped,
+            Duration::from_secs(2),
+        )
+        .await
+        .unwrap();
+    assert_eq!(applied.application, Application::Stopped);
+    stopped = applied.intent;
+    assert_eq!(store.load(project, owner).await.unwrap(), stopped);
+    let audit_after: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_logs")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        audit_after,
+        audit_before + 2,
+        "two committed changes and no audit for a rejected stale CAS"
+    );
+
+    assert_eq!(counters.mutations.load(Ordering::SeqCst), 0);
+    drop(commands);
+    let (_restart_directory, restarted, restart_counters) =
+        recover_pg(store.clone(), project, owner, false).await;
+    let restarted = restarted.unwrap().activate_after_quiescence();
+    assert_eq!(
+        restarted
             .start(owner, project, Duration::from_secs(1))
             .await,
         Err(ControlError::Disabled)
     );
-    assert_eq!(counters.mutations.load(Ordering::SeqCst), 0);
-    assert_eq!(counters.inspected.load(Ordering::SeqCst), 1);
-    drop(recovered);
+    assert_eq!(restart_counters.mutations.load(Ordering::SeqCst), 0);
+    drop(restarted);
     store
         .set_desired(project, owner, owner, stopped.version, Desired::Enabled)
         .await
