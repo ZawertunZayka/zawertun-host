@@ -37,3 +37,7 @@ Rollback removes the optional audit invocation or deploys the previous binary. N
 ## Named-volume metadata representation
 
 The real Docker fixture reports Mode=z for the private named key volume whose Bind mode was omitted. The AppArmor-only diagnostic recognizes this exact daemon representation only when both SELinux labels are empty, alongside all original source/name/local-driver/RW/propagation checks and exact Bind syntax. It never requests a relabel. Explicit :z Bind requests, SELinux profiles or nonempty labels, bind-mount z and other mode combinations remain rejected. See [Docker HostConfig option semantics](https://docs.docker.com/reference/api/engine/version/v1.57/schemas/HostConfig/). This compatibility does not extend the diagnostic to SELinux hosts.
+
+## Dynamic initial port is not adoption-ready
+
+Legacy first provisioning may request a dynamic HostPort and save only the assigned effective port. The audit requires both configured and effective bindings to match the private saved port, and intentionally rejects an unpinned request. Existing key-configuration workflow already reconstructs using the saved port; the disposable test uses that real workflow before positive audit. This is not an automatic production migration or repair. A controlled, independently reconciled reconstruction and quiescence remain necessary before writer handoff.

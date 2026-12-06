@@ -59,10 +59,10 @@ async function main(){
   const dependencies={docker,configurations,networkName:'zawertun-sftp',logConfig:{Type:'json-file',Config:{'max-size':'5m','max-file':'2'}}};
   phase='approved native SFTP provisioning';
   const first=await provisionNativeSftp({id:project,user_id:owner},publicKey1,{start:true},dependencies);
-  const [record]=await sql`select * from project_sftp_configuration where project_id=${project}`;
+  let [record]=await sql`select * from project_sftp_configuration where project_id=${project}`;
   assert.equal(record.state,'applied');assert.equal(record.desired_public_key,publicKey1);assert.equal(record.applied_public_key,publicKey1);assert.equal(record.expected_image_id,approved.Id);assert.equal(record.expected_network_id,approvedNetwork.Id);assert.equal(record.port,first.port);
   assert.equal((await sql`select sftp_port from projects where id=${project}`)[0].sftp_port,first.port);
-  const initialContainer=await raw.getContainer(record.container_id).inspect();assert.equal(initialContainer.Name,`/zh-sftp-${project}`);assert.equal(initialContainer.State.Running,true);assert.equal(initialContainer.HostConfig.ReadonlyRootfs,true);assert.equal(initialContainer.HostConfig.Memory,32*1024*1024);assert.equal(initialContainer.Config.Labels?.['zawertun.project'],project);
+  let initialContainer=await raw.getContainer(record.container_id).inspect();assert.equal(initialContainer.Name,`/zh-sftp-${project}`);assert.equal(initialContainer.State.Running,true);assert.equal(initialContainer.HostConfig.ReadonlyRootfs,true);assert.equal(initialContainer.HostConfig.Memory,32*1024*1024);assert.equal(initialContainer.Config.Labels?.['zawertun.project'],project);
   phase='real Rust executable rejects legacy restart policy';
   const auditBinary=required('ZH_NATIVE_RUST_AUDIT_BIN');assert.equal(auditBinary,path.resolve('rust/target/debug/zawertun-runtime-inspector'));
   const auditInfo=await lstat(auditBinary);assert.ok(auditInfo.isFile()&&!auditInfo.isSymbolicLink()&&(auditInfo.mode&0o111)!==0);
@@ -81,6 +81,11 @@ async function main(){
     if(!expectedError||result.code!==1||!String(result.stderr).includes(expectedError)){
      const category=String(result.stderr).match(/Profile\((?:Policy|Identity|State|Resources|Image|Isolation|Command|Mounts|Network|Restart|Logs)\)|UnsupportedNetwork|AccountState|NeedsRecovery|InvalidPolicy|Capacity|Database|Unstable|Reference|Unavailable|Volume|Network|Changed|Identity|Limit|Image|Environment/)?.[0]??'UNCLASSIFIED';
      console.error(`Rust native SFTP audit rejected category=${category}; raw output suppressed`);
+     if(category==='Profile(Network)'){
+      const bindings=initialContainer.HostConfig.PortBindings?.['2222/tcp'];
+      const networks=initialContainer.NetworkSettings.Networks??{};
+      console.error(`Owned fixture network checks=${JSON.stringify({networkModeMatches:initialContainer.HostConfig.NetworkMode==='zawertun-sftp',publishAllPorts:initialContainer.HostConfig.PublishAllPorts===true,linksCount:initialContainer.HostConfig.Links?.length??0,extraHostsCount:initialContainer.HostConfig.ExtraHosts?.length??0,networkCount:Object.keys(networks).length,networkIdMatches:networks['zawertun-sftp']?.NetworkID===approvedNetwork.Id,bindingCount:bindings?.length??0,loopbackBinding:bindings?.[0]?.HostIp==='127.0.0.1',bindingPinned:bindings?.[0]?.HostPort===String(first.port),dynamicBinding:['','0'].includes(bindings?.[0]?.HostPort??'other')})}; addresses/IDs suppressed`);
+     }
      if(category==='Profile(Mounts)'){
       const modes=(initialContainer.Mounts??[]).map(mount=>({type:['bind','volume'].includes(mount.Type??'')?mount.Type:'other',destination:['/keys','/srv/files'].includes(mount.Destination??'')?mount.Destination:'other',mode:['','rw','ro','z','rw,z','ro,z'].includes(mount.Mode??'other')?mount.Mode:'other',writable:mount.RW===true,propagation:['','rprivate','private'].includes(mount.Propagation??'other')?mount.Propagation:'other'}));
       console.error(`Owned fixture mount mode categories=${JSON.stringify(modes)}; sources suppressed`);
@@ -95,6 +100,21 @@ async function main(){
   // executable itself remains read-only and cannot normalize a legacy policy.
   phase='real Rust executable independent native SFTP policy verification';
   await raw.getContainer(record.container_id).update({RestartPolicy:{Name:'no'}});
+  const requestedPort=initialContainer.HostConfig.PortBindings?.['2222/tcp']?.[0]?.HostPort;
+  if(requestedPort===''||requestedPort==='0'){
+   phase='real Rust executable rejects dynamic SFTP binding';
+   await audit('Profile(Network)');
+   // The existing authorized workflow now has a saved port and recreates the
+   // fixture with that explicit binding. The read-only audit does not repair it.
+   phase='existing SFTP workflow reconstructs explicit saved-port binding';
+   const pinned=await provisionNativeSftp({id:project,user_id:owner},publicKey1,{start:true},dependencies);
+   assert.equal(pinned.port,first.port);
+   [record]=await sql`select * from project_sftp_configuration where project_id=${project}`;
+   initialContainer=await raw.getContainer(record.container_id).inspect();
+   assert.equal(initialContainer.HostConfig.PortBindings?.['2222/tcp']?.[0]?.HostPort,String(first.port));
+   await raw.getContainer(record.container_id).update({RestartPolicy:{Name:'no'}});
+  }
+  phase='real Rust executable verifies fixed native SFTP policy';
   await audit();
   phase='real Rust executable rejects persisted key drift';
   await sql`update project_sftp_configuration set desired_public_key=${publicKey2},applied_public_key=${publicKey2} where project_id=${project}`;
