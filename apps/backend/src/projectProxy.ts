@@ -17,5 +17,6 @@ export function projectProxySite(project:ProjectRoute,baseDomain:string):string|
 /** Authoritative source for generated routes, including direct PHP paths that
  * do not cross the backend per request. Never publish blocked-owner routes. */
 export async function routingProjects(sql:Sql):Promise<ProjectRoute[]>{
- return await sql<ProjectRoute[]>`select p.id,p.slug,p.runtime,p.execution_mode,p.status from projects p join users u on u.id=p.user_id where p.status in ('running','stopped') and not u.disabled and (not u.banned or (u.banned_until is not null and u.banned_until<=now()))`;
+ const rows=await sql<ProjectRoute[]>`select p.id,p.slug,p.runtime,p.execution_mode,p.status from projects p join users u on u.id=p.user_id where p.status in ('running','stopped') and not u.disabled and (not u.banned or (u.banned_until is not null and u.banned_until<=now()))`;
+ return Array.from(rows);
 }
