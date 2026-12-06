@@ -17,7 +17,6 @@ use std::{
     time::Duration,
 };
 use uuid::Uuid;
-use zawertun_project_lifecycle::LeaseKind;
 use zawertun_resource_policy::{reservations::Ledger, Policy};
 use zawertun_runtime_inspector::{
     budget::LinuxMetrics,
@@ -102,29 +101,110 @@ fn lab_directory(projects: &Path, project: Uuid) -> Result<File, String> {
 
 /// A bounded HTTP client for the lab's actual private Unix listener. Raw response
 /// contents are never returned in an error or logged. A timeout is not retried.
-async fn stop_over_socket(
-    path: PathBuf,
-    project: Uuid,
-    owner: Uuid,
-    version: Version,
-) -> Result<(), String> {
+struct ControlResponse {
+    status: u16,
+    body: serde_json::Value,
+}
+async fn control_request(
+    socket: PathBuf,
+    method: &'static str,
+    path: String,
+    body: Option<serde_json::Value>,
+) -> Result<ControlResponse, String> {
     tokio::task::spawn_blocking(move || {
         use std::{io::{Read, Write}, os::unix::net::UnixStream};
-        let mut stream = UnixStream::connect(path).map_err(|_| "disposable control socket unavailable")?;
+        let mut stream = UnixStream::connect(socket).map_err(|_| "disposable control socket unavailable")?;
         stream.set_read_timeout(Some(Duration::from_secs(20))).map_err(|_| "disposable control timeout configuration failed")?;
         stream.set_write_timeout(Some(Duration::from_secs(3))).map_err(|_| "disposable control timeout configuration failed")?;
-        let body = format!("{{\"actor\":\"{owner}\",\"epoch\":\"{}\",\"revision\":{}}}", version.epoch, version.revision);
-        let request = format!("POST /v1/projects/{project}/owners/{owner}/stop HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        let body = body.map(|body| body.to_string()).unwrap_or_default();
+        let request = format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
         stream.write_all(request.as_bytes()).map_err(|_| "disposable control write failed")?;
         let mut response = Vec::new();
         stream.take(8193).read_to_end(&mut response).map_err(|_| "disposable control outcome unconfirmed")?;
         if response.len() > 8192 { return Err("disposable control response limit exceeded".to_owned()); }
         let response = std::str::from_utf8(&response).map_err(|_| "invalid disposable control response")?;
         let (headers, body) = response.split_once("\r\n\r\n").ok_or("invalid disposable control response")?;
-        let expected = format!("{{\"epoch\":\"{}\",\"revision\":{},\"desired\":\"manual_stopped\",\"application\":\"draining\"}}", version.epoch, version.revision.checked_add(1).ok_or("disposable command revision exhausted")?);
-        if headers.lines().next() != Some("HTTP/1.1 200 OK") || body != expected { return Err("disposable control stop not confirmed".to_owned()); }
-        Ok(())
+        let mut status = headers.lines().next().ok_or("invalid disposable control response")?.split_whitespace();
+        if status.next() != Some("HTTP/1.1") { return Err("invalid disposable control response".to_owned()); }
+        let status = status.next().and_then(|code| code.parse::<u16>().ok()).filter(|code| (100..=599).contains(code)).ok_or("invalid disposable control response")?;
+        let body = if status == 204 && body.is_empty() { serde_json::Value::Null } else { serde_json::from_str(body).map_err(|_| "invalid disposable control JSON")? };
+        Ok(ControlResponse { status, body })
     }).await.map_err(|_| "disposable control client failed".to_owned())?
+}
+async fn stop_over_socket(
+    socket: PathBuf,
+    project: Uuid,
+    owner: Uuid,
+    version: Version,
+) -> Result<(), String> {
+    let body = serde_json::json!({"actor":owner,"epoch":version.epoch,"revision":version.revision});
+    let response = control_request(
+        socket,
+        "POST",
+        format!("/v1/projects/{project}/owners/{owner}/stop"),
+        Some(body),
+    )
+    .await?;
+    let expected = serde_json::json!({"epoch":version.epoch,"revision":version.revision.checked_add(1).ok_or("disposable command revision exhausted")?,"desired":"manual_stopped","application":"draining"});
+    if response.status != 200 || response.body != expected {
+        return Err("disposable control stop not confirmed".to_owned());
+    }
+    Ok(())
+}
+
+async fn begin_http_activity(socket: PathBuf, project: Uuid, owner: Uuid) -> Result<Uuid, String> {
+    let base = format!("/v1/projects/{project}/owners/{owner}/activity");
+    let reserved = control_request(
+        socket.clone(),
+        "POST",
+        format!("{base}/reserve"),
+        Some(serde_json::json!({"kind":"http"})),
+    )
+    .await?;
+    let token_text = reserved
+        .body
+        .get("token")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("disposable activity reservation invalid")?;
+    let token =
+        Uuid::parse_str(token_text).map_err(|_| "disposable activity reservation invalid")?;
+    if reserved.status != 201
+        || token.is_nil()
+        || token.to_string() != token_text
+        || reserved.body["state"] != "reserved"
+        || reserved.body["kind"] != "http"
+    {
+        return Err("disposable activity reservation not confirmed".into());
+    }
+    let mut response = control_request(
+        socket.clone(),
+        "POST",
+        format!("{base}/{token}/start"),
+        None,
+    )
+    .await?;
+    if response.status != 202 {
+        return Err("disposable activity start not accepted".into());
+    }
+    // The registry can spend up to 60 seconds retrying admission that is known
+    // to have made no mutation. Leave bounded room for Docker and the lease.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
+    loop {
+        if response.body["token"] != token.to_string() || response.body["kind"] != "http" {
+            return Err("disposable activity identity mismatch".into());
+        }
+        match response.body["state"].as_str() {
+            Some("active") => return Ok(token),
+            Some("starting") if tokio::time::Instant::now() < deadline => (),
+            // Neither failed outcomes nor unknown starts are blindly retried.
+            _ => return Err("disposable activity did not become active".into()),
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        response = control_request(socket.clone(), "GET", format!("{base}/{token}"), None).await?;
+        if response.status != 200 {
+            return Err("disposable activity status unavailable".into());
+        }
+    }
 }
 
 struct PrivateSocket {
@@ -412,22 +492,6 @@ pub async fn run(socket: &str) -> Result<(), String> {
     let mut supervisor = commands
         .idle_supervisor(SupervisorConfig::default())
         .map_err(|error| format!("disposable supervisor rejected: {error:?}"))?;
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
-    loop {
-        match commands.wake(owner, project, Duration::from_secs(10)).await {
-            Ok(()) => break,
-            Err(CommandError::Local(ControlError::ResourceDenied | ControlError::Busy))
-                if tokio::time::Instant::now() < deadline =>
-            {
-                tokio::time::sleep(Duration::from_secs(1)).await
-            }
-            Err(error) => return Err(format!("disposable wake rejected: {error:?}")),
-        }
-    }
-    let lease = commands
-        .acquire(owner, project, LeaseKind::Http)
-        .await
-        .map_err(|error| format!("disposable lease rejected: {error:?}"))?;
     // Exercise the real transport and SO_PEERCRED adapter, rather than calling
     // the coordinator directly for the manual command. The directory is 0700;
     // permission 0600 is installed before accepting any connection.
@@ -458,7 +522,85 @@ pub async fn run(socket: &str) -> Result<(), String> {
         })
         .await
     });
-    let response = stop_over_socket(control_path, project, owner, records[0].intent.version).await;
+    let exercise = async {
+        let token = begin_http_activity(control_path.clone(), project, owner).await?;
+        stop_over_socket(
+            control_path.clone(),
+            project,
+            owner,
+            records[0].intent.version,
+        )
+        .await?;
+        let stopped = store
+            .load(project, owner)
+            .await
+            .map_err(|_| "disposable stopped intent unavailable")?;
+        if stopped.desired != Desired::ManualStopped
+            || stopped.version.epoch != records[0].intent.version.epoch
+            || stopped.version.revision
+                != records[0]
+                    .intent
+                    .version
+                    .revision
+                    .checked_add(1)
+                    .ok_or("disposable command revision exhausted")?
+            || docker
+                .inspect_container(&container_id, None)
+                .await
+                .map_err(|_| "disposable active inspection failed")?
+                .state
+                .and_then(|s| s.running)
+                != Some(true)
+        {
+            return Err("disposable active lease did not protect running PHP".into());
+        }
+        let active = supervisor.sweep().await;
+        if active.stopped != 0 || active.failed != 0 || active.timed_out != 0 {
+            return Err("disposable supervisor violated active lease".into());
+        }
+        let completed = control_request(
+            control_path.clone(),
+            "POST",
+            format!("/v1/projects/{project}/owners/{owner}/activity/{token}/complete"),
+            None,
+        )
+        .await?;
+        if completed.status != 204 || completed.body != serde_json::Value::Null {
+            return Err("disposable activity completion not confirmed".into());
+        }
+        let drained = supervisor.sweep().await;
+        if drained.stopped != 1
+            || drained.manual_stopped != 1
+            || drained.failed != 0
+            || drained.timed_out != 0
+        {
+            return Err("disposable manual drain failed".into());
+        }
+        if commands.wake(owner, project, Duration::from_secs(3)).await
+            != Err(CommandError::Local(ControlError::Disabled))
+        {
+            return Err("disposable manual stop unexpectedly allowed wake".into());
+        }
+        if docker
+            .inspect_container(&container_id, None)
+            .await
+            .map_err(|_| "disposable stopped inspection failed")?
+            .state
+            .and_then(|s| s.running)
+            != Some(false)
+        {
+            return Err("disposable runtime did not confirm PHP stop".into());
+        }
+        let saved = store
+            .load(project, owner)
+            .await
+            .map_err(|_| "disposable final intent unavailable")?;
+        if saved != stopped || saved.desired != Desired::ManualStopped {
+            return Err("disposable durable stop not confirmed".into());
+        }
+        Ok::<(), String>(())
+    }
+    .await;
     let _ = shutdown.send(());
     tokio::time::timeout(Duration::from_secs(20), server)
         .await
@@ -466,65 +608,7 @@ pub async fn run(socket: &str) -> Result<(), String> {
         .map_err(|_| "disposable control server failed")?
         .map_err(|_| "disposable control server failed")?;
     drop(control_socket);
-    response?;
-    let stopped = store
-        .load(project, owner)
-        .await
-        .map_err(|_| "disposable stopped intent unavailable")?;
-    if stopped.desired != Desired::ManualStopped
-        || stopped.version.epoch != records[0].intent.version.epoch
-        || stopped.version.revision
-            != records[0]
-                .intent
-                .version
-                .revision
-                .checked_add(1)
-                .ok_or("disposable command revision exhausted")?
-        || docker
-            .inspect_container(&container_id, None)
-            .await
-            .map_err(|_| "disposable active inspection failed")?
-            .state
-            .and_then(|s| s.running)
-            != Some(true)
-    {
-        return Err("disposable active lease did not protect running PHP".into());
-    }
-    let active = supervisor.sweep().await;
-    if active.stopped != 0 || active.failed != 0 || active.timed_out != 0 {
-        return Err("disposable supervisor violated active lease".into());
-    }
-    drop(lease);
-    let drained = supervisor.sweep().await;
-    if drained.stopped != 1
-        || drained.manual_stopped != 1
-        || drained.failed != 0
-        || drained.timed_out != 0
-    {
-        return Err("disposable manual drain failed".into());
-    }
-    if commands.wake(owner, project, Duration::from_secs(3)).await
-        != Err(CommandError::Local(ControlError::Disabled))
-    {
-        return Err("disposable manual stop unexpectedly allowed wake".into());
-    }
-    if docker
-        .inspect_container(&container_id, None)
-        .await
-        .map_err(|_| "disposable stopped inspection failed")?
-        .state
-        .and_then(|s| s.running)
-        != Some(false)
-    {
-        return Err("disposable runtime did not confirm PHP stop".into());
-    }
-    let saved = store
-        .load(project, owner)
-        .await
-        .map_err(|_| "disposable final intent unavailable")?;
-    if saved != stopped || saved.desired != Desired::ManualStopped {
-        return Err("disposable durable stop not confirmed".into());
-    }
+    exercise?;
     drop(supervisor);
     drop(commands);
     let _ = tokio::time::timeout(Duration::from_secs(3), pool.close()).await;
