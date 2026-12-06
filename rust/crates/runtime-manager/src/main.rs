@@ -1,4 +1,4 @@
-//! Experimental Unix socket only; read-only project inspection, not runtime broker.
+//! Experimental private inspection/audits; Docker mutations only in the guarded disposable CI exercise.
 use bollard::{Docker, API_DEFAULT_VERSION};
 use std::{
     env,

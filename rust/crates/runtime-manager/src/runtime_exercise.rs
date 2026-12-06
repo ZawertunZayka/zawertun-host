@@ -11,7 +11,7 @@ use std::{
     collections::BTreeMap,
     env,
     fs::{File, OpenOptions},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     str::FromStr,
     time::Duration,
@@ -21,7 +21,7 @@ use zawertun_project_lifecycle::LeaseKind;
 use zawertun_resource_policy::{reservations::Ledger, Policy};
 use zawertun_runtime_inspector::{
     budget::LinuxMetrics,
-    commands::{Application, CommandConfig, CommandError},
+    commands::{CommandConfig, CommandError},
     control::ControlError,
     discovery::{discover, DiscoveryConfig, DockerInventoryReader},
     fleet_profile::{verify_fleet, TrustedProject},
@@ -29,11 +29,12 @@ use zawertun_runtime_inspector::{
     inventory::ResourceCeilings,
     php_audit::{parse_network_pins, unchanged_php_inventory, verify_php_snapshot, PhpAuditConfig},
     php_profile::{LsmExpectation, PhpPolicy},
+    runtime_api::{self, UnixPeer},
     startup::{PreparedRuntime, StartupConfig},
     supervisor::SupervisorConfig,
     writer_lock::WriterLock,
 };
-use zawertun_runtime_store::{php::PhpSnapshotStore, Desired, IntentStore};
+use zawertun_runtime_store::{php::PhpSnapshotStore, Desired, IntentStore, Version};
 use zawertun_scheduler::Scheduler;
 
 fn private(name: &str) -> Result<String, String> {
@@ -97,6 +98,48 @@ fn lab_directory(projects: &Path, project: Uuid) -> Result<File, String> {
         return Err("invalid disposable runtime marker".into());
     }
     Ok(directory)
+}
+
+/// A bounded HTTP client for the lab's actual private Unix listener. Raw response
+/// contents are never returned in an error or logged. A timeout is not retried.
+async fn stop_over_socket(
+    path: PathBuf,
+    project: Uuid,
+    owner: Uuid,
+    version: Version,
+) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        use std::{io::{Read, Write}, os::unix::net::UnixStream};
+        let mut stream = UnixStream::connect(path).map_err(|_| "disposable control socket unavailable")?;
+        stream.set_read_timeout(Some(Duration::from_secs(20))).map_err(|_| "disposable control timeout configuration failed")?;
+        stream.set_write_timeout(Some(Duration::from_secs(3))).map_err(|_| "disposable control timeout configuration failed")?;
+        let body = format!("{{\"actor\":\"{owner}\",\"epoch\":\"{}\",\"revision\":{}}}", version.epoch, version.revision);
+        let request = format!("POST /v1/projects/{project}/owners/{owner}/stop HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        stream.write_all(request.as_bytes()).map_err(|_| "disposable control write failed")?;
+        let mut response = Vec::new();
+        stream.take(8193).read_to_end(&mut response).map_err(|_| "disposable control outcome unconfirmed")?;
+        if response.len() > 8192 { return Err("disposable control response limit exceeded".to_owned()); }
+        let response = std::str::from_utf8(&response).map_err(|_| "invalid disposable control response")?;
+        let (headers, body) = response.split_once("\r\n\r\n").ok_or("invalid disposable control response")?;
+        let expected = format!("{{\"epoch\":\"{}\",\"revision\":{},\"desired\":\"manual_stopped\",\"application\":\"draining\"}}", version.epoch, version.revision.checked_add(1).ok_or("disposable command revision exhausted")?);
+        if headers.lines().next() != Some("HTTP/1.1 200 OK") || body != expected { return Err("disposable control stop not confirmed".to_owned()); }
+        Ok(())
+    }).await.map_err(|_| "disposable control client failed".to_owned())?
+}
+
+struct PrivateSocket {
+    path: PathBuf,
+    dev: u64,
+    ino: u64,
+}
+impl Drop for PrivateSocket {
+    fn drop(&mut self) {
+        if let Ok(now) = std::fs::symlink_metadata(&self.path) {
+            if now.file_type().is_socket() && now.dev() == self.dev && now.ino() == self.ino {
+                let _ = std::fs::remove_file(&self.path);
+            }
+        }
+    }
 }
 
 pub async fn run(socket: &str) -> Result<(), String> {
@@ -385,18 +428,58 @@ pub async fn run(socket: &str) -> Result<(), String> {
         .acquire(owner, project, LeaseKind::Http)
         .await
         .map_err(|error| format!("disposable lease rejected: {error:?}"))?;
-    let stopped = commands
-        .set_desired(
-            owner,
-            owner,
-            project,
-            records[0].intent.version,
-            Desired::ManualStopped,
-            Duration::from_secs(30),
+    // Exercise the real transport and SO_PEERCRED adapter, rather than calling
+    // the coordinator directly for the manual command. The directory is 0700;
+    // permission 0600 is installed before accepting any connection.
+    let control_path = projects
+        .parent()
+        .ok_or("invalid disposable runtime root")?
+        .join("control.sock");
+    let listener = tokio::net::UnixListener::bind(&control_path)
+        .map_err(|_| "disposable control bind failed")?;
+    std::fs::set_permissions(&control_path, std::fs::Permissions::from_mode(0o600))
+        .map_err(|_| "disposable control permissions failed")?;
+    let original = std::fs::symlink_metadata(&control_path)
+        .map_err(|_| "disposable control identity unavailable")?;
+    let control_socket = PrivateSocket {
+        path: control_path.clone(),
+        dev: original.dev(),
+        ino: original.ino(),
+    };
+    let (shutdown, shutdown_requested) = tokio::sync::oneshot::channel::<()>();
+    let app = runtime_api::router(commands.clone(), unsafe { libc::geteuid() });
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<UnixPeer>(),
         )
+        .with_graceful_shutdown(async {
+            let _ = shutdown_requested.await;
+        })
         .await
-        .map_err(|error| format!("disposable stop command rejected: {error:?}"))?;
-    if stopped.application != Application::Draining
+    });
+    let response = stop_over_socket(control_path, project, owner, records[0].intent.version).await;
+    let _ = shutdown.send(());
+    tokio::time::timeout(Duration::from_secs(20), server)
+        .await
+        .map_err(|_| "disposable control shutdown unconfirmed")?
+        .map_err(|_| "disposable control server failed")?
+        .map_err(|_| "disposable control server failed")?;
+    drop(control_socket);
+    response?;
+    let stopped = store
+        .load(project, owner)
+        .await
+        .map_err(|_| "disposable stopped intent unavailable")?;
+    if stopped.desired != Desired::ManualStopped
+        || stopped.version.epoch != records[0].intent.version.epoch
+        || stopped.version.revision
+            != records[0]
+                .intent
+                .version
+                .revision
+                .checked_add(1)
+                .ok_or("disposable command revision exhausted")?
         || docker
             .inspect_container(&container_id, None)
             .await
@@ -439,7 +522,7 @@ pub async fn run(socket: &str) -> Result<(), String> {
         .load(project, owner)
         .await
         .map_err(|_| "disposable final intent unavailable")?;
-    if saved != stopped.intent || saved.desired != Desired::ManualStopped {
+    if saved != stopped || saved.desired != Desired::ManualStopped {
         return Err("disposable durable stop not confirmed".into());
     }
     drop(supervisor);
