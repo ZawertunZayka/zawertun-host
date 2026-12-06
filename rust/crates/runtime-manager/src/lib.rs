@@ -147,3 +147,5 @@ fn canonical_uuid(value: &str) -> Option<Uuid> {
     let id = Uuid::parse_str(value).ok()?;
     (id.to_string() == value).then_some(id)
 }
+
+pub mod trusted_fleet;
