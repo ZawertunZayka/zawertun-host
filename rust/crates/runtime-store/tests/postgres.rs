@@ -48,7 +48,7 @@ async fn desired_state_is_atomic_and_refuses_legacy_drift() {
         .connect_with(options)
         .await
         .unwrap();
-    sqlx::raw_sql("CREATE TABLE users(id uuid PRIMARY KEY, disabled boolean NOT NULL DEFAULT false, banned boolean NOT NULL DEFAULT false, banned_until timestamptz); CREATE TABLE projects(id uuid PRIMARY KEY, user_id uuid NOT NULL REFERENCES users(id), runtime text NOT NULL, execution_mode text NOT NULL, status text NOT NULL); CREATE TABLE audit_logs(id uuid PRIMARY KEY, user_id uuid REFERENCES users(id), action text NOT NULL);")
+    sqlx::raw_sql("CREATE TABLE users(id uuid PRIMARY KEY, disabled boolean NOT NULL DEFAULT false, banned boolean NOT NULL DEFAULT false, banned_until timestamptz); CREATE TABLE projects(id uuid PRIMARY KEY, user_id uuid NOT NULL REFERENCES users(id), runtime text NOT NULL, execution_mode text NOT NULL, status text NOT NULL, slug text NOT NULL DEFAULT 'fixture-php', container_id text DEFAULT repeat('a',64), memory_mb integer NOT NULL DEFAULT 128, storage_mb integer NOT NULL DEFAULT 500); CREATE TABLE audit_logs(id uuid PRIMARY KEY, user_id uuid REFERENCES users(id), action text NOT NULL);")
         .execute(&pool).await.unwrap();
     sqlx::raw_sql(include_str!("../migrations/001_create_intents.sql"))
         .execute(&pool)
@@ -68,9 +68,25 @@ async fn desired_state_is_atomic_and_refuses_legacy_drift() {
     let store = IntentStore::new(pool.clone());
     assert_eq!(store.load(project, owner).await, Err(Error::NeedsBootstrap));
     assert_eq!(store.load(project, outsider).await, Err(Error::NotFound));
+    let php = zawertun_runtime_store::php::PhpSnapshotStore::new(pool.clone());
+    assert_eq!(
+        php.snapshot(300).await,
+        Err(zawertun_runtime_store::php::PhpSnapshotError::NeedsBootstrap)
+    );
     let initial = store.bootstrap(project, owner).await.unwrap();
     assert_eq!(initial.desired, Desired::Enabled);
     assert!(initial.eligible);
+    let snapshot = php.snapshot(300).await.unwrap();
+    assert_eq!(snapshot.len(), 1);
+    assert_eq!(snapshot[0].intent, initial);
+    assert_eq!(snapshot[0].memory_mib, 128);
+    assert_eq!(snapshot[0].storage_mib, 500);
+    assert_eq!(format!("{:?}", snapshot[0]), "PhpRecord(<redacted>)");
+    php.revalidate(&snapshot, 300).await.unwrap();
+    assert_eq!(
+        php.snapshot(0).await,
+        Err(zawertun_runtime_store::php::PhpSnapshotError::InvalidLimit)
+    );
     assert_eq!(
         store.bootstrap(project, owner).await,
         Err(Error::StaleVersion)
@@ -86,6 +102,59 @@ async fn desired_state_is_atomic_and_refuses_legacy_drift() {
         .await
         .unwrap();
     assert_eq!(stopped.version.revision, initial.version.revision + 1);
+    assert_eq!(
+        php.revalidate(&snapshot, 300).await,
+        Err(zawertun_runtime_store::php::PhpSnapshotError::Changed)
+    );
+    assert_eq!(php.snapshot(300).await.unwrap()[0].intent, stopped);
+    // Snapshot metadata never silently drops blocked or corrupt records.
+    sqlx::query("UPDATE users SET disabled=true WHERE id=$1")
+        .bind(owner)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(!php.snapshot(300).await.unwrap()[0].intent.eligible);
+    sqlx::query("UPDATE users SET disabled=false WHERE id=$1")
+        .bind(owner)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE projects SET memory_mb=0 WHERE id=$1")
+        .bind(project)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        php.snapshot(300).await,
+        Err(zawertun_runtime_store::php::PhpSnapshotError::InvalidPolicy)
+    );
+    sqlx::query("UPDATE projects SET memory_mb=128,container_id='short' WHERE id=$1")
+        .bind(project)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        php.snapshot(300).await,
+        Err(zawertun_runtime_store::php::PhpSnapshotError::InvalidPolicy)
+    );
+    sqlx::query(
+        "UPDATE projects SET container_id=repeat('a',64),execution_mode='static' WHERE id=$1",
+    )
+    .bind(project)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        php.snapshot(300).await,
+        Err(zawertun_runtime_store::php::PhpSnapshotError::NeedsRecovery)
+    );
+    sqlx::query("UPDATE projects SET execution_mode='docker' WHERE id=$1")
+        .bind(project)
+        .execute(&pool)
+        .await
+        .unwrap();
+    php.snapshot(300).await.unwrap();
+
     assert_eq!(
         store
             .set_desired(project, owner, owner, initial.version, Desired::Enabled)
