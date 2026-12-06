@@ -4,6 +4,8 @@
 //! Its caller must independently authorize the actor and owner, stop all
 //! legacy writers before bootstrap, and coordinate actual Docker operations.
 //! A legacy writer can bypass these checks; detected drift is a closed error.
+pub mod sftp;
+
 use sqlx::{postgres::PgRow, PgPool, Postgres, Row, Transaction};
 use uuid::Uuid;
 
