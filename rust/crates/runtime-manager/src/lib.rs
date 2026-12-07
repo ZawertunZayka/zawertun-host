@@ -5,6 +5,7 @@
 //! provide the owner's independently verified UUID. Docker state is advisory;
 //! it must not be used by itself as authorization or a resource reservation.
 mod activity;
+pub mod approved_intent;
 pub mod budget;
 pub mod commands;
 pub mod companion_profile;

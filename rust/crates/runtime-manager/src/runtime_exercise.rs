@@ -17,14 +17,16 @@ use std::{
 use uuid::Uuid;
 use zawertun_resource_policy::{reservations::Ledger, Policy};
 use zawertun_runtime_inspector::{
+    approved_intent::ApprovedPhpStartGuard,
     budget::LinuxMetrics,
     commands::{CommandConfig, CommandError},
     control::ControlError,
     discovery::{discover, DiscoveryConfig, DockerInventoryReader},
     docker_transport::connect_with_pinned_api,
-    intent::IntentGuard,
     native_audit::{unchanged_native_inventory, NativeAuditConfig},
-    php_audit::{parse_network_pins, unchanged_php_inventory, PhpAuditConfig},
+    php_audit::{
+        parse_network_pins, unchanged_php_inventory, verify_approved_php_snapshot, PhpAuditConfig,
+    },
     runtime_api::{self, UnixPeer},
     startup::{PreparedRuntime, StartupConfig},
     supervisor::SupervisorConfig,
@@ -319,10 +321,14 @@ pub async fn run(socket: &str) -> Result<(), String> {
     .map_err(|_| "disposable database connection timed out")?
     .map_err(|_| "disposable database unavailable")?;
     let snapshots = PhpSnapshotStore::new(pool.clone());
-    let records = snapshots
-        .snapshot(1)
+    let approved_records = snapshots
+        .approved_snapshot(1)
         .await
-        .map_err(|error| format!("disposable PHP snapshot rejected: {error:?}"))?;
+        .map_err(|error| format!("disposable approved PHP snapshot rejected: {error:?}"))?;
+    let records: Vec<_> = approved_records
+        .iter()
+        .map(|record| record.project.clone())
+        .collect();
     let native_snapshots = SftpSnapshotStore::new(pool.clone());
     let native_records = native_snapshots
         .snapshot(300)
@@ -499,6 +505,8 @@ pub async fn run(socket: &str) -> Result<(), String> {
     {
         return Err("disposable native SFTP key volume ownership mismatch".into());
     }
+    verify_approved_php_snapshot(&first, &approved_records, &image, &audit)
+        .map_err(|error| format!("disposable approved PHP audit rejected: {error:?}"))?;
     let first_fleet = collect_trusted_fleet(
         &first,
         &records,
@@ -518,6 +526,8 @@ pub async fn run(socket: &str) -> Result<(), String> {
     let second = discover(&reader, DiscoveryConfig::default())
         .await
         .map_err(|error| format!("disposable rediscovery rejected: {error:?}"))?;
+    verify_approved_php_snapshot(&second, &approved_records, &image, &audit)
+        .map_err(|error| format!("disposable approved PHP re-audit rejected: {error:?}"))?;
     let fleet = collect_trusted_fleet(
         &second,
         &records,
@@ -563,7 +573,7 @@ pub async fn run(socket: &str) -> Result<(), String> {
     unchanged_native_inventory(&first, &second, &native_records)
         .map_err(|_| "disposable native SFTP inventory changed")?;
     snapshots
-        .revalidate(&records, 1)
+        .revalidate_approved(&approved_records, 1)
         .await
         .map_err(|error| format!("disposable database changed: {error:?}"))?;
     native_snapshots
@@ -604,8 +614,13 @@ pub async fn run(socket: &str) -> Result<(), String> {
         return Err("disposable prepared fleet did not retain stopped native SFTP".into());
     }
     let store = IntentStore::new(pool.clone());
-    let guard = IntentGuard::new(store.clone(), 2, Duration::from_secs(3))
-        .ok_or("invalid disposable start guard")?;
+    let guard = ApprovedPhpStartGuard::new(
+        snapshots.clone(),
+        approved_records,
+        2,
+        Duration::from_secs(3),
+    )
+    .ok_or("invalid disposable start guard")?;
     let pending = prepared
         .recover(
             Scheduler::new(1, 8, Duration::from_secs(5)).ok_or("invalid disposable scheduler")?,
