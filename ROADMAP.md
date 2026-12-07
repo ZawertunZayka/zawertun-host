@@ -1,5 +1,18 @@
 # Plan wydania ZSTI Host v1.0
 
+## Najbliższe zależności — 7 grudnia 2026
+
+1. Potwierdzić realny mixed-fleet CI po poprawce faktycznej wersji Docker API.
+2. Połączyć prywatną generacyjną konfigurację PHP z Rust snapshot/verification; bez automatycznego zaufania legacy kontenerom.
+3. Zakończyć ciągły service lifecycle, wyłączność writera i konsumowanie activity leases przez gateway/SFTP/terminal.
+4. Zbudować niezależny recovery dla pending/uncertain, sprawdzić backup/restore/rollback nowych metadanych.
+5. Końcowy pełnostosowy test 300 witryn, HDD, 60 minut i soak; obecne CI nie potwierdza tej pojemności.
+
+
+## Połączenie aktywności — 6 grudnia 2026
+
+Zrealizowano prywatny protokół aktywności i jego użycie w realnym executable lab. Do wykonania pozostają rzeczywiści consumers: gateway HTTP, SFTP, terminal i file/build/background; zapis/odtworzenie utraconych activity identities oraz pełny production service lifecycle/handoff. Długie capacity/soak/HDD testy nadal odłożone do końcowego odbioru.
+
 ## Runtime integration — 6 grudnia 2026
 
 Połączono istniejące komponenty w rzeczywistym, restricted CI executable oraz dodano prywatny API enable/stop. Kolejne zależności production: pełna niezależna polityka companions/net2ftp i wszystkich obrazów, bezpieczne dynamiczne odświeżanie inventory, ciągły service lifecycle, protokół leases HTTP/SFTP/terminal/background oraz autoryzowane backend integration. Sprawdzenie pojedynczego disposable PHP nie zamyka żadnego z tych remaining gates.

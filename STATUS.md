@@ -1,5 +1,20 @@
 # Bieżący stan ZSTI Host
 
+## Aktualizacja — 7 grudnia 2026
+
+Etap 3–4: Runtime Manager i bezpieczne przekazanie zarządzania. CI dla `aa928ca` (47705553458/47705556790) oraz `0710e1a` (47705827378/47705832664) przeszedł wszystkie 18 zadań, w tym rzeczywisty executable PostgreSQL + PHP + prywatny Unix API. Następna próba z rzeczywistym zatrzymanym SFTP ujawniła niezgodność wersji Docker API; poprawka `b575b58` jawnie przypina wersję w rzeczywistych żądaniach Bollard. Nowy mixed-fleet CI nadal wymaga potwierdzenia. Historyczne wyniki poniżej odnoszą się do wskazanych rewizji, nie do bieżącego HEAD.
+
+Rzeczywiste provisioning backendu zapisuje teraz prywatną, generacyjną konfigurację runtime, używa zatwierdzonego immutable image ID i weryfikuje tożsamość usuwanego kontenera przy przebudowie. Niepewne mutacje i tworzenie po restarcie nie uruchamiają automatycznego kasowania danych. Publikacja sprawdza ponownie właściciela, uprawnienie konta i stan projektu w transakcji. UI zachowuje polskie stany przejściowe i blokuje niebezpieczne ponowienie Start/Restart.
+
+Otwarte zależności: odczyt nowej prywatnej polityki PHP przez Rust, ciągły lifecycle/handoff writera, rzeczywiste leases gateway/SFTP/terminal, recovery niepewnych operacji, pełny restore/rollback i końcowe testy obciążenia. Produkcyjny serwer pozostał bez zmian; nie potwierdzono pojemności 300 witryn.
+
+
+## Zdalna aktywność i poprawki realnego CI — 6 grudnia 2026
+
+Dodano do prywatnego Runtime API bounded Reserve/Start/Status/Complete dla HTTP/SFTP/terminal/background. Rejestr jest własnością coordinatora oraz supervisora: disconnect, utrata ACK, zamknięcie routera i upływ czasu nie zwalniają aktywnej ochrony. Tylko jawne potwierdzenie backendu kończy Active; Reserved ma60s TTL, limit256global/16project. Kolejne Start tego samego tokena nie powtarza wake. Świeże admission odrzuca zablokowany/ręcznie zatrzymany projekt przed rezerwacją. Executable wykonuje cały protokół przez rzeczywisty Unix socket; produkcyjni consumers pozostają niepodłączeni.
+
+Realny CI wykrył i naprawiono dwa problemy: entrypoint PostgreSQL wymaga domyślnego Unix socket podczas init, oraz pięciosekundowy timeout Bollard był krótszy od dziesięciosekundowego stop. Zachowano networknone/noTCP i wymagane sprawdzenia; mutacje używają20s transport/deadline, jawnego SIGTERM i10sgrace, inspect ma własne5s. Nowe focused activity4tests i dodatkowe admission/transport regression passed lokalnie. Ostateczny zintegrowany wynik CI pozostaje w toku; raport docs/test-results/runtime-executable-2026-12-06.md.
+
 ## Rzeczywista kompozycja Runtime Manager — 6 grudnia 2026
 
 Połączono w istniejącym executable realne SQLx intents, pełne VerifiedFleet, shared WriterLock, LinuxMetrics/ledger, Scheduler, recovery, DurableCommands i supervisor w trybie ściśle ograniczonym do disposable CI. Scenariusz wykonuje rzeczywiste wake i manual drain chroniony aktywnym HTTP lease, a następnie potwierdza stop i odmowę auto-wake. Dodano prywatny API enable/stop z kernel Unix peer credentials, CAS i bounded admission; rzeczywisty executable używa tego Unix HTTP transportu dla manual stop;  nie wystawiono wake bez protokołu leases. Lokalne focused tests API6/6 i CLI refusal2/2 passed; rzeczywisty nowy scenariusz Docker+PG oczekuje wyniku CI. CI47703400152 i47703405543 dla wcześniejszego2f46a00 zakończone success. Production writer pozostaje wyłączony. Szczegóły: docs/RUNTIME_EXECUTABLE.md.

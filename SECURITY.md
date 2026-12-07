@@ -1,5 +1,16 @@
 # Bezpieczeństwo ZSTI Host
 
+## Runtime provisioning i rollback — 7 grudnia 2026
+
+Niepewny wynik Docker/commit nie jest dowodem braku kontenera. Pending/uncertain oraz przerwane tworzenie wymagają niezależnej kontroli rzeczywistego stanu przed retry/cleanup. Nie uruchamiać starszego backendu z automatycznym startup cleanup, dopóki takie projekty nie zostały bezpiecznie uzgodnione. Zachować nowe tabele podczas rollback; nie kasować zapisów ani danych, aby ominąć blokadę. Wymagane: quiescence jedynego writera, zweryfikowany backup, kontrola stanu i test odtworzenia na staging.
+
+Obraz przypinany jest do osobno zatwierdzonego ID; broker ponownie sprawdza tag w serializowanej bramce mutacji. Docker API jest negocjowane w ograniczonym zakresie i jawnie przypinane na przewodzie. Nie jest to dowód gotowości hosta ani zgoda na produkcyjny cutover.
+
+
+## Utrata połączenia nie kończy aktywności — 6 grudnia 2026
+
+Activity Book jest własnością coordinatora i supervisora. Start jest atomowy względem równoległego Complete/expiry, a przyjęte zadanie przeżywa anulowanie HTTP. Tylko unused Reserved może wygasnąć; Active/Starting/ambiguous Failed pozostają do potwierdzonego zakończenia lub niezależnego recovery. Prywatny klient musi utrzymywać operację aż do końca upstream także po rozłączeniu użytkownika. Token nie jest autoryzacją: każda ścieżka nadal wymaga kernel peer UID i zgodności project/owner. Brak trwałego client-side recovery tokenów oznacza fail-closed utrzymanie aktywności po crash backendu, nie gotową automatyczną obsługę utraconych sesji.
+
 ## Granica prywatnego Runtime API — 6 grudnia 2026
 
 Private desired-state API wymaga kernel SO_PEERCRED UID z rzeczywistego Unix listenera; bez wymaganej informacji połączenia odmawia obsługi. Nie ufa nagłówkom UID. Backend nadal autoryzuje actor/project/owner przez istniejące Entra/session/permissions, a Rust coordinator sprawdza odzyskane owner registry oraz trwałą wersję CAS. Brak wake endpoint chroni przed przedwczesnym zwalnianiem zdalnych leases. CI executable writer dopuszcza wyłącznie jawnie przypięty, oznaczony i początkowo zatrzymany disposable PHP fixture oraz lokalny socket nazwanej testowej bazy. Nie jest to flaga zezwalająca na production handoff.

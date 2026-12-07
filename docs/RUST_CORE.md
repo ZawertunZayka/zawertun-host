@@ -1,5 +1,16 @@
 # Rust core — etap eksperymentalny
 
+## Stan integracji — 7 grudnia 2026
+
+Executable PHP + PostgreSQL + Unix activity przeszedł realny CI dla aa928ca i0710e1a. Collector obejmuje również natywną politykę SFTP; nowy scenariusz jednego PHP i jednego zatrzymanego SFTP oczekuje potwierdzenia po naprawie wersji API. Nie uruchamia ani nie zatrzymuje automatycznie companion SFTP. `b575b58` negocjuje wspierane Docker API 1.44–1.53 i przypina rzeczywiste URI; pięć focused testów transportu przeszło lokalnie.
+
+Backend zapisuje już prywatną, trwałą politykę runtime oraz bezpiecznie zachowuje niepewne provisioning. Połączenie tej polityki z Rust snapshot, produkcyjny lifecycle i migracja konsumentów leases pozostają otwarte. Poniższe sekcje dokumentują wcześniejsze etapy, nie zastępują bieżącej listy blokad w STATUS.md.
+
+
+## Własność aktywności między procesami — 6 grudnia 2026
+
+Prywatny API uzyskał server-generated activity reservations i idempotent Start/Status/Complete. Rejestr jest utrzymywany przez DurableCommands i IdleSupervisor, nie przez transport HTTP. Aktywność nie wygasa automatycznie; utrata ACK nie zwalnia leases, a Complete wymaga potwierdzenia zakończenia całej operacji przez backend. Istniejący executable korzysta teraz z rzeczywistego Unix HTTP dla całego protokołu, równolegle z realnym SQLx/Bollard. Nie jest to jeszcze podłączenie production gateway/SFTP/terminal ani trwały rejestr sesji po crash. Szczegóły protokołu i recovery limits: RUNTIME_EXECUTABLE.md.
+
 ## Kompozycja executabla i prywatne sterowanie — 6 grudnia 2026
 
 Istniejący binary otrzymał restricted disposable-CI --exercise-php-runtime, który konsumuje pełny VerifiedFleet i realny PostgreSQL source w PreparedRuntime/recovery, a następnie używa prawdziwego Bollard przez scheduler oraz atomic ledger. Nie ma fake metrics ani zamiennika bazy; CPU/RAM/cgroups/PSI czytane są na bieżąco. Jedyny PHP fixture musi być zatrzymany, restart=no i bez companions przed aktywacją. Aktywny HTTP lease chroni kontener podczas manual drain, a po zwolnieniu supervisor potwierdza stop; ręcznie zatrzymany projekt nie budzi się od wake. Nowy prywatny router enable/stop weryfikuje rzeczywisty Unix UID i CAS; jego actual Unix HTTP test przeszedł lokalnie. Zakres i remaining gates: RUNTIME_EXECUTABLE.md. To jeszcze nie deployable mixed-fleet writer.

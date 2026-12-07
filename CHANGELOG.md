@@ -1,5 +1,21 @@
 # Historia zmian
 
+## 2026-12-07 — Docker transport i trwałe provisioning
+
+- Jawne przypięcie wersji w rzeczywistym URI Bollard po read-only negocjacji zgodności 1.44–1.53; niezgodny daemon nie otrzymuje mutacji.
+- Testy faktycznego Unix HTTP obejmują wersję, query, clone/timeout i fail-closed handshake.
+- Prywatna generacyjna konfiguracja runtime, zatwierdzone image IDs, bezpieczna zamiana kontenera oraz ponowna autoryzacja przed publikacją projektu.
+- Niepewne tworzenie zachowuje zasoby do niezależnego reconciliation zamiast automatycznego usuwania po restarcie.
+- Zachowanie przejściowego stanu projektu i polskie komunikaty zamiast mylącego „Działa”.
+
+
+## 2026-12-06 — remote activity ownership
+
+- Coordinator-owned bounded activity reservations, idempotent start and explicit completion; supervisor keeps leases after HTTP listener loss.
+- Fresh admission before allocating capacity; no automatic release of active/uncertain operations.
+- Actual executable exercises activity control through private Unix HTTP.
+- Fixed PostgreSQL initialization Unix socket and Docker graceful-stop/transport timeout mismatch found in real CI; no assertions removed.
+
 ## 2026-12-06 — executable runtime composition
 
 - Istniejący Rust executable łączy prawdziwy PostgreSQL, pełny fleet verifier, writer lock, planner/ledger, Bollard, durable commands i supervisor w chronionym CI-only trybie.

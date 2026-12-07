@@ -63,8 +63,9 @@ POST /v1/projects/{project}/owners/{owner}/stop
 The version is an explicit PostgreSQL CAS. Enable admits later wake; it does not
 start Docker by itself. Stop can return `draining` while an existing activity
 lease protects the running container. The supervisor completes that manual stop.
-There is deliberately no public wake/token endpoint: operation completion and
-surviving connections need a complete lease protocol before remote use.
+There is no public wake endpoint. The private activity protocol below is wired
+into the same isolated executable; real gateway/SFTP/terminal consumers are not
+yet attached to it in production.
 
 JSON is limited to4KiB and exact known fields. The router has32 concurrent HTTP
 slots, a15second deadline and no-store responses; accepted coordinator work
@@ -75,3 +76,71 @@ The API remains outside production listeners and proxy routes. Rolling back thes
 commits requires no data conversion: default read-only mode and the existing Node
 broker deployment are unchanged. Never roll back by admitting a second writer
 while an accepted operation or old session remains uncertain.
+
+## Private activity protocol
+
+All paths below share the same kernel peer-UID gate and canonical project/owner
+identity. User code never sees the private socket or activity token.
+
+```text
+POST /v1/projects/{project}/owners/{owner}/activity/reserve
+{"kind":"http"}
+POST /v1/projects/{project}/owners/{owner}/activity/{token}/start
+GET  /v1/projects/{project}/owners/{owner}/activity/{token}
+POST /v1/projects/{project}/owners/{owner}/activity/{token}/complete
+```
+
+Kinds are http, sftp, terminal and background (also applicable to authorized file
+writes/build work). Reserve rechecks the recovered target and fresh durable
+admission before allocating a server-generated UUID. It does not start Docker.
+Limits are256 global entries and16 per project. Only unused Reserved entries
+expire after60seconds. Start accepts an existing token exactly once, detaches an
+owned bounded worker and performs guarded wake followed by lease acquisition.
+The caller must observe active before starting its actual operation.
+
+Duplicate Start and lost ACK do not duplicate launches. Starting, Active and
+ambiguous Failed entries never expire because a timer or disconnected request is
+not evidence that work ended. Busy/ResourceDenied results guaranteed to precede
+Docker mutation may retry for at most60seconds under the same resource policy;
+a safe final rejection can be explicitly completed. Ambiguous failure is retained
+for independent recovery, with the core's uncertainty fence preserved.
+
+Complete only releases an Active lease when the trusted backend confirms the
+whole underlying operation has ended, including upstream work after a client
+abort. It may also cancel an unused reservation or acknowledge a safe rejection.
+Starting/ambiguous Failed completion is denied. Removed/unknown tokens cannot be
+started again; Start never allocates a new token. The activity book belongs to
+the coordinator and is also retained by its supervisor, so dropping/restarting an
+HTTP listener does not release live activity.
+
+This is fail-closed in-memory bookkeeping. Backend crashes with lost activity
+identities require independent recovery; there is no automatic expiration of
+possibly active work. A manager restart still requires quiescence/reconciliation
+before activation. No claim is made that real user SFTP/terminal/PHP gateway
+traffic has already been migrated to this protocol.
+
+The executable lab now uses real Unix HTTP Reserve/Start/Status/Stop/Complete.
+Its HTTP-kind activity is a coordination marker protecting an actual running PHP
+container, not a full gateway proxy/load test. Existing real PHP HTTP and kernel
+checks remain separate and enabled.
+
+## Durable provisioning and rollback boundary — 2026-12-07
+
+The existing backend now writes generation-fenced private runtime configuration
+before Docker mutation, pins approved image identity and replaces only the
+freshly claimed immutable old container. Publication rechecks account, owner
+and project state. Ambiguous results retain resources for independent recovery;
+backend restart does not prove that an old operation ended.
+
+This changes the rollback preconditions stated earlier: preserve the additive
+private configuration table and all pending/uncertain project records. Quiesce
+the sole writer and independently reconcile interrupted provisioning before
+starting an older backend whose startup cleanup could remove those projects.
+Take and verify a protected backup and perform restore/rollback on staging first.
+No automatic production rollback or full acceptance is claimed. Rust still
+requires integration with this new private PHP policy source.
+
+The transport now selects a supported local daemon API in 1.44..1.53 after
+GET /version and explicitly prefixes every actual request URI. This addresses
+Bollard 0.21.1 URI joining, which dropped its constructor's version prefix.
+Incompatible API ranges fail before returning a mutable client.

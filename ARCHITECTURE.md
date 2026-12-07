@@ -1,5 +1,16 @@
 # Zawertun Engine — architektura i granice odbioru
 
+## Trwała konfiguracja i transport — 7 grudnia 2026
+
+Backend provisioning zapisuje `project_runtime_configuration` przed mutacją Docker i atomowo publikuje applied recipe wraz z `projects.container_id`. Generacja oraz poprzedni immutable ID wiążą przebudowę z aktualnym właścicielem/stanem. Pending/uncertain nie są zgodą na retry lub usuwanie po restarcie. To nadal legacy provisioning przez ograniczony broker; nie jest zakończonym przekazaniem jedynego writera do Rust. Rust snapshot PHP nie konsumuje jeszcze tej tabeli.
+
+Rust transport wykonuje wyłącznie GET /version przed wyborem wspieranej wersji 1.44–1.53. Każde późniejsze URI jest jawnie prefiksowane, ponieważ sam ClientVersion Bollard 0.21.1 nie gwarantuje obecności prefiksu na przewodzie. Transport nie zastępuje autoryzacji, full-fleet verification ani host attestation.
+
+
+## Activity lifetime — 6 grudnia 2026
+
+Remote API zarządza bounded tokenami Reserved→Starting→Active, z bezpiecznym Rejected albo zatrzymanym Failed. Jedynie Reserve tworzy nowy token; Start nigdy nie odtwarza usuniętej tożsamości. Właścicielem aktywnych RAII leases jest DurableCommands/IdleSupervisor, dzięki czemu lifetime transportu nie jest utożsamiany z lifetime pracy użytkownika. Współdzielony ledger i guarded Docker owner pozostają jedyną ścieżką start/stop. Obecny proces nie odtwarza tego rejestru po crash bez niezależnej quiescence.
+
 ## Executable composition boundary — 6 grudnia 2026
 
 PreparedRuntime/VerifiedFleet i DurableCommands są już używane przez istniejący executable w restricted disposable-CI flow, razem z rzeczywistym PostgreSQL i Bollard. Kontrola żądanego stanu ma osobny, niewystawiony publicznie Axum router z Unix peer credentials. Nie powstał nowy daemon dla każdego modułu. Publiczne wake i przekazanie writera dla całej instalacji nadal wymagają pełnego protokołu leases i aktualizowanego inventory; weryfikacja jednego początkowo zatrzymanego PHP jest tylko zakresem integracji.
