@@ -33,3 +33,25 @@ Ten eksperyment NIE jest nowym brokerem ani gotowym migratorem. Do wykonania:
 
 Nie zmniejszono ani nie zmigrowano istniejącego obrazu na publicznym serwerze.
 Nie włączono pozornej wspólnej kwoty, która omijałaby limity przy zapisie PHP.
+
+## Pierwszy moduł brokera
+
+`scripts/shared_account_storage.py` implementuje niepodłączony jeszcze moduł:
+preallocated account image, limit globalny/rezerwę miejsca, trwały manifest
+pending/ready, generation fence i cross-process lock. Tworzy project bind mounts
+z zachowaniem UUID paths, odrzuca obcego właściciela, stale generation i legacy
+obrazy wymagające migracji. Sprawdza loop backing file, ext4 i mount flags.
+Usage pochodzi z jednego account statvfs, nie sumy przydziałów projektów.
+Restore odtwarza tylko zatwierdzone ready mounts przed dopuszczeniem runtime;
+nie formatuje istniejących danych, nie ukrywa plików pod mountem i nie usuwa
+pending/uncertain zasobów. Manifest i katalogi podlegają fsync.
+
+CI eksperyment używa teraz tego modułu, obejmuje idempotence, obcy account,
+stale generation, globalny budżet oraz fresh-process restore po rzeczywistym
+unmount/remount. Pierwsza wcześniejsza próba samego mechanizmu filesystemów
+f33b573:CI47779121891 przeszła. Wynik rozszerzonego modułu pozostaje w CI.
+
+NIE importujemy modułu do działającego storage.py i nie migrujemy jeszcze
+publicznego konta. Przed aktywacją trzeba połączyć lock z legacy allocator,
+server-side admission/statystyki, archive/delete, backup/restore i migrację.
+Sam moduł nie jest pełnym rozwiązaniem zgłoszonego problemu w publicznej wersji.

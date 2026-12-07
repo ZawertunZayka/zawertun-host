@@ -4,7 +4,7 @@
 No existing platform paths, data or services are opened. This proves kernel
 write accounting for different project UIDs, not complete PHP/SFTP integration.
 """
-import errno, hashlib, os, pathlib, shutil, subprocess, sys, tempfile
+import errno, hashlib, os, pathlib, shutil, subprocess, sys, tempfile, uuid
 
 MIB=1024**2
 
@@ -60,26 +60,29 @@ def digest(path):
 def main():
     require_lab()
     sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/'scripts'))
-    from storage import create_image
+    from shared_account_storage import SharedAccountStorage,PoolRecoveryRequired
     os.umask(0o077)
     root=pathlib.Path(tempfile.mkdtemp(prefix='zh-shared-account-lab-'))
-    mounted=[]
+    engine=SharedAccountStorage(root,global_limit_mib=1300,free_reserve_mib=1)
+    owners=[str(uuid.uuid4()),str(uuid.uuid4())]
+    projects=[str(uuid.uuid4()) for _ in range(3)]
     try:
-        pools=[]
-        for name,size in [('account-a',1200),('account-b',64)]:
-            image=root/(name+'.img');pool=root/name;pool.mkdir(mode=0o700)
-            create_image(image,size*MIB)
-            command('mount','-o','loop,nodev,nosuid,noexec',str(image),str(pool));mounted.append(pool)
-            os.chmod(pool,0o700);pools.append(pool)
-        targets=[]
-        for name,pool,uid in [('big',pools[0],23001),('small',pools[0],23002),('other',pools[1],23003)]:
-            source=pool/name;source.mkdir(mode=0o700);os.chown(source,uid,uid)
-            target=root/('bind-'+name);target.mkdir(mode=0o700)
-            command('mount','--bind',str(source),str(target));mounted.append(target)
-            command('mount','-o','remount,bind,nodev,nosuid,noexec',str(target))
-            if (source.stat().st_dev,source.stat().st_ino)!=(target.stat().st_dev,target.stat().st_ino):
-                raise RuntimeError('project bind identity mismatch')
-            targets.append(target)
+        generations={owners[0]:engine.allocate_account(owners[0],1200),owners[1]:engine.allocate_account(owners[1],64)}
+        for owner,project,uid in [(owners[0],projects[0],23001),(owners[0],projects[1],23002),(owners[1],projects[2],23003)]:
+            engine.attach_project(owner,project,uid,generation=generations[owner])
+            engine.attach_project(owner,project,uid,generation=generations[owner]) # exact idempotent retry
+        try:engine.attach_project(owners[1],projects[0],23001,generation=generations[owners[1]])
+        except PoolRecoveryRequired:pass
+        else:raise RuntimeError('cross-account project adoption was accepted')
+        try:engine.attach_project(owners[0],str(uuid.uuid4()),23001,generation=str(uuid.uuid4()))
+        except PoolRecoveryRequired:pass
+        else:raise RuntimeError('stale pool generation was accepted')
+        excess_owner=str(uuid.uuid4())
+        try:engine.allocate_account(excess_owner,64)
+        except OSError:pass
+        else:raise RuntimeError('global account image budget was exceeded')
+        if engine.image(excess_owner).exists() or engine.metadata_path(excess_owner).exists():raise RuntimeError('denied pool allocation left a reservation')
+        targets=[root/'projects'/project for project in projects]
         if targets[0].stat().st_dev!=targets[1].stat().st_dev or targets[0].stat().st_dev==targets[2].stat().st_dev:
             raise RuntimeError('account filesystem isolation mismatch')
         write_project(targets[0],23001,1024)
@@ -90,11 +93,23 @@ def main():
         write_project(targets[0],23001,1201,fill=True)
         if digest(targets[1]/'payload')!=original:raise RuntimeError('sibling project data changed')
         write_project(targets[2],23003,1)
-        print('shared_pool_verified=1 unequal_usage=1GiB+10MiB kernel_enospc=true separate_account_writable=true production_ready=false')
+        usage=engine.usage(owners[0])
+        if usage['projects']!=2 or usage['quota_bytes']!=1200*MIB or usage['available_bytes']>MIB:raise RuntimeError('shared account usage mismatch')
+        # No writer remains. Reconstruct exclusively from persisted metadata in
+        # a fresh process after real unmounts; this is not a host reboot test.
+        for target in targets:command('umount',str(target))
+        for owner in owners:command('umount',str(engine.pool(owner)))
+        restore="from shared_account_storage import SharedAccountStorage;import sys;SharedAccountStorage(sys.argv[1],global_limit_mib=1300,free_reserve_mib=1).restore_accounts()"
+        env=dict(os.environ,PYTHONPATH=str(pathlib.Path(__file__).resolve().parents[1]/'scripts'))
+        subprocess.run([sys.executable,'-c',restore,str(root)],env=env,check=True,timeout=30)
+        if digest(targets[1]/'payload')!=original or (targets[0]/'payload').stat().st_size<1024*MIB:raise RuntimeError('restored account content mismatch')
+        print('shared_pool_verified=1 unequal_usage=1GiB+10MiB kernel_enospc=true separate_account_writable=true remount_restore=true production_ready=false')
     finally:
         failed=False
-        for target in reversed(mounted):
-            try:command('umount',str(target))
+        # Also catches mounts created before an interrupted operation returned.
+        targets=[line.split()[4] for line in pathlib.Path('/proc/self/mountinfo').read_text().splitlines() if line.split()[4].startswith(str(root)+'/')]
+        for target in sorted(targets,key=lambda p:(0 if p.startswith(str(root/'projects')+'/') else 1,-p.count('/'))):
+            try:command('umount',target)
             except Exception:failed=True
         if failed:raise RuntimeError('lab mounts retained; refusing recursive cleanup')
         shutil.rmtree(root)
