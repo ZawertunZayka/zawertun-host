@@ -1,5 +1,10 @@
 # Rust core — etap eksperymentalny
 
+## Wspólny pool konta — 7 grudnia 2026
+
+Dodano rzeczywisty CI eksperyment jednego ext4 filesystemu na konto: dwa projekty różnych UID używają1GiB+10MiB bez równych przydziałów, pełny pool ma zwrócić ENOSPC, a inne konto nadal przyjmuje zapis. To etap wyboru/odbioru mechanizmu, nie aktywowany storage engine ani migracja produkcyjnych danych. Wynik realnego CI jeszcze nieznany. Integracja brokera, admission, mount recovery i backup/restore jest kolejnym etapem; szczegóły w docs/SHARED_ACCOUNT_STORAGE.md.
+
+
 ## Crash fence — 7 grudnia 2026
 
 Restricted executable utrwala runtime-recovery.required po uzyskaniu writer lock. Marker nie znika na Drop/crash; explicit clear kontroluje oryginalny inode, permissions, single-link i owning PID, ale wymaga niezależnej quiescence. Istniejący marker blokuje mutującą aktywację, nie read-only audit. To etap fail-closed recovery, bez produkcyjnej aktywacji lub obietnicy odtworzenia utraconych leases.

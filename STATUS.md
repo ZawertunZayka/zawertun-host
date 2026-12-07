@@ -1,5 +1,10 @@
 # Bieżący stan ZSTI Host
 
+## Wspólny pool konta — 7 grudnia 2026
+
+Dodano rzeczywisty CI eksperyment jednego ext4 filesystemu na konto: dwa projekty różnych UID używają1GiB+10MiB bez równych przydziałów, pełny pool ma zwrócić ENOSPC, a inne konto nadal przyjmuje zapis. To etap wyboru/odbioru mechanizmu, nie aktywowany storage engine ani migracja produkcyjnych danych. Wynik realnego CI jeszcze nieznany. Integracja brokera, admission, mount recovery i backup/restore jest kolejnym etapem; szczegóły w docs/SHARED_ACCOUNT_STORAGE.md.
+
+
 ## Public application update — 7 grudnia 2026
 
 Za oddzielną zgodą operatora wdrożono aplikacyjną część8027c49 na istniejącym serwerze. Backup kodu/ustawień/obrazów i finalna kopia danych zweryfikowane; migration na kopii PG passed. Public panel/health i istniejący statyczny projekt HTTP200; apex301→www; Microsoft start z właściwym callback iPKCE passed. PostgreSQL/MariaDB/Tunnel zachowano, bez zmian OS/SSH/firewall/DNS. Rust writer nadal nieaktywny. Szczegóły i ograniczenia: docs/test-results/deployment-2026-12-07.md.
