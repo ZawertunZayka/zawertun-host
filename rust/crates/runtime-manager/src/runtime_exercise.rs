@@ -2,7 +2,6 @@
 //! Not a deployment mode or public API. A failure is an uncertain lab outcome:
 //! its independent fixture must stop/remove its exact owned resources before
 //! another writer is admitted. No automatic production handoff is attempted.
-use bollard::{Docker, API_DEFAULT_VERSION};
 use sqlx::{
     postgres::{PgConnectOptions, PgPoolOptions},
     ConnectOptions,
@@ -22,6 +21,7 @@ use zawertun_runtime_inspector::{
     commands::{CommandConfig, CommandError},
     control::ControlError,
     discovery::{discover, DiscoveryConfig, DockerInventoryReader},
+    docker_transport::connect_with_pinned_api,
     intent::IntentGuard,
     native_audit::{unchanged_native_inventory, NativeAuditConfig},
     php_audit::{parse_network_pins, unchanged_php_inventory, PhpAuditConfig},
@@ -354,8 +354,9 @@ pub async fn run(socket: &str) -> Result<(), String> {
     {
         return Err("disposable PHP database identity mismatch".into());
     }
-    let docker = Docker::connect_with_unix(socket, 5, API_DEFAULT_VERSION)
-        .map_err(|_| "disposable Docker unavailable")?;
+    let docker = connect_with_pinned_api(socket, 5)
+        .await
+        .map_err(|error| format!("disposable Docker transport rejected: {error}"))?;
     let image = docker
         .inspect_image(&image_id)
         .await

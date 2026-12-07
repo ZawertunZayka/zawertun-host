@@ -1,5 +1,4 @@
 //! Experimental private inspection/audits; Docker mutations only in the guarded disposable CI exercise.
-use bollard::{Docker, API_DEFAULT_VERSION};
 use std::{
     env,
     os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt},
@@ -8,7 +7,7 @@ use std::{
     time::Duration,
 };
 use tokio::net::UnixListener;
-use zawertun_runtime_inspector::{router, Inspector};
+use zawertun_runtime_inspector::{docker_transport::connect_with_pinned_api, router, Inspector};
 mod runtime_exercise;
 
 #[tokio::main]
@@ -61,7 +60,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let docker_path = PathBuf::from(&args[1]);
     let docker_path = docker_path.to_str().ok_or("invalid Docker socket path")?;
-    let docker = Docker::connect_with_unix(docker_path, 5, API_DEFAULT_VERSION)?;
+    let docker = connect_with_pinned_api(docker_path, 5).await?;
     let listener = UnixListener::bind(&socket)?; // refuses to overwrite an existing socket or file
     std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))?;
     let original = std::fs::symlink_metadata(&socket)?;
@@ -143,8 +142,9 @@ async fn run_php_audit(
             .snapshot(100)
             .await
             .map_err(|error| format!("PHP snapshot rejected: {error:?}"))?;
-        let docker = Docker::connect_with_unix(socket, 5, API_DEFAULT_VERSION)
-            .map_err(|_| "audit Docker connection unavailable".to_owned())?;
+        let docker = connect_with_pinned_api(socket, 5)
+            .await
+            .map_err(|error| format!("audit Docker transport rejected: {error}"))?;
         let image = docker
             .inspect_image(&image_id)
             .await
@@ -242,8 +242,9 @@ async fn run_native_audit(
             .snapshot(300)
             .await
             .map_err(|error| format!("audit snapshot rejected: {error:?}"))?;
-        let docker = Docker::connect_with_unix(socket, 5, API_DEFAULT_VERSION)
-            .map_err(|_| "audit Docker connection unavailable".to_owned())?;
+        let docker = connect_with_pinned_api(socket, 5)
+            .await
+            .map_err(|error| format!("audit Docker transport rejected: {error}"))?;
         let image = docker
             .inspect_image(&image_id)
             .await

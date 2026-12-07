@@ -1,12 +1,12 @@
 //! Opt-in real Docker test. Ordinary workspace tests explicitly ignore it.
 //! Run only through scripts/test-runtime-docker.sh on a disposable CI runner.
-use bollard::{Docker, API_DEFAULT_VERSION};
 use std::{env, fs::File, path::PathBuf, time::Duration};
 use uuid::Uuid;
 use zawertun_runtime_inspector::{
     budget::LinuxMetrics,
     control::{BollardOperations, ContainerOperations, ControlError},
     discovery::{discover, DiscoveryConfig, DockerInventoryReader},
+    docker_transport::connect_with_pinned_api,
     fleet_profile::{verify_fleet, TrustedProject},
     intent::StartGuard,
     inventory::ResourceCeilings,
@@ -72,12 +72,9 @@ async fn real_php_configuration_network_and_pinned_stop_start() {
     let image_id = required("ZAWERTUN_TEST_IMAGE_ID");
     let root = PathBuf::from(required("ZAWERTUN_TEST_PROJECTS_ROOT"));
     assert!(root.starts_with("/tmp"), "test data must be disposable");
-    let docker = Docker::connect_with_unix(
-        &required("ZAWERTUN_TEST_DOCKER_SOCKET"),
-        15,
-        API_DEFAULT_VERSION,
-    )
-    .unwrap();
+    let docker = connect_with_pinned_api(&required("ZAWERTUN_TEST_DOCKER_SOCKET"), 15)
+        .await
+        .unwrap();
     let lock_directory = File::open(root.parent().expect("private lab root")).unwrap();
     let writer = WriterLock::acquire(&lock_directory).unwrap();
     // Defaults are obtained from the independently pinned approved image,

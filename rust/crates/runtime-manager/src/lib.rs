@@ -10,6 +10,7 @@ pub mod commands;
 pub mod companion_profile;
 pub mod control;
 pub mod discovery;
+pub mod docker_transport;
 pub mod fleet_profile;
 pub mod intent;
 pub mod inventory;

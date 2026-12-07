@@ -343,13 +343,13 @@ spec={"Image":image,"Env":["PUBLIC_KEY="+key],
 with os.fdopen(os.open(target,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),"w") as output:
     json.dump(spec,output,separators=(",",":"))
 PYCREATE
-# Bollard's pinned default API is v1.53. Inspect only the fixed local version
+# Match the Rust transport's supported API range 1.44..1.53. Inspect the local
 # endpoint; report validated version numbers, never arbitrary daemon metadata.
 (umask 077; : > "$secrets_root/engine-version.json")
 curl --silent --show-error --fail --noproxy '*' --unix-socket /var/run/docker.sock \
   --connect-timeout 3 --max-time 10 --max-filesize 8192 \
   --output "$secrets_root/engine-version.json" http://localhost/version
-python3 - "$secrets_root/engine-version.json" <<'PYVERSION'
+selected_api=$(python3 - "$secrets_root/engine-version.json" <<'PYVERSION'
 import json,pathlib,re,sys
 with pathlib.Path(sys.argv[1]).open("rb") as source:
     raw=source.read(8193)
@@ -366,10 +366,13 @@ for key in ("MinAPIVersion","ApiVersion"):
         sys.exit("Docker API version numbers were not valid")
     versions.append(tuple(map(int,value.split("."))))
 minimum,maximum=versions
-print(f"Disposable Engine API range: minimum={minimum[0]}.{minimum[1]} maximum={maximum[0]}.{maximum[1]} requested=1.53",file=sys.stderr)
-if not minimum<=(1,53)<=maximum:
-    sys.exit("Disposable Engine does not support the pinned v1.53 fixture API")
+selected=min(maximum,(1,53))
+if minimum>maximum or selected<max(minimum,(1,44)):
+    sys.exit("Disposable Engine API is outside supported policy")
+print(f"Disposable Engine API range: minimum={minimum[0]}.{minimum[1]} maximum={maximum[0]}.{maximum[1]} selected={selected[0]}.{selected[1]}",file=sys.stderr)
+print(f"{selected[0]}.{selected[1]}")
 PYVERSION
+)
 # No proxy, retries, or alternate Docker host. Preserve rejection details ONLY
 # in this private file, then emit fixed categories rather than raw daemon text.
 (umask 077; : > "$secrets_root/sftp-create-response.json")
@@ -378,7 +381,7 @@ if create_status=$(curl --silent --show-error --fail-with-body --noproxy '*' --u
   --request POST --header 'Content-Type: application/json' \
   --data-binary "@$secrets_root/sftp-create.json" \
   --output "$secrets_root/sftp-create-response.json" --write-out '%{http_code}' \
-  "http://localhost/v1.53/containers/create?name=zh-sftp-$project"); then
+  "http://localhost/v$selected_api/containers/create?name=zh-sftp-$project"); then
   create_transport=0
 else
   create_transport=$?
