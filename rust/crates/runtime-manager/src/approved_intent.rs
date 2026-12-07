@@ -19,16 +19,27 @@ use zawertun_runtime_store::{
 };
 
 /// Chosen by trusted assembly code, never by a tenant request. The production
-/// source reads a bounded whole-fleet snapshot; only the target recipe is
-/// compared, so an unrelated project's normal intent change is not a fence.
+/// source reads only the captured target in a bounded read-only transaction.
+/// It must return zero or one target; multiple records fail closed.
+/// Full-fleet verification remains a separate startup/adoption requirement.
 pub trait ApprovedPhpSource: Send + Sync + 'static {
     fn load_approved(
         &self,
+        project: Uuid,
+        owner: Uuid,
     ) -> impl Future<Output = Result<Vec<ApprovedPhpRecord>, PhpSnapshotError>> + Send;
 }
 impl ApprovedPhpSource for PhpSnapshotStore {
-    async fn load_approved(&self) -> Result<Vec<ApprovedPhpRecord>, PhpSnapshotError> {
-        self.approved_snapshot(100).await
+    async fn load_approved(
+        &self,
+        project: Uuid,
+        owner: Uuid,
+    ) -> Result<Vec<ApprovedPhpRecord>, PhpSnapshotError> {
+        Ok(self
+            .approved_project(project, owner)
+            .await?
+            .into_iter()
+            .collect())
     }
 }
 
@@ -85,11 +96,11 @@ impl<S: ApprovedPhpSource> StartGuard for ApprovedPhpStartGuard<S> {
             .filter(|record| record.project.intent.owner == owner)
             .ok_or(ControlError::NotFound)?;
         let _slot = self.slots.try_acquire().map_err(|_| ControlError::Busy)?;
-        let fresh = timeout(self.deadline, self.source.load_approved())
+        let fresh = timeout(self.deadline, self.source.load_approved(project, owner))
             .await
             .map_err(|_| ControlError::AuthorizationUnavailable)?
             .map_err(|_| ControlError::AuthorizationUnavailable)?;
-        if fresh.len() > 100 {
+        if fresh.len() > 1 {
             return Err(ControlError::AuthorizationUnavailable);
         }
         let mut matches = fresh
@@ -173,7 +184,13 @@ mod tests {
         entered: Notify,
     }
     impl ApprovedPhpSource for Arc<Source> {
-        async fn load_approved(&self) -> Result<Vec<ApprovedPhpRecord>, PhpSnapshotError> {
+        async fn load_approved(
+            &self,
+            project: Uuid,
+            owner: Uuid,
+        ) -> Result<Vec<ApprovedPhpRecord>, PhpSnapshotError> {
+            assert_eq!(project, record().project.intent.project);
+            assert_eq!(owner, record().project.intent.owner);
             self.entered.notify_one();
             if self.blocked.load(Ordering::SeqCst) {
                 std::future::pending::<()>().await;
@@ -299,6 +316,13 @@ mod tests {
         wrong.project.intent.owner = Uuid::from_u128(99);
         *source.answer.lock().unwrap() = Ok(vec![wrong]);
         assert_eq!(authorize(&guard).await, Err(ControlError::NotFound));
+        let mut unrelated = record();
+        unrelated.project.intent.project = Uuid::from_u128(99);
+        *source.answer.lock().unwrap() = Ok(vec![record(), unrelated]);
+        assert_eq!(
+            authorize(&guard).await,
+            Err(ControlError::AuthorizationUnavailable)
+        );
         *source.answer.lock().unwrap() = Ok(vec![record(), record()]);
         assert_eq!(
             authorize(&guard).await,

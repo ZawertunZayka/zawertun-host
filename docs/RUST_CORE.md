@@ -1,5 +1,10 @@
 # Rust core — etap eksperymentalny
 
+## Targeted source przed wake — 7 grudnia 2026
+
+ApprovedPhpStartGuard używa teraz approved_project(project,owner), a nie pełnego approved_snapshot(100). Jedno PK-filtered zapytanie ma tę samą projekcję i parse_approved co fleet audit, w RR/read-only transakcji z ograniczeniem czasu. Nie uruchamia globalnego orphan scan dla innego projektu. Niepewność samego target nadal blokuje; pełne startup/adoption zachowuje dotychczasowe globalne kontrole. To redukcja liczby odczytywanych rekordów, bez deklaracji zmierzonego RPS lub pojemności. Najnowszy wcześniejszy pełny CIc8866e1 przeszedł po19jobs w obu uruchomieniach.
+
+
 ## Approved source i guard — 7 grudnia 2026
 
 Zrealizowano odczyt private runtime configuration, osobny --audit-approved-php oraz fresh approved start guard w restricted actual executable. Celowo zachowano oryginalny legacy read-only audit. Generacja i pełna recipe są fence, a świeży intent/eligibility pozostają źródłem pozwolenia na wake. Wcześniejsza blokada „Rust nie odczytuje nowej tabeli” jest rozwiązana dla tego zakresu. Produkcyjny lifecycle, dynamic fleet/image variants, consumers leases i crash recovery nadal wymagają pracy; realny CI najnowszej integracji jest w toku.

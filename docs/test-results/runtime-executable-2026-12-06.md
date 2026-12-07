@@ -113,3 +113,11 @@ remain open. No result here demonstrates physical i5-4440 capacity.
   passed; TypeScript/backend/frontend checks and focused Clippy passed.
 - 5ed90eb wires this guard to the actual restricted executable. Its real full
   CI remains pending. It is not a continuous production writer or handoff.
+
+- Confirmed:5ed90eb47765976018/47765984089 and documentation HEADc8866e1
+  47766182006/47766188122 all19jobs passed. Approved source, actual fresh start
+  guard and negative exact resource-drift test passed without changing protection.
+- Follow-up targeted admission replaces all-fleet read on each wake with bounded
+  project+owner query. Five local guard tests and focused Clippy passed. Real PG
+  regression covers unrelated pending/invalid/missing-bootstrap/orphan metadata,
+  target refusal, lock timeout and read-only state; new CI result is pending.

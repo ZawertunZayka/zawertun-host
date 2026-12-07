@@ -1,5 +1,12 @@
 # Historia zmian
 
+## 2026-12-07 — targeted PHP admission
+
+- Fresh wake sprawdza jeden projekt przez SQLx z filtrem UUID właściciela i projektu, zamiast parsować100recipe przy każdym starcie.
+- Zachowano wszystkie target checks oraz pełny fleet audit przy startup.
+- Dodano realne PostgreSQL regresje dla niezależnych pending/invalid projektów, błędnej własności, lock timeout i braku zapisów podczas admission.
+
+
 ## 2026-12-07 — approved PHP source i fresh wake admission
 
 - SQLx approved snapshot obejmuje prywatną generację i recipe w jednej bounded RR/read-only transakcji; legacy audit pozostaje zgodny.

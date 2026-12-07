@@ -1,5 +1,12 @@
 # Bieżący stan ZSTI Host
 
+## Targeted wake admission — 7 grudnia 2026
+
+HEAD c8866e1 przeszedł oba pełne CI47766182006/47766188122 po19jobs, podobnie5ed90eb:47765976018/47765984089. Potwierdzono fresh approved guard w rzeczywistym PHP/PG/Bollard executable i odmowę dokładnego resource drift.
+
+Kolejna poprawka usuwa skan całej floty z gorącej ścieżki wake: approved_project pobiera wyłącznie konkretny projekt i właściciela, zachowując RR/read-only, timeout i pełną kontrolę recipe. Inny projekt w pending/uncertain, bez bootstrap albo z błędną polityką nie blokuje tej operacji. Startup nadal wymaga pełnej weryfikacji floty; to nie zezwolenie na dynamiczne przejęcie obcych zasobów. Lokalnie5guard tests, fmt iClippy passed; rozszerzony realny PG fixture oczekuje CI.
+
+
 ## Zatwierdzona polityka PHP — 7 grudnia 2026, kolejny krok
 
 CI `7c26a78` (47765188833/47765193124) i `c7ee661` (47765351687/47765358702) zakończyły się success po19jobs: realny mixed PHP + zatrzymany SFTP, PostgreSQL, SSH/key rotation, browser i dependency audit. Przyczyna Docker API została usunięta bez osłabienia izolacji.

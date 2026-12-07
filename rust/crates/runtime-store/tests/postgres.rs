@@ -90,6 +90,10 @@ async fn desired_state_is_atomic_and_refuses_legacy_drift() {
     // Legacy observation remains usable without the new private relation.
     use zawertun_runtime_store::php::PhpSnapshotError as PhpError;
     assert_eq!(php.approved_snapshot(1).await, Err(PhpError::Database));
+    assert_eq!(
+        php.approved_project(project, owner).await,
+        Err(PhpError::Database)
+    );
     php.revalidate(&snapshot, 1).await.unwrap();
     // Execute the actual additive production DDL, not a second schema recipe.
     let source = include_str!("../../../../apps/backend/src/runtimeConfiguration.ts");
@@ -107,6 +111,12 @@ async fn desired_state_is_atomic_and_refuses_legacy_drift() {
         Err(PhpError::InvalidLimit)
     );
     assert_eq!(php.approved_snapshot(1).await, Err(PhpError::NeedsRecovery));
+    assert_eq!(
+        php.approved_project(project, owner).await,
+        Err(PhpError::NeedsRecovery)
+    );
+    assert_eq!(php.approved_project(project, outsider).await, Ok(None));
+    assert_eq!(php.approved_project(Uuid::new_v4(), owner).await, Ok(None));
     let generation = Uuid::new_v4();
     sqlx::query("INSERT INTO project_runtime_configuration(project_id,owner_id,generation,state,start_requested,expected_runtime,expected_slug,expected_memory_mb,expected_nano_cpus,expected_pids_limit,expected_image_id,expected_network_id,applied_runtime,applied_slug,applied_memory_mb,applied_nano_cpus,applied_pids_limit,applied_image_id,applied_network_id,container_id) VALUES($1,$2,$3,'applied',true,'php','fixture-php',128,250000000,64,'sha256:'||repeat('b',64),repeat('c',64),'php','fixture-php',128,250000000,64,'sha256:'||repeat('b',64),repeat('c',64),repeat('a',64))")
         .bind(project).bind(owner).bind(generation).execute(&pool).await.unwrap();
@@ -123,6 +133,10 @@ async fn desired_state_is_atomic_and_refuses_legacy_drift() {
         "ApprovedPhpRecord(<redacted>)"
     );
     php.revalidate_approved(&approved, 1).await.unwrap();
+    assert_eq!(
+        php.approved_project(project, owner).await.unwrap(),
+        Some(approved[0].clone())
+    );
     for state in ["pending", "uncertain"] {
         sqlx::query("UPDATE project_runtime_configuration SET state=$1")
             .bind(state)
@@ -130,6 +144,10 @@ async fn desired_state_is_atomic_and_refuses_legacy_drift() {
             .await
             .unwrap();
         assert_eq!(php.approved_snapshot(1).await, Err(PhpError::NeedsRecovery));
+        assert_eq!(
+            php.approved_project(project, owner).await,
+            Err(PhpError::NeedsRecovery)
+        );
     }
     sqlx::query("UPDATE project_runtime_configuration SET state='applied'")
         .execute(&pool)
@@ -143,6 +161,7 @@ async fn desired_state_is_atomic_and_refuses_legacy_drift() {
     ] {
         sqlx::raw_sql(mutation).execute(&pool).await.unwrap();
         assert_eq!(php.approved_snapshot(1).await, Err(PhpError::InvalidPolicy), "{mutation}");
+        assert_eq!(php.approved_project(project, owner).await, Err(PhpError::InvalidPolicy), "{mutation}");
         sqlx::raw_sql(reset).execute(&pool).await.unwrap();
     }
     sqlx::query("UPDATE project_runtime_configuration SET generation=$1")
@@ -157,14 +176,110 @@ async fn desired_state_is_atomic_and_refuses_legacy_drift() {
         .await
         .unwrap();
     let over_capacity = Uuid::new_v4();
-    sqlx::query("INSERT INTO projects(id,user_id,runtime,execution_mode,status) VALUES($1,$2,'php','docker','stopped')")
+    sqlx::query("INSERT INTO projects(id,user_id,runtime,execution_mode,status,container_id) VALUES($1,$2,'php','docker','stopped',repeat('d',64))")
         .bind(over_capacity).bind(owner).execute(&pool).await.unwrap();
     assert_eq!(php.approved_snapshot(1).await, Err(PhpError::Capacity));
+    // An unrelated missing bootstrap, pending policy or invalid project cannot
+    // block admission of this already approved target. Global recovery stays
+    // strict and continues to report each broken fleet state.
+    assert_eq!(
+        php.approved_project(project, owner).await.unwrap(),
+        Some(approved[0].clone())
+    );
+    assert_eq!(
+        php.approved_snapshot(2).await,
+        Err(PhpError::NeedsBootstrap)
+    );
+    store.bootstrap(over_capacity, owner).await.unwrap();
+    sqlx::query("INSERT INTO project_runtime_configuration(project_id,owner_id,generation,state,start_requested,expected_runtime,expected_slug,expected_memory_mb,expected_nano_cpus,expected_pids_limit,expected_image_id,expected_network_id) VALUES($1,$2,$3,'pending',false,'php','fixture-php',128,250000000,64,'sha256:'||repeat('b',64),repeat('e',64))")
+        .bind(over_capacity).bind(owner).bind(Uuid::new_v4()).execute(&pool).await.unwrap();
+    assert_eq!(php.approved_snapshot(2).await, Err(PhpError::NeedsRecovery));
+    assert_eq!(
+        php.approved_project(over_capacity, owner).await,
+        Err(PhpError::NeedsRecovery)
+    );
+    assert_eq!(
+        php.approved_project(project, owner).await.unwrap(),
+        Some(approved[0].clone())
+    );
+    sqlx::query("UPDATE projects SET memory_mb=0 WHERE id=$1")
+        .bind(over_capacity)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(php.approved_snapshot(2).await, Err(PhpError::InvalidPolicy));
+    assert_eq!(
+        php.approved_project(over_capacity, owner).await,
+        Err(PhpError::InvalidPolicy)
+    );
+    assert_eq!(
+        php.approved_project(project, owner).await.unwrap(),
+        Some(approved[0].clone())
+    );
+    sqlx::query("UPDATE projects SET memory_mb=128,runtime='static' WHERE id=$1")
+        .bind(over_capacity)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(php.approved_snapshot(2).await, Err(PhpError::NeedsRecovery));
+    assert_eq!(
+        php.approved_project(over_capacity, owner).await,
+        Err(PhpError::NeedsRecovery)
+    );
+    assert_eq!(
+        php.approved_project(project, owner).await.unwrap(),
+        Some(approved[0].clone())
+    );
     sqlx::query("DELETE FROM projects WHERE id=$1")
         .bind(over_capacity)
         .execute(&pool)
         .await
         .unwrap();
+    let unchanged_at: String = sqlx::query_scalar(
+        "SELECT updated_at::text FROM project_runtime_configuration WHERE project_id=$1",
+    )
+    .bind(project)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let audit_before: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_logs")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let mut blocker = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE projects IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+    let blocked = tokio::time::timeout(
+        std::time::Duration::from_secs(8),
+        php.approved_project(project, owner),
+    )
+    .await
+    .expect("targeted query must honor its bounded database lock timeout");
+    assert_eq!(blocked, Err(PhpError::Database));
+    blocker.rollback().await.unwrap();
+    assert_eq!(
+        php.approved_project(project, owner).await.unwrap(),
+        Some(approved[0].clone())
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, String>(
+            "SELECT updated_at::text FROM project_runtime_configuration WHERE project_id=$1"
+        )
+        .bind(project)
+        .fetch_one(&pool)
+        .await
+        .unwrap(),
+        unchanged_at
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM audit_logs")
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        audit_before
+    );
     sqlx::query("UPDATE project_runtime_configuration SET owner_id=$1")
         .bind(outsider)
         .execute(&pool)
@@ -240,6 +355,15 @@ async fn desired_state_is_atomic_and_refuses_legacy_drift() {
     assert!(!php.snapshot(300).await.unwrap()[0].intent.eligible);
     assert!(
         !php.approved_snapshot(1).await.unwrap()[0]
+            .project
+            .intent
+            .eligible
+    );
+    assert!(
+        !php.approved_project(project, owner)
+            .await
+            .unwrap()
+            .unwrap()
             .project
             .intent
             .eligible
@@ -684,4 +808,25 @@ async fn native_sftp_snapshot_is_bounded_consistent_and_redacted() {
         .await
         .unwrap();
     admin.close().await;
+}
+
+#[tokio::test]
+async fn approved_target_rejects_nil_identity_before_database_acquisition() {
+    use zawertun_runtime_store::php::{PhpSnapshotError, PhpSnapshotStore};
+    let pool = PgPoolOptions::new()
+        .max_connections(1)
+        .connect_lazy("postgresql://unused@127.0.0.1:1/unreachable")
+        .unwrap();
+    let store = PhpSnapshotStore::new(pool.clone());
+    for (project, owner) in [(Uuid::nil(), Uuid::new_v4()), (Uuid::new_v4(), Uuid::nil())] {
+        let result = tokio::time::timeout(
+            std::time::Duration::from_millis(100),
+            store.approved_project(project, owner),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result, Err(PhpSnapshotError::InvalidPolicy));
+    }
+    assert_eq!(pool.size(), 0);
+    pool.close().await;
 }

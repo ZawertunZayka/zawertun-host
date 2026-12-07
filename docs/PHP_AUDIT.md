@@ -109,3 +109,8 @@ tabeli. Żadna z tych komend nie aktywuje writera. Guard dla restricted executab
 weryfikuje teraz świeżą eligibility/desired oraz przechwyconą generację i recipe
 przed wake; nie zamienia obserwacji DB w blokadę obejmującą operację Docker.
 Produkcja nadal wymaga pełnej wyłączności writera i zweryfikowanego handoff.
+
+Fresh start guard pobiera obecnie tylko konkretny project/owner przez
+approved_project. Pełne approved_snapshot i dwa Docker discovery pozostają
+w ścieżce startup/audit; targeted admission ich nie zastępuje. Dzięki temu cudze
+pending provisioning nie jest globalną blokadą każdego poprawnego wake.
