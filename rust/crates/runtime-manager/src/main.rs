@@ -24,9 +24,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("php_runtime_exercised=1 writer_ready=false host_attestation=false");
         return Ok(());
     }
-    if args.len() == 3 && args[1] == "--audit-php" {
+    if args.len() == 3 && (args[1] == "--audit-php" || args[1] == "--audit-approved-php") {
         let socket = args[2].to_str().ok_or("invalid Docker socket path")?;
-        let summary = run_php_audit(socket).await.map_err(std::io::Error::other)?;
+        let summary = run_php_audit(socket, args[1] == "--audit-approved-php")
+            .await
+            .map_err(std::io::Error::other)?;
         println!(
             "php_metadata_verified={} running={} writer_ready=false host_attestation=false",
             summary.projects, summary.running
@@ -46,7 +48,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     if args.len() != 3 {
-        return Err("usage: zawertun-runtime-inspector DOCKER_SOCKET PRIVATE_SOCKET | --audit-native-sftp DOCKER_SOCKET | --audit-php DOCKER_SOCKET".into());
+        return Err("usage: zawertun-runtime-inspector DOCKER_SOCKET PRIVATE_SOCKET | --audit-native-sftp DOCKER_SOCKET | --audit-php DOCKER_SOCKET | --audit-approved-php DOCKER_SOCKET".into());
     }
     let socket = PathBuf::from(&args[2]);
     let parent = socket.parent().ok_or("socket needs a private directory")?;
@@ -83,6 +85,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 async fn run_php_audit(
     socket: &str,
+    require_approved: bool,
 ) -> Result<zawertun_runtime_inspector::php_audit::PhpAuditSummary, String> {
     use sqlx::{
         postgres::{PgConnectOptions, PgPoolOptions},
@@ -91,7 +94,8 @@ async fn run_php_audit(
     use zawertun_runtime_inspector::{
         discovery::{discover, DiscoveryConfig, DockerInventoryReader},
         php_audit::{
-            parse_network_pins, unchanged_php_inventory, verify_php_snapshot, PhpAuditConfig,
+            parse_network_pins, unchanged_php_inventory, verify_approved_php_snapshot,
+            verify_php_snapshot, PhpAuditConfig,
         },
     };
     use zawertun_runtime_store::php::PhpSnapshotStore;
@@ -138,10 +142,26 @@ async fn run_php_audit(
     .map_err(|_| "audit database unavailable")?;
     let result = tokio::time::timeout(Duration::from_secs(180), async {
         let store = PhpSnapshotStore::new(pool.clone());
-        let records = store
-            .snapshot(100)
-            .await
-            .map_err(|error| format!("PHP snapshot rejected: {error:?}"))?;
+        let approved = if require_approved {
+            Some(
+                store
+                    .approved_snapshot(100)
+                    .await
+                    .map_err(|error| format!("approved PHP snapshot rejected: {error:?}"))?,
+            )
+        } else {
+            None
+        };
+        let records = match &approved {
+            Some(records) => records
+                .iter()
+                .map(|record| record.project.clone())
+                .collect(),
+            None => store
+                .snapshot(100)
+                .await
+                .map_err(|error| format!("PHP snapshot rejected: {error:?}"))?,
+        };
         let docker = connect_with_pinned_api(socket, 5)
             .await
             .map_err(|error| format!("audit Docker transport rejected: {error}"))?;
@@ -159,19 +179,22 @@ async fn run_php_audit(
         let first = discover(&reader, DiscoveryConfig::default())
             .await
             .map_err(|error| format!("audit discovery rejected: {error:?}"))?;
-        let summary = verify_php_snapshot(&first, &records, &image, &config)
-            .map_err(|error| format!("PHP audit rejected: {error:?}"))?;
+        let verify = |inventory: &_| match &approved {
+            Some(records) => verify_approved_php_snapshot(inventory, records, &image, &config),
+            None => verify_php_snapshot(inventory, &records, &image, &config),
+        };
+        let summary = verify(&first).map_err(|error| format!("PHP audit rejected: {error:?}"))?;
         let second = discover(&reader, DiscoveryConfig::default())
             .await
             .map_err(|error| format!("audit rediscovery rejected: {error:?}"))?;
-        verify_php_snapshot(&second, &records, &image, &config)
-            .map_err(|error| format!("PHP re-audit rejected: {error:?}"))?;
+        verify(&second).map_err(|error| format!("PHP re-audit rejected: {error:?}"))?;
         unchanged_php_inventory(&first, &second, &records, &config)
             .map_err(|error| format!("PHP audit changed: {error:?}"))?;
-        store
-            .revalidate(&records, 100)
-            .await
-            .map_err(|error| format!("PHP database changed: {error:?}"))?;
+        match &approved {
+            Some(records) => store.revalidate_approved(records, 100).await,
+            None => store.revalidate(&records, 100).await,
+        }
+        .map_err(|error| format!("PHP database changed: {error:?}"))?;
         Ok::<_, String>(summary)
     })
     .await

@@ -14,7 +14,10 @@ use std::{
     path::Path,
 };
 use uuid::Uuid;
-use zawertun_runtime_store::{php::PhpRecord, Desired};
+use zawertun_runtime_store::{
+    php::{ApprovedPhpRecord, PhpRecord},
+    Desired,
+};
 
 pub struct PhpNetworkPin {
     pub project: Uuid,
@@ -251,6 +254,50 @@ pub fn verify_php_snapshot(
         projects: records.len(),
         running,
     })
+}
+/// Read-only verification of separately persisted provisioning approval. This
+/// does not grant mutation authority: a future writer must revalidate generation
+/// and recipe immediately before mutation under exclusive writer ownership.
+/// Deployment image/network pins remain independent; DB cannot widen ceilings.
+pub fn verify_approved_php_snapshot(
+    inventory: &UnverifiedInventory,
+    records: &[ApprovedPhpRecord],
+    image: &ImageInspect,
+    config: &PhpAuditConfig<'_>,
+) -> Result<PhpAuditSummary, PhpAuditError> {
+    if records.len() > 100 {
+        return Err(PhpAuditError::Policy);
+    }
+    let legacy: Vec<_> = records.iter().map(|r| r.project.clone()).collect();
+    let summary = verify_php_snapshot(inventory, &legacy, image, config)?;
+    for record in records {
+        let pins: Vec<_> = config
+            .networks
+            .iter()
+            .filter(|pin| pin.project == record.project.intent.project)
+            .collect();
+        if record.generation.is_nil()
+            || record.image_id != config.image_id
+            || pins.len() != 1
+            || record.network_id != pins[0].network_id
+            || !(50_000_000..=250_000_000).contains(&record.nano_cpus)
+            || !(8..=64).contains(&record.pids_limit)
+            || (record.restore_mode && record.start_requested)
+        {
+            return Err(PhpAuditError::Policy);
+        }
+        let host = inventory
+            .containers()
+            .get(&record.project.container_id)
+            .and_then(|container| container.inspect.host_config.as_ref())
+            .ok_or(PhpAuditError::Identity)?;
+        if host.nano_cpus != Some(record.nano_cpus as i64)
+            || host.pids_limit != Some(i64::from(record.pids_limit))
+        {
+            return Err(PhpAuditError::Policy);
+        }
+    }
+    Ok(summary)
 }
 /// Both snapshots must first pass verification. Metadata stability is only an
 /// observation fence: it cannot prove that the legacy writer has stopped.

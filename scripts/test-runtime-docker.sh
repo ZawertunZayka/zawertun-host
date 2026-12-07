@@ -543,6 +543,22 @@ generation=str(uuid.uuid4())
 print(f"UPDATE projects SET sftp_port={sftp_port} WHERE id='{project}';")
 print(f"INSERT INTO project_sftp_configuration(project_id,owner_id,generation,state,restore_mode,desired_public_key,expected_image_id,network_name,expected_network_id,applied_public_key,applied_image_id,applied_network_name,applied_network_id,container_id,port) VALUES('{project}','{owner}','{generation}','applied',true,'{key}','{sftp_image}','zawertun-sftp','{sftp_network}','{key}','{sftp_image}','zawertun-sftp','{sftp_network}','{sftp_container}',{sftp_port});")
 PYSQL
+# Independently approved PHP recipe from platform fixture inputs, never inspect.
+python3 - "$root/apps/backend/src/runtimeConfiguration.ts" "$project" "$owner" "$container_id" "$image_id" "$network_id" >> "$lab_root/runtime.sql" <<'PYPHP'
+import pathlib,re,sys,uuid
+text=pathlib.Path(sys.argv[1]).read_text()
+if len(text)>65536:
+    sys.exit("Private runtime schema source exceeds fixture bound")
+literals=re.findall(r"(?m)^export const runtimeConfigurationMigration=`([^`]*)`;",text)
+if len(literals)!=1 or "${" in literals[0] or chr(92) in literals[0] or not literals[0].strip().startswith("CREATE TABLE IF NOT EXISTS project_runtime_configuration("):
+    sys.exit("Expected plain production runtime migration")
+project,owner,container,image,network=sys.argv[2:]
+assert str(uuid.UUID(project))==project and str(uuid.UUID(owner))==owner
+assert re.fullmatch(r"[0-9a-f]{64}",container) and re.fullmatch(r"[0-9a-f]{64}",network)
+assert re.fullmatch(r"sha256:[0-9a-f]{64}",image)
+print(literals[0])
+print(f"INSERT INTO project_runtime_configuration(project_id,owner_id,generation,state,start_requested,expected_runtime,expected_slug,expected_memory_mb,expected_nano_cpus,expected_pids_limit,expected_image_id,expected_network_id,applied_runtime,applied_slug,applied_memory_mb,applied_nano_cpus,applied_pids_limit,applied_image_id,applied_network_id,container_id) VALUES('{project}','{owner}','{uuid.uuid4()}','applied',true,'php','ci-php-lab',128,250000000,64,'{image}','{network}','php','ci-php-lab',128,250000000,64,'{image}','{network}','{container}');")
+PYPHP
 cat rust/crates/runtime-store/migrations/001_create_intents.sql >> "$lab_root/runtime.sql"
 printf "INSERT INTO rust_project_intents(project_id,epoch,revision,desired) VALUES('%s','%s',0,'enabled');\n" "$project" "$project" >> "$lab_root/runtime.sql"
 docker exec -i "$postgres_id" psql -X -v ON_ERROR_STOP=1 -h /run/zh-postgres -U zawertun -d zawertun_runtime_exercise_test < "$lab_root/runtime.sql" >/dev/null
@@ -586,3 +602,9 @@ for attempt in {1..5}; do
   }
 done
 echo 'Verified five unchanged stopped PHP snapshots without disabling drift detection.'
+
+approved_result=$(timeout --kill-after=5s 45s "$runtime_binary" --audit-approved-php /var/run/docker.sock)
+[[ $approved_result == 'php_metadata_verified=1 running=0 writer_ready=false host_attestation=false' ]] || {
+  echo 'Applied private PHP recipe audit failed.' >&2; exit 1;
+}
+echo 'Verified applied private PHP recipe through actual SQLx and Docker executable audit.'

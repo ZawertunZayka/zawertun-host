@@ -179,3 +179,69 @@ fn executable_refuses_missing_private_policy_without_echoing_credentials() {
     assert!(stderr.contains("missing private audit configuration"));
     assert!(!stderr.contains("sentinel") && !stderr.contains("private-password"));
 }
+
+fn approved_record() -> zawertun_runtime_store::php::ApprovedPhpRecord {
+    zawertun_runtime_store::php::ApprovedPhpRecord {
+        project: record(),
+        generation: Uuid::from_u128(4),
+        image_id: php::IMAGE.into(),
+        network_id: php::NETWORK.into(),
+        nano_cpus: 250_000_000,
+        pids_limit: 64,
+        restore_mode: false,
+        start_requested: true,
+    }
+}
+async fn approved_audit(
+    source: &Source,
+    record: zawertun_runtime_store::php::ApprovedPhpRecord,
+) -> Result<PhpAuditSummary, PhpAuditError> {
+    let inventory = discover(source, DiscoveryConfig::default()).await.unwrap();
+    let networks = parse_network_pins(&format!("{}={},-,-", php::project(), php::NETWORK)).unwrap();
+    let config = PhpAuditConfig {
+        image_id: php::IMAGE,
+        apparmor_profile: "docker-default",
+        projects_root: Path::new(php::ROOT),
+        networks: &networks,
+    };
+    let image = serde_json::from_value(json!({"Id":php::IMAGE,"Config":{"Entrypoint":["docker-php-entrypoint"],"Cmd":["/bin/sh","-c","php-fpm -D && exec nginx"],"Env":["PATH=/usr/local/bin:/usr/bin:/bin"]}})).unwrap();
+    zawertun_runtime_inspector::php_audit::verify_approved_php_snapshot(
+        &inventory,
+        &[record],
+        &image,
+        &config,
+    )
+}
+#[tokio::test]
+async fn approved_recipe_requires_independent_pins_and_exact_resources() {
+    assert!(approved_audit(&source(), approved_record()).await.is_ok());
+    for field in ["generation", "image", "network", "cpu", "pids", "flags"] {
+        let mut record = approved_record();
+        match field {
+            "generation" => record.generation = Uuid::nil(),
+            "image" => record.image_id = format!("sha256:{}", "b".repeat(64)),
+            "network" => record.network_id = "e".repeat(64),
+            "cpu" => record.nano_cpus = 125_000_000,
+            "pids" => record.pids_limit = 32,
+            _ => record.restore_mode = true,
+        }
+        assert_eq!(
+            approved_audit(&source(), record).await,
+            Err(PhpAuditError::Policy),
+            "{field}"
+        );
+    }
+    // Under-ceiling daemon drift still disagrees with exact approved recipe.
+    let mut changed = source();
+    changed.containers.get_mut(&"c".repeat(64)).unwrap()["HostConfig"]["NanoCpus"] =
+        json!(125000000);
+    assert!(audit(&changed, &[record()]).await.is_ok());
+    assert_eq!(
+        approved_audit(&changed, approved_record()).await,
+        Err(PhpAuditError::Policy)
+    );
+    let mut restored = approved_record();
+    restored.restore_mode = true;
+    restored.start_requested = false;
+    assert!(approved_audit(&source(), restored).await.is_ok());
+}
