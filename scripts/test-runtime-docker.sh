@@ -364,7 +364,10 @@ for key in ("MinAPIVersion","ApiVersion"):
     value=metadata.get(key)
     if not isinstance(value,str) or not re.fullmatch(r"1\.[0-9]{1,3}",value):
         sys.exit("Docker API version numbers were not valid")
-    versions.append(tuple(map(int,value.split("."))))
+    parsed=tuple(map(int,value.split(".")))
+    if f"{parsed[0]}.{parsed[1]}"!=value:
+        sys.exit("Docker API version numbers were not canonical")
+    versions.append(parsed)
 minimum,maximum=versions
 selected=min(maximum,(1,53))
 if minimum>maximum or selected<max(minimum,(1,44)):
