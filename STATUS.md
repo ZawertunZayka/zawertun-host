@@ -1,5 +1,10 @@
 # Bieżący stan ZSTI Host
 
+## Crash fence — 7 grudnia 2026
+
+Dodano trwały marker runtime-recovery.required przed pracą restricted executable. Proces fsyncuje marker i katalog; crash albo zwykłe zakończenie nie kasuje go automatycznie. Ponowna aktywacja wymaga niezależnego potwierdzenia quiescence. Test rzeczywistego kill pokazuje: kernel writer lock zostaje zwolniony, ale marker blokuje nowy start. Produkcyjny daemon, trwałe odtworzenie aktywnych sesji i handoff legacy pozostają otwarte.
+
+
 ## Targeted wake admission — 7 grudnia 2026
 
 HEAD c8866e1 przeszedł oba pełne CI47766182006/47766188122 po19jobs, podobnie5ed90eb:47765976018/47765984089. Potwierdzono fresh approved guard w rzeczywistym PHP/PG/Bollard executable i odmowę dokładnego resource drift.

@@ -1,5 +1,10 @@
 # Rust core — etap eksperymentalny
 
+## Crash fence — 7 grudnia 2026
+
+Restricted executable utrwala runtime-recovery.required po uzyskaniu writer lock. Marker nie znika na Drop/crash; explicit clear kontroluje oryginalny inode, permissions, single-link i owning PID, ale wymaga niezależnej quiescence. Istniejący marker blokuje mutującą aktywację, nie read-only audit. To etap fail-closed recovery, bez produkcyjnej aktywacji lub obietnicy odtworzenia utraconych leases.
+
+
 ## Targeted source przed wake — 7 grudnia 2026
 
 ApprovedPhpStartGuard używa teraz approved_project(project,owner), a nie pełnego approved_snapshot(100). Jedno PK-filtered zapytanie ma tę samą projekcję i parse_approved co fleet audit, w RR/read-only transakcji z ograniczeniem czasu. Nie uruchamia globalnego orphan scan dla innego projektu. Niepewność samego target nadal blokuje; pełne startup/adoption zachowuje dotychczasowe globalne kontrole. To redukcja liczby odczytywanych rekordów, bez deklaracji zmierzonego RPS lub pojemności. Najnowszy wcześniejszy pełny CIc8866e1 przeszedł po19jobs w obu uruchomieniach.

@@ -21,6 +21,7 @@ use zawertun_runtime_inspector::{
     budget::LinuxMetrics,
     commands::{CommandConfig, CommandError},
     control::ControlError,
+    crash_fence::CrashFence,
     discovery::{discover, DiscoveryConfig, DockerInventoryReader},
     docker_transport::connect_with_pinned_api,
     native_audit::{unchanged_native_inventory, NativeAuditConfig},
@@ -310,6 +311,10 @@ pub async fn run(socket: &str) -> Result<(), String> {
     // Lock is held before the first DB snapshot or Docker inventory read.
     let writer =
         WriterLock::acquire(&directory).map_err(|_| "disposable writer lease unavailable")?;
+    // Persist before any DB snapshot or Docker inventory/mutation. Never clear
+    // merely because this process exits: independent fixture cleanup owns drain.
+    let _crash_fence =
+        CrashFence::begin(&directory).map_err(|_| "disposable runtime recovery required")?;
     let pool = tokio::time::timeout(
         Duration::from_secs(5),
         PgPoolOptions::new()

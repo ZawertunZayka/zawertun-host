@@ -1,5 +1,10 @@
 # Plan wydania ZSTI Host v1.0
 
+## Recovery gate — 7 grudnia 2026
+
+Trwały crash fence zaimplementowany w restricted executable. Następne kroki: niezależny protokół drain/recovery rzeczywistych consumers, trwała identyfikacja aktywności, ciągły service lifecycle i kontrolowany handoff. Sam marker celowo blokuje automatyczne wznowienie niepewnego writera; nie rozwiązuje jeszcze bezobsługowego recovery produkcji.
+
+
 ## Zaktualizowana kolejność po approved source — 7 grudnia 2026
 
 Approved PHP source, read-only CLI audit i bounded fresh start guard są zaimplementowane. Potwierdzić realny CI najnowszego executable z tym guardem; następnie domknąć dynamiczną konfigurację/multiple images oraz continuous lifecycle i kontrolowany handoff. Nie przenosić ruchu produkcyjnego przed rzeczywistymi leases i niezależnym recovery. Wcześniejszy punkt „połączyć prywatną konfigurację PHP” został wykonany w restricted lab, nie oznacza jeszcze produkcyjnej aktywacji.

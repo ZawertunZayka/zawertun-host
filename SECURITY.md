@@ -1,5 +1,10 @@
 # Bezpieczeństwo ZSTI Host
 
+## Crash fence — 7 grudnia 2026
+
+Zwolnienie flock nie dowodzi zakończenia operacji Docker ani sesji użytkowników. Nowy marker pozostaje po crash i zwykłym exit; istniejący marker nigdy nie jest nadpisywany ani automatycznie usuwany. Clear wymaga niezależnej kontroli wszystkich operacji i zachowanej wyłączności writera. Marker nie jest host attestation ani trwałym rejestrem aktywnych sesji. Legacy broker nie jest jeszcze zintegrowany z tym mechanizmem; rollback do starszego executable nie może omijać recovery.
+
+
 ## Approved PHP guard — 7 grudnia 2026
 
 Approved source nie ma fallback do legacy obserwacji; brak/pending/uncertain wymaga recovery. Świeże admission porównuje generation i pełną recipe, sprawdza bieżący owner/eligibility/desired i ogranicza współbieżność oraz czas DB. Nie przyznaje runtime uprawnień samym odczytem i nie zastępuje niezależnego full-fleet verifier, host attestation ani pojedynczego writera. Same historyczne restore/start flags nie umożliwiają wake zatrzymanego projektu.

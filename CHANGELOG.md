@@ -1,5 +1,12 @@
 # Historia zmian
 
+## 2026-12-07 — persistent crash fence
+
+- Trwały fd-relative marker, fsync pliku i katalogu, brak automatycznego clear na Drop.
+- Ochrona inode, właściciela, permissions, hardlink/symlink i fork PID przy jawnym clear.
+- Restricted Docker lab sprawdza odmowę ponownej aktywacji; realny proces-kill jest osobnym lokalnym testem.
+
+
 ## 2026-12-07 — targeted PHP admission
 
 - Fresh wake sprawdza jeden projekt przez SQLx z filtrem UUID właściciela i projektu, zamiast parsować100recipe przy każdym starcie.

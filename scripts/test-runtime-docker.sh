@@ -624,3 +624,17 @@ docker exec "$postgres_id" psql -X -v ON_ERROR_STOP=1 -h /run/zh-postgres -U zaw
   echo 'Read-only approved audit changed PHP runtime state.' >&2; exit 1
 }
 echo 'Verified applied PHP recipe drift refusal without runtime mutation.'
+# Kernel lease release is not evidence that old user operations ended. Even a
+# successfully exited lab retains its dirty marker until independent teardown.
+if timeout --kill-after=5s 45s "$runtime_binary" --exercise-php-runtime /var/run/docker.sock > "$secrets_root/recovery-refusal.log" 2>&1; then
+  echo 'Repeated runtime activation unexpectedly bypassed recovery fence.' >&2; exit 1
+fi
+if ! grep -Fq 'disposable runtime recovery required' "$secrets_root/recovery-refusal.log"; then
+  echo 'Repeated runtime activation was not refused by the recovery fence.' >&2; exit 1
+fi
+for owned_id in "$container_id" "$sftp_container_id"; do
+  [[ $(docker inspect "$owned_id" --format '{{.State.Running}}') == false ]] || {
+    echo 'Recovery refusal changed a stopped runtime.' >&2; exit 1
+  }
+done
+echo 'Verified persistent recovery refusal after writer lease release without runtime mutation.'

@@ -1,5 +1,10 @@
 # Zawertun Engine — architektura i granice odbioru
 
+## Trwała blokada po crash — 7 grudnia 2026
+
+CrashFence jest małym modułem tego samego procesu. Fixed-name marker powstaje w prywatnym katalogu obok writer lock i jest utrwalany przed DB snapshot/Docker work. Kernel lock i marker mają odrębne zadania: pierwszy wyklucza współpracujących writerów, drugi zapobiega traktowaniu śmierci procesu jako dowodu quiescence. Restricted lab zachowuje marker aż do niezależnego teardown; read-only audit nadal jest dostępny.
+
+
 ## Approved PHP admission — 7 grudnia 2026
 
 Runtime-store ma teraz odrębny approved snapshot; legacy read-only source nie jest automatycznie podnoszone do zaufanej polityki. Approved audit porównuje prywatną recipe z niezależnymi deployment pins i dokładnymi limitami runtime. ApprovedPhpStartGuard zachowuje generation/recipe z przyjętej floty, sprawdza świeże desired/eligibility i odmawia po drift. Zmiany intent version są dozwolone przy niezmienionej recipe; generation prywatnej konfiguracji nie jest intent epoch. Guard jest używany w restricted executable lab, ale nie rozwiązuje wyłączności legacy mutatorów ani produkcyjnego lifecycle.
