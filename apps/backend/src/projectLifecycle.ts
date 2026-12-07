@@ -10,12 +10,13 @@ export async function withProjectContainer<T>(project:ProjectMode,operation:()=>
 }
 
 export async function projectStatus(project:ProjectMode,inspect:()=>Promise<string|null>):Promise<string>{
- if(!hasProjectContainer(project))return project.status;
+ if(!hasProjectContainer(project)||!['running','stopped'].includes(project.status))return project.status;
  return await inspect()??project.status;
 }
 
 export async function applyStaticProjectAction(project:ProjectMode,action:ProjectAction,deps:{updateStatus:(status:string)=>Promise<void>;reloadProxy:()=>Promise<void>}):Promise<boolean>{
  if(hasProjectContainer(project))return false;
+ if(!['running','stopped'].includes(project.status))throw Object.assign(new Error('PROJECT_PROVISIONING_STATE_CHANGED'),{statusCode:409,code:'PROJECT_PROVISIONING_STATE_CHANGED'});
  if(action==='restart'){await deps.reloadProxy();return true;}
  const previous=project.status,next=action==='stop'?'stopped':'running';
  if(previous===next){await deps.reloadProxy();return true;}

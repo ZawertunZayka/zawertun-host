@@ -1,9 +1,9 @@
-import React,{useEffect,useState} from 'react';
-import MonacoEditor,{loader,type OnMount} from '@monaco-editor/react';
+import React,{useEffect,useRef,useState} from 'react';
+import MonacoEditor,{type OnMount} from '@monaco-editor/react';
+import './monacoRuntime';
 import {languageForFile} from './editorLanguage';
 import {closingTagForOpenTag,expandAbbreviation,listEditorSnippets} from './editorSnippets';
 
-loader.config({paths:{vs:'/vendor/monaco/vs'}});
 const providers=new WeakMap<object,Set<string>>();
 
 function installSnippetProvider(monaco:any,language:string){
@@ -23,6 +23,7 @@ function installSnippetProvider(monaco:any,language:string){
 }
 
 export default function MonacoCodeEditor({fileName,value,onChange,onSave,disabled}:{fileName:string,value:string,onChange:(value:string)=>void,onSave:()=>void,disabled:boolean}){
+ const saveRef=useRef(onSave);saveRef.current=onSave;
  const [theme,setTheme]=useState<'vs'|'vs-dark'>(()=>document.documentElement.dataset.theme==='dark'?'vs-dark':'vs');
  useEffect(()=>{
   const update=()=>setTheme(document.documentElement.dataset.theme==='dark'?'vs-dark':'vs');
@@ -34,7 +35,7 @@ export default function MonacoCodeEditor({fileName,value,onChange,onSave,disable
   const language=languageForFile(fileName);
   const markup=['html','php'].includes(language);
   installSnippetProvider(monaco,language);
-  editor.addCommand(monaco.KeyMod.CtrlCmd|monaco.KeyCode.KeyS,onSave);
+  editor.addCommand(monaco.KeyMod.CtrlCmd|monaco.KeyCode.KeyS,()=>saveRef.current());
   editor.onKeyDown(event=>{
    if(event.keyCode!==monaco.KeyCode.Tab)return;
    const model=editor.getModel(),position=editor.getPosition(),selection=editor.getSelection();

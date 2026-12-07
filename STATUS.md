@@ -1,160 +1,337 @@
-# Zawertun Host — deployment status
+# Bieżący stan ZSTI Host
 
-Last verified: 2026-10-11 UTC.
+## Crash fence — 7 grudnia 2026
 
-## UI CHANGES
+Dodano trwały marker runtime-recovery.required przed pracą restricted executable. Proces fsyncuje marker i katalog; crash albo zwykłe zakończenie nie kasuje go automatycznie. Ponowna aktywacja wymaga niezależnego potwierdzenia quiescence. Test rzeczywistego kill pokazuje: kernel writer lock zostaje zwolniony, ale marker blokuje nowy start. Produkcyjny daemon, trwałe odtworzenie aktywnych sesji i handoff legacy pozostają otwarte.
 
-- Polish control panel has a denser dashboard, useful sidebar, project overview/actions, project tabs, tables and responsive file manager/editor, database screens, terminal, SFTP help and admin overview.
-- Light, dark and system themes are available and saved in localStorage.
-- Toasts, confirmations, loading/empty states, focus states, mobile drawer and responsive table overflow are implemented.
-- Admin can inspect all project sites and project database metadata. The dashboard shows the latest platform updates; an ownership-scoped recent-activity API remains available for future use.
 
-## NEW COMPONENTS
+## Targeted wake admission — 7 grudnia 2026
 
-- `TerminalView` is split into a lazy frontend chunk; lightweight syntax coloring is used in the editor.
-- Adminer at `https://pgadmin.zawertun.com` gives admins a separate way to inspect/edit the platform PostgreSQL database with a non-superuser role.
-- Admin access to project MariaDB databases at `https://db.zawertun.com` is granted per database, not globally.
-- `zawertun-host.service` starts Docker Compose at boot. Cloudflare Tunnel is ordered after the platform service. Active project and SFTP containers use Docker `unless-stopped` policies.
+HEAD c8866e1 przeszedł oba pełne CI47766182006/47766188122 po19jobs, podobnie5ed90eb:47765976018/47765984089. Potwierdzono fresh approved guard w rzeczywistym PHP/PG/Bollard executable i odmowę dokładnego resource drift.
 
-## EXISTING FEATURES PRESERVED
+Kolejna poprawka usuwa skan całej floty z gorącej ścieżki wake: approved_project pobiera wyłącznie konkretny projekt i właściciela, zachowując RR/read-only, timeout i pełną kontrolę recipe. Inny projekt w pending/uncertain, bez bootstrap albo z błędną polityką nie blokuje tej operacji. Startup nadal wymaga pełnej weryfikacji floty; to nie zezwolenie na dynamiczne przejęcie obcych zasobów. Lokalnie5guard tests, fmt iClippy passed; rozszerzony realny PG fixture oczekuje CI.
 
-- Registration/login by username or email, authentication cookies, project creation and ownership checks, PHP/static containers, Caddy project routes, file operations/ZIP extraction, terminal, SFTP, MariaDB database provisioning and phpMyAdmin remain in place.
-- Admin/ownership, database grants and traversal protections remain backend-enforced; no project receives the Docker socket.
-- The account disk quota is configured as 4096 MB total and allocated across a maximum of three project slots. Projects already on disk retain their current 500 MB filesystem allocation until storage migration/resize is implemented; current accounts have room for additional project allocations.
 
-## MOBILE
+## Zatwierdzona polityka PHP — 7 grudnia 2026, kolejny krok
 
-- Sidebar becomes a drawer; tables and file lists can scroll horizontally. Responsive CSS is included. A graphical browser/screenshot pass was not available in this shell session.
+CI `7c26a78` (47765188833/47765193124) i `c7ee661` (47765351687/47765358702) zakończyły się success po19jobs: realny mixed PHP + zatrzymany SFTP, PostgreSQL, SSH/key rotation, browser i dependency audit. Przyczyna Docker API została usunięta bez osłabienia izolacji.
 
-## ACCESSIBILITY
+`fce1f7a`/`0cd8318`: Rust odczytuje prywatną approved konfigurację PHP; dodatkowy --audit-approved-php nie ma legacy fallback, sprawdza niezależne pins i dokładne CPU/PIDs, a rewalidacja obejmuje generation. Rzeczywisty fixture PostgreSQL przeszedł już w CI47765659720. `5ed90eb` połączył również fresh approved admission z actual executable wake; lokalne5guard tests i8audit tests oraz Clippy przeszły. Cały realny CI dla tej nowszej integracji pozostaje w toku.
 
-- Icon buttons have labels/tooltips, keyboard focus is visible, controls retain native keyboard behavior and contrast-aware theme colors are defined.
+Następne zależności: ciągły lifecycle/handoff writera i dynamiczna flota/obrazy; rzeczywiste leases gateway/SFTP/terminal; niezależne crash recovery; backup/restore/rollback nowych metadanych i końcowy pełnostosowy test wydajności. Brak zmian serwera i deklaracji gotowości na300witryn.
 
-## BUILD
 
-- Frontend typecheck and production build: PASS (Vite; dashboard, activity feed and BLIK support page included).
-- Backend TypeScript check and full suite: PASS (107 tests, including slug filtering and activity feed coverage).
-- Storage worker tests: PASS (4 tests).
-- Existing 21-check integration suite had passed earlier; it was not repeated for these UI/admin/autostart changes.
-- `systemd-analyze verify` was blocked in the unprivileged sandbox; the installed unit started successfully as `active (exited)` and ran `docker compose up -d` without error.
+## Aktualizacja — 7 grudnia 2026
 
-## PUBLIC DASHBOARD
+Etap 3–4: Runtime Manager i bezpieczne przekazanie zarządzania. CI dla `aa928ca` (47705553458/47705556790) oraz `0710e1a` (47705827378/47705832664) przeszedł wszystkie 18 zadań, w tym rzeczywisty executable PostgreSQL + PHP + prywatny Unix API. Następna próba z rzeczywistym zatrzymanym SFTP ujawniła niezgodność wersji Docker API; poprawka `b575b58` jawnie przypina wersję w rzeczywistych żądaniach Bollard. Nowy mixed-fleet CI nadal wymaga potwierdzenia. Historyczne wyniki poniżej odnoszą się do wskazanych rewizji, nie do bieżącego HEAD.
 
-- `https://host.zawertun.com`: HTTP 200; `/donate` also returns HTTP 200 and presents BLIK only.
-- `https://hello.zawertun.com`: HTTP 404 during current verification; the `hello` demo route is not currently present.
-- `https://db.zawertun.com`: HTTP 200, shared phpMyAdmin login.
-- `https://pgadmin.zawertun.com`: HTTP 200, internal Adminer routed via Caddy/Tunnel.
+Rzeczywiste provisioning backendu zapisuje teraz prywatną, generacyjną konfigurację runtime, używa zatwierdzonego immutable image ID i weryfikuje tożsamość usuwanego kontenera przy przebudowie. Niepewne mutacje i tworzenie po restarcie nie uruchamiają automatycznego kasowania danych. Publikacja sprawdza ponownie właściciela, uprawnienie konta i stan projektu w transakcji. UI zachowuje polskie stany przejściowe i blokuje niebezpieczne ponowienie Start/Restart.
 
-## ROOT WEBSITE AND PROJECT DATABASE
+Otwarte zależności: odczyt nowej prywatnej polityki PHP przez Rust, ciągły lifecycle/handoff writera, rzeczywiste leases gateway/SFTP/terminal, recovery niepewnych operacji, pełny restore/rollback i końcowe testy obciążenia. Produkcyjny serwer pozostał bez zmian; nie potwierdzono pojemności 300 witryn.
 
-- `https://zawertun.com` and the existing `https://zawe.zawertun.com` both route to the `zawe` project. The project now uses the PHP 8.3 runtime so its PHP application executes instead of being served as static source.
-- The project SQL dump was imported into its platform-managed MariaDB database, and the PHP configuration now uses that database's generated credentials and the internal `database` service name.
-- Public database-backed API check: HTTP 200 with 22 transactions. `private/config.php` and the SQL dump return HTTP 403. The `hello` project is currently absent from production; its hostname returns 404.
-- Cloudflare apex DNS and the exact `zawertun.com` Tunnel ingress rule point to the existing `zawertun-host` Tunnel; the wildcard project route remains enabled. No IP-based A record or port-forwarding was added.
 
-## WORKING
+## Zdalna aktywność i poprawki realnego CI — 6 grudnia 2026
 
-- Compose services: Caddy, backend, PostgreSQL, MariaDB, phpMyAdmin and Adminer are running; PostgreSQL and MariaDB are healthy. Backend `/api/health` reports backend, PostgreSQL, MariaDB, Docker and storage as `ok`.
-- Three existing accounts each have a project. Current per-project saved quotas are 500 MB and remain unchanged; a future storage migration is needed to resize existing images.
-- Platform administrator can see every project/site and database metadata. Admin DB credentials are available only through the authenticated admin panel.
-- Existing user projects and their SFTP sidecars retain their current restart policies.
-- Backup script: `sudo /opt/zawertun-host/scripts/backup.sh`.
+Dodano do prywatnego Runtime API bounded Reserve/Start/Status/Complete dla HTTP/SFTP/terminal/background. Rejestr jest własnością coordinatora oraz supervisora: disconnect, utrata ACK, zamknięcie routera i upływ czasu nie zwalniają aktywnej ochrony. Tylko jawne potwierdzenie backendu kończy Active; Reserved ma60s TTL, limit256global/16project. Kolejne Start tego samego tokena nie powtarza wake. Świeże admission odrzuca zablokowany/ręcznie zatrzymany projekt przed rezerwacją. Executable wykonuje cały protokół przez rzeczywisty Unix socket; produkcyjni consumers pozostają niepodłączeni.
 
-## BROKEN
+Realny CI wykrył i naprawiono dwa problemy: entrypoint PostgreSQL wymaga domyślnego Unix socket podczas init, oraz pięciosekundowy timeout Bollard był krótszy od dziesięciosekundowego stop. Zachowano networknone/noTCP i wymagane sprawdzenia; mutacje używają20s transport/deadline, jawnego SIGTERM i10sgrace, inspect ma własne5s. Nowe focused activity4tests i dodatkowe admission/transport regression passed lokalnie. Ostateczny zintegrowany wynik CI pozostaje w toku; raport docs/test-results/runtime-executable-2026-12-06.md.
 
-- No known broken public route after deployment. A startup race briefly caused 502s while Caddy was rebuilding; Caddy is now active and the public checks pass.
+## Rzeczywista kompozycja Runtime Manager — 6 grudnia 2026
 
-## NOT IMPLEMENTED
+Połączono w istniejącym executable realne SQLx intents, pełne VerifiedFleet, shared WriterLock, LinuxMetrics/ledger, Scheduler, recovery, DurableCommands i supervisor w trybie ściśle ograniczonym do disposable CI. Scenariusz wykonuje rzeczywiste wake i manual drain chroniony aktywnym HTTP lease, a następnie potwierdza stop i odmowę auto-wake. Dodano prywatny API enable/stop z kernel Unix peer credentials, CAS i bounded admission; rzeczywisty executable używa tego Unix HTTP transportu dla manual stop;  nie wystawiono wake bez protokołu leases. Lokalne focused tests API6/6 i CLI refusal2/2 passed; rzeczywisty nowy scenariusz Docker+PG oczekuje wyniku CI. CI47703400152 i47703405543 dla wcześniejszego2f46a00 zakończone success. Production writer pozostaje wyłączony. Szczegóły: docs/RUNTIME_EXECUTABLE.md.
 
-- FTP remains out of scope; SFTP is key-only and loopback-bound, so public learner access needs a separately secured Access/WARP path.
-- Patreon donation link is not shown until its public URL is configured. PHP extension selection remains a future enhancement.
-- Existing 500 MB project filesystems have not been grown to consume larger account allocations.
+## Integracja źródła PHP — 6 grudnia 2026
 
-## READY FOR CLOUDFLARE
+Dodano read-only SQLx snapshot PHP: istniejący intent, właściciel, immutable container ID, slug i przydziały dysku/RAM. Skan zachowuje konta zablokowane oraz ręcznie zatrzymane projekty; brak bootstrap, drift i niepoprawne rekordy blokują przejęcie. Obraz i sieć wymagają niezależnych przypięć wdrożenia. Walidator PHP sprawdza teraz również pełne Entrypoint/Cmd/Env, z oczekiwaniami z zatwierdzonego obrazu i zaufanej konfiguracji projektu. Lokalnie 5 testów store oraz 15 PHP, 5 fleet i 4 startup passed. Rzeczywista rozszerzona próba PostgreSQL i Docker pozostaje w CI. Nie włączono writera ani nie zmieniono serwera. Istniejący binary obsługuje teraz --audit-php z niezależnymi przypięciami obrazu/sieci, dwoma discovery i rewalidacją DB; nowe7 component tests passed. Cały CLI Docker+PG nie ma jeszcze realnego pozytywnego acceptance; szczegóły w docs/PHP_AUDIT.md.
 
-- Cloudflare Tunnel `zawertun-host` and free Universal SSL routes are active: `host.zawertun.com` to panel, `db.zawertun.com` to phpMyAdmin, `pgadmin.zawertun.com` to Adminer and `*.zawertun.com` to Caddy project routing.
-- No server-IP A record, port forwarding, SSH, database port or Docker API ingress was added.
-- Tunnel token is in `/opt/zawertun-host/.env.cloudflared`, mode 0600. The file is excluded from Git.
+## Native SFTP audit w istniejącym Rust executable — 6 grudnia 2026
 
-## RESOURCE USAGE
+Dodano opt-in --audit-native-sftp do zawertun-runtime-inspector: rzeczywisty bounded SQLx read-only/repeatable-read snapshot prywatnej konfiguracji, dwa pełne Docker discovery i ponowna walidacja całej konfiguracji PostgreSQL. Klucz/komenda/Env oczekiwane pochodzą z bazy i osobno zatwierdzonego immutable image ID, nie z badanego kontenera. Brak private policy, pending/uncertain, drift, nil UUID, podwójne porty/IDs i running zablokowanego konta powodują odmowę. Współdzielone walidatory zachowują ścisłe wymagania sieci/volume i RestartPolicy=no; legacy unless-stopped nie jest automatycznie poprawiane.
 
-- Host RAM: 13 GiB total, 1.2 GiB used and 11 GiB available; 4 GiB swap unused.
-- Root disk: 458 GiB total, 16 GiB used, 419 GiB available.
-- Docker containers used approximately 568 MiB at the post-deploy sample; the new bot used 17.7 MiB of its 96 MiB limit. Services retain configured memory caps.
-- Docker accounting: images 4.164 GB (3.821 GB reclaimable), container writable layers 1.569 MB, volumes 48.72 MB, build cache 1.961 GB (1.479 GB reclaimable). No cleanup was run.
+To jednorazowa diagnostyka AppArmor, bez nowego daemona, socketu publicznego i Docker/DB mutacji. Sukces podaje tylko liczniki oraz writer_ready=false/host_attestation=false; nie tworzy VerifiedFleet. SELinux MCS wymaga niezależnego źródła polityki i ten tryb go jeszcze nie obsługuje. Lokalnie fmt/Clippy workspace-all-targets,14 testów audit i14 companion profile passed. CI47685055678 oraz47685060615 dla c74d2ec zakończyły się success po18 jobs. Rust workspace241passed +1 jawnie ignored external-Docker test; osobny realny Docker test oraz3 testy PostgreSQL przeszły. Rzeczywisty executable przeszedł5 kolejnych pozytywnych auditów jawnie przypiętej konfiguracji oraz odmowy restart/key/uncertain; zachowano SSH/chroot/key-rotation/restore testy. Poprawiono realnie wykryte różnice: daemon volume Mode=z (wyłącznie AppArmor bez SELinux labels), nieprzypięty initial port pozostaje odmową, Mounts metadata porównywane bez zależności od kolejności po walidacji obu snapshotów. Nie osłabiono SELinux, kontroli source/permissions ani fixed-port invariant. Nie uruchomiono nic na production. Instrukcja i granice: docs/NATIVE_SFTP_AUDIT.md.
 
-## SECURITY TEST RESULTS
 
-- Current backend suite includes ownership helpers, account storage allocation, vulgarity/public-figure slug rejection, path traversal, login identifier, package allowlist, origin, activity feed and editor escaping: PASS.
-- Storage worker tests for file operations and path safety: PASS.
-- MariaDB admin account receives grants per tenant database only (global `*.*` privilege check: false); PostgreSQL admin role is not a superuser and cannot create roles/databases. Both credentials were verified without printing values.
-- This source tree is connected to the `ZawertunZayka/zawertun-host` GitHub repository. `.gitignore` excludes `.env`, `.env.*`, data and backups while allowing `.env.example`; live secrets were not added to source.
-- No SSH, firewall, Wi-Fi, Cloudflare DNS or Tunnel credentials/configuration were changed as part of this UI/autostart deployment.
+## Admission po odtworzeniu — 6 grudnia 2026
 
-## TELEGRAM ADMIN BOT — 2026-09-24
+Generator Caddy korzysta teraz z aktualnego join projects/users i nie publikuje routingu kont disabled/banned; dotyczy to również bezpośrednich ścieżek PHP omijających backend. Zmiana obowiązuje po zwykłym zweryfikowanym reload, nie usuwa automatycznie starego pliku konfiguracji. Naprawiono rzeczywistą ścieżkę restoreRuntime: snapshot state=running nie wystarcza do ponownego uruchomienia app/SFTP. Przed każdym startem sprawdzany jest aktualny właściciel, disabled/ban, runtime/mode i ręczne zatrzymanie. Blokady user→project pozostają do zakończenia callback start w wyłącznym trybie operator restore; nie zmienia się danych/quota/desired state, niedostępne konta pozostają zatrzymane. Utrata połączenia, globalny PostgreSQL transaction_timeout, kill procesu lub niepewny wynik brokera wymagają przerwania restore i niezależnego reconciliation; best-effort stop nie dowodzi quiescence. Nie jest to atomowa transakcja Docker/PostgreSQL ani pełny restore acceptance.
 
-- `zh-telegram-bot` is running under the optional `telegram` Compose profile as `@fdgjfhkdsiufhbktwrye123infdu_bot`. Its token, owner ID and separate internal API secret live only in `/opt/zawertun-host/.env` (mode `0600`); no secret is stored in this workspace.
-- Bot-to-backend authenticated `/status` returned HTTP 200 and aggregate counts. Telegram `getMe` succeeded. The owner must open the bot and send `/start` once because Telegram prevents bots from starting private conversations; after that `/status` and notifications can be exercised interactively.
-- Implemented `/status`, `/users`, `/user`, confirmed `/ban`, `/unban`, and confirmed `/role`. A ban immediately blocks Host auth, revokes sessions and stops only that user's project and SFTP containers. Unban/expiry does not restart them. Role changes protect the last administrator.
-- Failed-login collection stores only opaque event ID, source and timestamp. Telegram alerts aggregate source, time window and count; passwords, login names and IP addresses are not collected for these events.
-- Skarbnik's existing failed-login handler now records sanitized event timestamps. Backend created the shared import table during startup and imports events into PostgreSQL for retryable delivery.
-- Tests: `npm test` PASS (42 tests), `npm run check` PASS. Integration verified owner-only access, target-only stop behavior, session revocation and no automatic restart. Production health reports backend/PostgreSQL/MariaDB/Docker/storage `ok`.
-- Isolation: bot container has no published ports or mounts, read-only root, all capabilities dropped, 96 MiB memory cap and 48 PID cap. It has no Docker socket or database credentials.
-- Not implemented: finance commands or direct PostgreSQL editing from Telegram. Financial controls remain outside this Host-management first version.
-- Security follow-up: the BotFather token was supplied in this chat. Rotate it with BotFather after confirming `/start`, then replace only `TELEGRAM_BOT_TOKEN` in the protected `.env` and restart `telegram-bot`.
-- Historical public smoke checks after the September backend deployment: `https://host.zawertun.com` returned HTTP 200 and `https://hello.zawertun.com` returned `Zawertun Host works!`. The later October check above is current: `hello.zawertun.com` returns 404 because that demo project is no longer registered.
+Lokalnie backend164/164 i TypeScript passed; dodano PostgreSQL fixture z dwoma pools, blokadą konta w trakcie start, drift właściciela/typu, expired/permanent ban, manual stop i lock timeout. CI47682116168 dla4f608e9 zakończył się success we wszystkich18 jobs, w tym nowy rzeczywisty PostgreSQL admission/routing fixture, Docker/SFTP, Rust, browser i dependency audits. Pierwszy route fixture CI47681961310 wykrył Result subclass zamiast plain array; poprawiono źródło bez osłabiania negatywnej asercji. Źródła zapisano w Git bundle; production bez zmian. Następny krok trusted inventory wymaga spójnego SQLx snapshot i pełnej polityki PHP/companion; istniejącego wymogu RestartPolicy=no nie wolno obniżyć dla legacy unless-stopped.
 
-## OPERATIONS
 
-- Autostart: `sudo systemctl status zawertun-host zawertun-cloudflared --no-pager`.
-- First admin: `cd /opt/zawertun-host && docker compose exec -it backend npm run create-admin`.
-- Platform logs: `cd /opt/zawertun-host && docker compose logs -f backend caddy`.
-- Restart platform: `sudo systemctl restart zawertun-host`; restart Tunnel: `sudo systemctl restart zawertun-cloudflared`.
-- Backup: `sudo /opt/zawertun-host/scripts/backup.sh`.
-- Service state: `cd /opt/zawertun-host && docker compose ps`.
-- Telegram logs/status: `cd /opt/zawertun-host && docker compose logs --tail=100 telegram-bot`; start/stop with `docker compose --profile telegram up -d telegram-bot` / `docker compose stop telegram-bot`.
+## Node writer drain — 6 grudnia 2026
 
-## PROJECT COLLABORATION DEPLOYMENT — 2026-09-29
+Rzeczywisty broker zamyka admission przy SIGTERM/SIGINT i czeka na przyjęte handlers, kolejkę, pełne odpowiedzi Docker i upgraded sockets. Oddzielny rejestr exec nie znika po zamknięciu terminala; drain wymaga niezależnego Running=false. Timeout/przedwczesne zakończenie mutacji lub niepotwierdzony stan exec pozostawia sticky uncertainty i proces z flock zamiast deklarować bezpieczne zakończenie. Wprowadzono atomowe rezerwowanie limitu256 exec oraz epoch chroniący nowszy start przed opóźnionym inspect. Osobny znacznik start/transport blokuje usunięcie exec również podczas dispatch; zakończenie odpowiedzi ponownie zmienia epoch i wymaga świeżego inspect. Polling exec występuje tylko podczas shutdown albo ograniczonego odzyskiwania pełnego limitu.
 
-- Project sharing is deployed. Owners can add existing accounts by username and grant project-level access to files, project lifecycle, terminal, logs, databases and SFTP. Project owners retain exclusive membership and project deletion controls; administrators retain the backend override.
-- PostgreSQL `project_members` was created at backend startup with cascading foreign keys and JSONB permissions. Shared projects do not consume collaborators' project/storage quotas.
-- Deployment changed only backend and Caddy images. Cloudflare Tunnel remained active; SSH, DNS, Caddy routing source, Docker networks and user project data were not edited.
-- Backup before deployment: `/opt/zawertun-host/backups/project-collaboration-deploy-20260929/` (code archive, protected `.env` copy, and PostgreSQL dump).
-- Verification: backend `/api/health` HTTP 200 (PostgreSQL, MariaDB, Docker and storage `ok`); member API without a session HTTP 401; public `https://host.zawertun.com` HTTP 200 and live frontend bundle includes sharing UI. User project `test.zawertun.com` HTTP 200.
-- Local checks: backend TypeScript check passed, backend suite 85/85, frontend typecheck and production build passed.
-- Existing `fdsfdfd` project record has status `running`, but its container is exited and its URL currently returns 502; this condition was observed during the deployment check and its container was not started. The `hello` project is not registered in production, so `hello.zawertun.com` returns 404.
-- No disposable PostgreSQL staging instance was available; the additive migration was applied to production after backup and confirmed by querying `to_regclass('public.project_members')`.
+Lokalnie36/36 testy brokera, w tym13 nowych regresji Unix HTTP/upgrade/concurrency, syntax i diff checks passed. Docker lab potwierdził prawdziwy idle SIGTERM exit0 i ponowne przejęcie lease. CI47678982431 dla f59c99c zakończył się success we wszystkich17 jobs; zachowano rzeczywisty SFTP i SIGKILL test. Wszystkie13 regresji drain przeszły także10 powtórzeń lokalnie. Nie jest to pełne handoff ani host attestation: SIGKILL/Docker stop timeout może wymusić zakończenie; niezależne recovery, restart policies, inventory oraz HTTP/SFTP/background leases nadal blokują uruchomienie Rust writera. Nie zmieniano production.
 
-## RECENT UPDATE — 2026-10-11
 
-- Added a dashboard and sidebar donation button plus a public `/donate` page with BLIK phone transfer and copy action. The page explains that donors can send proof to the administrator on Telegram; Patreon remains absent by request.
-- Project slugs now reject common profanity, hate terms and a curated list of political/public figure names, including simple hyphen/number evasions. Server-side validation remains authoritative.
-- Updated the accepted terms version to `2026-10-11`; existing accounts will be asked to review and accept the revised terms again.
-- Replaced dashboard activity with a curated `Ostatnie aktualizacje` list describing shipped features. Added an admin-only supporter badge control; each grant/revocation is audit logged, and the badge appears next to usernames in the panel and messenger. The PostgreSQL migration was applied and both new columns were confirmed present.
-- Supporters now get a profile accent selector (mint, ocean or violet) and a highlighted account card. Admins can switch the platform-wide seasonal theme between standard, Halloween, winter holidays and Easter; it is stored in PostgreSQL, audit logged, and applied without overriding a supporter's chosen accent. Seasonal decoration adds falling autumn leaves, winter snowflakes or spring petals; Halloween adds rare witch, bat, raven, ghost and black-cat fly-bys. Brand logo and primary buttons keep the standard mint colors. Effects do not intercept clicks and are hidden for reduced-motion preferences.
-- Production backups are stored under `/opt/zawertun-host/backups/` with `donation-slug-before-*`, `blik-page-before-*`, `supporter-badge-before-*`, `updates-dashboard-before-*` and `seasonal-theme-before-*` names. Only backend and Caddy were rebuilt/restarted. Public `/donate` and `test.zawertun.com` returned HTTP 200; `/api/health` reported all services healthy.
-- The seasonal theme deployment on October 11 completed after the initial health request hit the brief container startup window: Caddy/backend are running, public `/api/health` and `/api/theme` both return HTTP 200, and `/api/theme` currently reports the stored Halloween theme.
+## Trwała konfiguracja native SFTP — 6 grudnia 2026
 
-- Seasonal polish: added rare raven, ghost and black-cat fly-bys to Halloween and explicitly preserved the standard mint brand mark and primary button colors.
+Dodano prywatną tabelę desired/applied SFTP z generation fence, blokadami user→project→configuration i atomowym zapisem portu. Rzeczywisty workflow zapisuje zamiar przed Docker, sprawdza niezależnie zatwierdzony obraz/sieć oraz nie usuwa kontenera po niepewnym commit. Nie odtwarza zaufanej konfiguracji z Docker Env. Uzupełniono ograniczony broker o read-only ID obrazu i filtrowane parametry skonfigurowanej sieci SFTP. Ponowne sprawdzenie blokady konta przy finalizacji zapobiega zatwierdzeniu startu po cofnięciu uprawnień; operator restore pozostaje zapisanym osobno trybem tworzenia zatrzymanego kontenera.
 
-- Halloween companion: a draggable black cat uses the walking animation from the user-provided `Cat_85_Animations.zip`, wanders gently around the viewport, can be moved with touch, pointer or arrow keys, pauses when grabbed, and respects reduced-motion settings. It only appears while the Halloween theme is active.
+Lokalnie: backend162/162, broker23/23, TypeScript backend/frontend i bash syntax OK. Dodano rzeczywisty PostgreSQL concurrency fixture i disposable Docker/SSH test transferu, chroot, rotacji kluczy, zachowania plików/host key i stopped restore. CI47673169615 dla d582b86 zakończył się success we wszystkich17 jobs, w tym rzeczywisty transfer SSH, odmowa obcego/starego klucza, chroot, rotacja, zachowanie plików/host key/portu i wznowienie stopped restore. Pierwszy CI47672944151 zachowano jako failure: przed provisioningiem odrzucił niebezpieczne ancestry /opt GitHub runnera; jednorazowa VM teraz hardenuje /opt przed testem, bez osłabiania kontroli. Nie jest to pełny backup/restore ani test 300 witryn. Rust executable nadal read-only; trusted fleet collector i pełne quiescence/lease handoff pozostają blokadami. Nie zmieniano production.
 
-- The sprite cat is now larger (48 px) and occasionally blinks using its idle frames.
 
-- Halloween cat update: doubled the displayed sprite to 96 px, constrained wandering/dragging to the viewport, and adjusted the movement bounds. The cat no longer blinks; its walking animation stays continuous.
+## Wspólny lock Node/Rust — 6 grudnia 2026
 
-- Removed the blinking effect at user request because it made the sprite appear to disappear briefly. The walking animation continues uninterrupted.
+Rozpoczęto warunek konieczny integracji executable: rzeczywisty Node broker z nowego obrazu przechodzi przez launcher flock zgodny z Rust WriterLock. Prywatny named volume runtime_writer nie jest montowany do backendu. FD9 pozostaje przy procesie Node; drugi broker odpada przed unlink socketu. Launcher odrzuca links/hardlinks i niebezpieczne permissions; main Node sprawdza odziedziczony descriptor przed zmianą socketu. Nie usuwa lock file ani nie używa stale PID files.
 
-- The cat action menu exposes all 94 animation clips from the user-supplied sprite source. A frame-visibility map catches 219 transparent atlas frames and substitutes a visible walking frame, preventing the sprite from vanishing while actions play.
+Lokalnie219 Rust tests,21 Node broker tests,fmt/Clippy i odmowa testu Docker poza disposable CI przeszły. Pierwszy CI47664617636 potwierdził Docker image/lease/SIGKILL, lecz ujawnił fork/exec race w Rust Drop lock. Dodano jawny owner-PID-scoped unlock i deterministyczną regresję; poprawiony CI47665350065 dla8ca3564 zakończył się success we wszystkich16 jobs. To NIE jest pełny Runtime Manager executable/handoff: stare obrazy, Docker restart policies, kończące się mutacje, SFTP/terminal leases oraz trusted inventory collector nadal blokują przełączenie. Nie uruchomiono nic na production. Raport: docs/test-results/shared-writer-2026-12-06.md.
 
-- The cat now reacts to pointer hover, clicks, dragging, and keyboard movement with matching animation clips, then returns to its walking loop.
-- On desktop it stays clear of the fixed sidebar; while an interaction animation plays, the cat pauses its roaming so the pose remains easy to see. Short clips hold their last visible frame briefly, and the lift/pull poses loop while dragging.
-- Chosen idle, sitting, resting, eating, and movement states now loop until another behavior is selected. One-shot gestures such as scratching return to that selected state; while walking, the cat occasionally makes a small spontaneous gesture.
-- The Halloween cat can show light-hearted Polish roasts about projects on click and during occasional idle gestures. The speech bubble explicitly says these are jokes, not an automated quality or responsiveness audit.
-- Project roasts now use sharper, more direct Polish jokes about messy CSS, ugly layouts, colors and suspected mobile responsiveness.
-- One in four cat remarks can instead be the requested Russian line: “Ебать, ты валенок, как ты это вообще написал?”
-- Cat remarks remain visible for eight seconds; repeating the same text restarts the display timer.
-- Added exactly 100 more pointed Polish cat remarks without profanity. On the third cat click, it may show one random owned project in a deliberately non-functional delete prompt; pressing the button plays a short dance and reveals that the project is still safe. The button sends no request and cannot delete anything. The one-time counter is stored per account in this browser. The previously requested Russian line remains a separate 25% chance.
-- The donation confirmation instructions now offer both Telegram and the same contact email shown on the Help page.
-- PHP security update (2026-10-24): the PHP project image was rebuilt from `php:8.3.36-fpm-alpine` to address the PHP2Shell fixes. The running `bot` project now reports PHP 8.3.36; its files, network and resource limits were preserved. The previous container remains stopped under a backup name for rollback.
-- Quotas updated (2026-10-25): existing accounts and new accounts now have a default maximum of 100 projects; the admin quota validator also accepts up to 100. The file manager accepts up to 500 files in one browser selection, uploads them sequentially, and keeps the existing 20 MB per-file limit.
+
+## Supervisor i bariery komend — 6 grudnia 2026
+
+Potwierdzono i naprawiono race: idle/manual-drain supervisor ignorował command fence i mógł zatrzymać projekt podczas niepewnego CAS. Candidate i worker ponownie sprawdzają barierę; decyzja o przyjęciu stop jest atomowa z fence. Już przyjęte operacje kończą się normalnie. CommandFenced trafia do osobnego licznika deferred; inne błędy nie są ukrywane. DurableCommands wydaje jeden supervisor z tym samym, uporządkowanym inventory bez ujawniania raw controller. Powtórne attach, również przez clone, jest odrzucane; wymiana po zamknięciu wymaga pełnego recovery.
+
+Lokalnie214 Rust tests passed +1jawnie ignored Docker lab, fmt/Clippy OK. Dodano6 regresji obejmujących bariery, późno przyjęty worker, normalny koniec wcześniej przyjętego stop, SFTP drain, niepewny enable i pojedynczy attach. CI47663352675 dla f9e3212 zakończyło się success we wszystkich16 jobs, w tym rzeczywisty PostgreSQL i Docker. Executable pozostaje read-only, serwer bez zmian. Raport: docs/test-results/idle-command-integration-2026-12-06.md.
+
+
+## Trwałe komendy runtime — 6 grudnia 2026
+
+Dodano DurableCommands: PostgreSQL CAS przed lokalnym enable/stop, jeden zaakceptowany rozkaz na projekt i globalnie32, bez nieograniczonej kolejki. Rozłączenie/timeout klienta nie anuluje przyjętej komendy ani nie zwalnia jej slotów. Niepewny commit, drift/deletion lub błąd zastosowania blokuje dalsze komendy/wake/leases projektu do niezależnego recovery. Potwierdzony stale CAS/account rejection pozwala na bezpieczną nową próbę. Lista właścicieli pochodzi z odzyskanego controller, nie z parametrów klienta.
+
+Nowa regresja najpierw potwierdziła race: stary queued wake mógł uruchomić kontener podczas oczekiwania manual stop na DB. Fence instalowany przed CAS unieważnia stary epoch i blokuje świeże wake/leases, zachowując istniejące operacje/sesje. Fence pozostaje przy niepewności. Lokalnie208 Rust tests passed +1jawnie ignored Docker lab, fmt/Clippy OK. CI47662582789 dla2b7b7e0 zakończyło się success we wszystkich16 jobs, w tym rzeczywisty PostgreSQL i Docker; executable nadal read-only, serwer bez zmian. Raport: docs/test-results/durable-commands-2026-12-06.md.
+
+
+## Composed runtime startup — 4 grudnia 2026
+
+PreparedRuntime łączy jeden VerifiedFleet z pinned Bollard, ledgerem PHP + wszystkich running companions i dokładnym RecoveryPlan. Nie udostępnia operations/controller przed pełnym odzyskaniem stanu; PendingRecovery nadal wymaga jawnego potwierdzenia session quiescence. Writer lease pozostaje własnością przygotowanego/recovered managera. Nie uruchamia zatrzymanych SFTP/net2ftp; ich start wymaga nowego pełnego inventory i rezerwowania zasobów.
+
+Test integracyjny wykrył utratę ResourceDenied na granicy scheduler/controller. Dodano ograniczone klasy wyniku, wspólne dla wszystkich coalesced waiters; zachowano poprzednie API scheduler i wszystkie limity. Test wcześniejszego ogólnego OperationFailed teraz wymaga dokładnego ResourceDenied. Lokalnie198 Rust tests passed +1jawnie ignored Docker lab, fmt/Clippy OK. CI47319556955 dla fa1cba8 zakończyło się success we wszystkich16 jobs, w tym composed startup z rzeczywistym Docker/PSI/cgroups v2; executable nadal read-only. Szczegóły: docs/test-results/runtime-startup-2026-12-04.md.
+
+
+## Wnioski i weryfikacja inventory — 4 grudnia 2026
+
+Dodano rzeczywisty workflow wniosków: PostgreSQL, historia i powiadomienia, panel ucznia/admina, rezerwacja24h oraz atomowe zużycie przy tworzeniu projektu. Zwykłe tworzenie uwzględnia rezerwacje; nieudany provisioning oddaje miejsce dopiero po potwierdzonym cleanup. Odmowa brokera lub brak budżetu oznacza waiting, nie przekroczenie limitów. Migracja jest addytywna; istniejące konta/dane zachowane.
+
+Rust discovery odczytuje także zatrzymane kontenery przez przypięte ID. Fleet verifier wiąże PHP/SFTP/net2ftp, sieci i key volumes z niezależną zaufaną konfiguracją. Nie przejmuje jeszcze roli produkcyjnego writera. Lokalne wyniki:192 Rust passed +1jawnie ignored Docker lab, Clippy/fmt OK,148 backend passed,2 rzeczywiste PostgreSQL test suites passed, frontend typecheck i18 browser checks passed. CI47318129317 dla de964ab zakończyło się success we wszystkich16 jobs, w tym rzeczywisty fleet discovery/Docker i browser-interface. Szczegóły: docs/test-results/requests-fleet-2026-12-04.md. Brak zmian serwera i brak potwierdzenia pojemności300.
+
+
+## Code-only release packages — 4 grudnia 2026
+
+Dodano create/verify dla deterministycznego archiwum kodu z niezmiennego commitu i SHA-256 każdego pliku. Odczyt pochodzi z Git objects, nie z working tree; .env, live data/backups, caches, dependencies i historyczne versions są wyłączone. Verifier czyta nagłówki po512B i payload strumieniowo; odrzuca links/PAX/GNU/traversal, duplikaty, uszkodzenia i dodatkowe gzip/tar dane przed ich użyciem.13 testów offline przechodzi; pełny Python suite67 passed. CI dodatkowo buduje i sprawdza realny pakiet repozytorium. To integralność/provenance, nie podpis wydawcy; wymagany jest zaufany expected-sha256. Brak extract/deploy/rollback i brak zmian serwera.
+
+## Fail-closed installer rollback — 4 grudnia 2026
+
+Usunięto ryzyko zdjęcia firewall guards przy istniejącym managed runtime. Automatyczny host-config rollback jest ograniczony do przygotowania hosta PRZED próbą startu platformy. Start zapisuje marker przez bezpieczne deskryptory i fsync pliku/katalogu przed Docker/systemd. Po próbie startu, nieznanej fazie, obecności writer/managed/restartable containers lub niepewnym Docker inventory rollback odmawia przed zmianami. Nie usuwa kontenerów użytkowników.21 sandboxcases i istniejące testy Ubuntu przeszły; dodano je do CI. To nie jest pełny rollback aplikacji/bazy; nie testowano go na produkcji.
+
+## Staged runtime recovery — 4 grudnia 2026
+
+RecoveryPlan sprawdza pełną, stronicowaną listę intents PostgreSQL względem niezależnie zweryfikowanego inventory PHP, następnie odtwarza stan przez inspekcje Docker. Limity rozmiaru/cursorów i timeouty są obowiązkowe; błąd nie ujawnia częściowego controller i nie wykonuje start/stop/zapisówDB. Zablokowane konto otrzymuje lokalny ManualStopped bez nadpisywania trwałego intent. Wynik PendingRecovery nie udostępnia controller przed jawnym activate_after_quiescence: sesje przeżywające restart managera wymagają niezależnego wygaszenia/odtworzenia.11 nowych testów; lokalny Rust workspace169 passed,1ignored Docker opt-in. Rozszerzono też jawny test PostgreSQL o recovery; jego realny wynik wymaga osobnego joba CI. Pełny executable/collector/handoff nadal nie jest gotowy.
+
+## Domknięcie ręcznego stop — 4 grudnia 2026
+
+Supervisor rozróżnia idle sleep i dokończenie istniejącego manual stop. Po opróżnieniu HTTP/SFTP/terminal/background leases dokańcza stop bez czekania600s i bez ponownego narzucania starego desired state. Nowe wake pozostają zabronione do jawnego enable; nowszy enable nie jest cofany przez zaległy drain. Zatrzymanie już przyjęte do wykonania zachowuje blokady po timeout; enable jest kolejkowany za operacją. Dodano3 regresje, dotychczasowe testy zachowano. Biblioteka nie jest jeszcze aktywowana na serwerze.
+
+## Potwierdzony realny Docker test — 4 grudnia 2026
+
+Commit48582c0: oba CI runs47308200984/47308215285 zakończyły się success, w tym rust-docker-adoption. Rzeczywisty PHP HTTP działał przed i po Bollard stop/start, a kernel potwierdził UID/GID1000, no-new-privileges, seccomp i cgroups v2 memory128MiB/swap0/CPU0,25/PIDs64. Docker potwierdził OomKillDisable=None; poprawka obsługuje ten format bez zezwolenia na true. Walidacja sieci śpiącego kontenera przeszła bez rozluźniania NetworkID. To test jednego środowiska, nie pojemności300 ani całej izolacji.
+
+Zebrano też read-only baseline fizycznego serwera: Ubuntu26.04.1, i5-4440/4CPU,13336MiB RAM, HDD465,8GiB, Docker29.10.1/cgroups v2. Nie zmieniano usług, danych, sieci ani konfiguracji. Instalacja /opt/zawertun-host nie ma metadanych Git; przed wdrożeniem wymagane są identyfikacja snapshotu, backup i sprawdzony rollback.
+
+## Disposable Docker CI — 4 grudnia 2026
+
+Dodano job rust-docker-adoption na jednorazowym GitHub-hosted Ubuntu24.04. Buduje istniejący PHP image i sprawdza realny HTTP, UID/GID, AppArmor/no-new-privileges/seccomp oraz efektywne cgroups v2 RAM/swap/CPU/PIDs przed i po teście Rust stop/start. Test wymaga jawnego opt-in, przypiętych lab IDs i etykiet; poza tym środowiskiem skrypt odmawia pracy. Zwykłe cargo test pokazuje ten przypadek jako ignored; osobny CI job uruchamia go jawnie z --ignored.
+
+Lokalnie sprawdzono kompilację, Clippy, format, składnię bash i odmowę poza CI. Wynik rzeczywistego demona musi być odczytany z osobnego joba; nie utożsamiać go z syntetycznymi154 testami ani testem300 witryn/HDD. Nie zmieniano production.
+
+## Idle supervisor — 4 grudnia 2026
+
+Opcjonalna biblioteka uruchamia pojedynczy bounded round-robin sweep; domyślnie32 wpisy co30s, próg idle600s, oczekiwanie stop do30s. Niedawne/manual-stopped/sleeping/unknown i projekty z HTTP/SFTP/terminal/background lease są pomijane bez Docker. Controller ponownie sprawdza aktywność przed mutacją. Missed ticks są pomijane; timeout/shutdown nie anuluje przyjętego stop ani nie zwalnia jego WriterLock/slotu/budżetu.10 regresji przechodzi; pełny workspace i CI opisuje raport docs/test-results/idle-supervisor-2026-12-04.md.
+
+Supervisor nie jest uruchomiony w executable/production. Korzysta z niezmiennego zaufanego inventory PHP: dodanie projektu wymaga kontrolowanego odświeżenia tego snapshotu. Próg600s nie jest gwarancją stop dokładnie w600. sekundzie: opóźnienie obejmuje ceil(N/batch)×interval i bounded waits. Pełny gateway i rzeczywiste leases wszystkich operacji, security inventory, DB/runtime handoff i realne Docker tests nadal są wymagane.
+
+## PHP / network adoption checks — 4 grudnia 2026
+
+Dodano czyste walidatory konfiguracji PHP i sieci: przypięty image/network ID, użytkownik1000:1000, read-only rootfs, CapDrop ALL/no-new-privileges, prywatne namespaces, brak devices/host portów, bezpieczne bind/tmpfs i baseline masked/readonly paths, zaufany profil AppArmor lub etykiety SELinux, rotacja logów. Restart policy musi być `no`; stare `unless-stopped` wymaga jawnego handoff, bez automatycznej zmiany danych/usług. Topologia sieci jest dokładna i uwzględnia brak endpoint śpiącego projektu.
+
+19 nowych regresji oraz144 testy całego Rust workspace, fmt i Clippy przeszły. To syntetyczne Docker inspect, nie test izolacji kernela. Walidatory nie są jeszcze podłączone do startup executable; pełne inventory, rzeczywiste fixtures Docker/LSM, efektywne cgroups/seccomp, izolacja host gateway i wyłączny writer nadal blokują aktywację. Szczegóły: docs/test-results/runtime-configuration-2026-12-04.md.
+
+## Immutable Docker targets — 4 grudnia 2026
+
+BollardOperations otrzymuje niezmienny bounded registry project/owner→pełny container ID z zaufanego inventory. Inspect/start/stop adresują wyłącznie ID. Inspekcja odmawia przy zmianie ID/name/labels/state, a nieznany projekt lub obcy właściciel nie powoduje zapytania do Dockera. Cztery testy przez lokalny fake-Docker Unix socket sprawdzają rzeczywiste ścieżki Bollard i odmowy. To test protokołu, nie prawdziwego demona ani izolacji kontenerów. Pełny security inventory i przekazanie wyłącznego prawa zapisu nadal blokują aktywację.
+
+## Docker resource profiles — 4 grudnia 2026
+
+Dodano czysty verifier resource profile: exact project/owner/name/labels, immutable 64-hex container ID, rzeczywiste dodatnie Memory/NanoCpus/PidsLimit poniżej zaufanych ceilings, swap równy RAM oraz jednoznaczny stan. MilliCPU jest zaokrąglane w górę bez overflow. Stare projekty nie otrzymują milcząco nowych defaults; inventory musi używać faktycznych limitów.
+
+To nie jest pełny security inventory ani aktywny writer. Nadal wymagane są sprawdzenia mountów, sieci, capabilities/seccomp, efektywnych cgroups, restart policy, kompletności listy oraz wyłączny handoff. BollardOperations używa teraz przypiętego immutable ID; nie uznaje samego resource profile za pełny security inventory. Nie włączono nowego runtime i nie zmieniono serwera.
+
+Weryfikacja: 6 testów resource profile, pełne `cargo test --locked --workspace`, `cargo fmt --all --check` i workspace Clippy z `-D warnings` przeszły. Testy są syntetycznymi odpowiedziami Docker inspect, nie pomiarem rzeczywistych kontenerów. CI poprawki frontend `78b609e`: run47244783549 zakończony success, w tym browser-interface oraz oba audyty npm.
+
+## Korekta po CI — 4 grudnia 2026
+
+CI `47242869771` ujawnił nową advisory GHSA-hrxw-jjj6-2g2j obejmującą także DOMPurify 3.4.18. Poprzedni wynik audytu był pomiarem w czasie, nie gwarancją braku późniejszych advisories. Sanitizer zaktualizowano do 3.5.1, a Vite do 7.3.8; verifier nadal odrzuca stare prebuilt Monaco i sprawdza emitted ESM. Naprawiono synchronizację testu przełączania modeli edytora. Pełny npm audit: 0 findings; production build i verifier przeszły. Nie wyłączono testów ani progów audytu.
+
+Stan prac na 4 grudnia 2026, gałąź `rust-core` oparta na `production-ready`.
+
+## Oczekiwanie na start — 4 grudnia 2026
+
+- Scheduler ogranicza także callerów czekających na wynik, nie tylko liczbę operacji. Domyślnie384 globalnie i64 na projekt; trusted new_bounded pozwala ustawić jawne limity. Permit globalny jest pobierany przed pierwszym await, owner jest sprawdzany przed zajęciem slotu projektu.
+- Timeout/abort zwalnia tylko miejsce klienta, a przyjęte zadanie nadal zajmuje swój budżet. Słaby rejestr pul nie pozwala resetować limitu, gdy starsi callerzy jeszcze odbierają wynik. waiters() udostępnia licznik bez identyfikatorów.
+- Sześć nowych regresji oraz dotychczasowe50 duplikatów przechodzą. Cały Rust workspace i Clippy przeszły. Gateway nadal musi osobno ograniczać przyjęte HTTP sockets/bodies i operacje poprzedzające wywołanie scheduler; nie wdrożono go na serwerze.
+
+## Zależności i edytor — 4 grudnia 2026
+
+- npm audit wykrył DOMPurify3.4.17 wewnątrz Monaco. Usunięto publikowanie starego gotowego bundle; pełny lazy ESM jest budowany z3.4.18 i sprawdzany po buildzie. npm audit obu aplikacji zwraca0, a CI odrzuca moderate i wyższe.
+- Production Playwright potwierdził edycję, Ctrl+S, snippets, PHP, HTML/CSS completion i JSON/TS workers bez CDN. Test wykrył i naprawił stary callback Ctrl+S. Typecheck/build i verifier plików wynikowych przeszły. Raport: docs/test-results/dependency-audit-2026-12-04.md.
+- Rust OSV:208 wersji w lock,1 finding libsqlite3-sys0.37.0,0 w aktywnym grafie. Ostrzeżenie pozostaje jawne, a CI blokuje włączenie SQLite; nie oznaczono zależności w lock jako naprawionej. Nie skanowano obrazów/hosta.
+
+## HTTP Static Engine — 4 grudnia 2026
+
+- Rust obsługuje weak ETag, Last-Modified, conditional304 i pojedyncze Range206/416 z bezpiecznego deskryptora, bez pełnego buforowania pliku. Backend przekazuje wyłącznie dozwolone nagłówki i statusy; Host/status projektu i blokada właściciela są sprawdzane także dla żądań warunkowych.503 zachowuje backpressure i otrzymuje Retry-After.
+- 24 testy static crate oraz rzeczywista integracja backend→Rust na prywatnym socket przeszły. Raport i ograniczenia: docs/test-results/static-http-2026-12-04.md.
+- Nowe statyczne projekty nie mogą wybierać osobnego Docker; istniejące static/docker nie są migrowane i zachowują dotychczasowe operacje.
+- Brak cache routingu/metadanych, SPA/custom errors i kompresji. Keepalive/limity kolejek pozostają bez zmian do kolejnego pomiaru; nie wyłączano ochrony503. Feature flag nadal domyślnie Python i nie była przełączana na serwerze.
+
+## Atomowa pojemność — 4 grudnia 2026
+
+- Tworzenie rezerwuje rekord creating pod PostgreSQL advisory lock wraz z limitami total/static/PHP, świeżym max_projects właściciela, blokadą konta i alokacją dysku. Wszystkie statusy zajmują miejsce do faktycznego usunięcia. `/api/capacity` zwraca dostępność logiczną.
+- Nowe domyślne wartości są zgodne w backendzie, przykładzie .env i brokerze/Compose: 300 kont, 300/200/100 miejsc, jeden projekt nowego konta, 30 aktywnych i 500MiB. Istniejące środowisko, max_projects i obrazy nie są migrowane. School-email i Entra używają tej samej blokady pojemności kont.
+- Test realnego PostgreSQL z dwoma pulami potwierdził 12 prób przy dwóch miejscach →2 przyjęte; sprawdzono również limity konta, dysk, blokady, statusy i retry. Wyniki: docs/test-results/project-capacity-2026-12-04.md.
+- Pełne300 kwot po500MiB nie mieszczą się w istniejącym twardym budżecie120GiB. Nie zwiększono go bez odbioru. System wniosków i administracja rezerwacjami pozostają nieukończone.
+
+## Integracja intent i budżetu — 4 grudnia 2026
+
+- Nowy cel: 300 kont, 200 statycznych i 100 PHP, do 30 aktywnych PHP z obniżeniem według budżetu. Nie potwierdzono pojemności całego stosu. Zależności i ograniczenia są w ARCHITECTURE.md; nie tworzymy pustych crate ani mikroserwisów dla każdej nazwy modułu.
+- Controller wymaga guard PostgreSQL z bounded queries/timeouts przed kolejką i po oczekiwaniu. Leases i enable również sprawdzają intent. Dodano testy zmiany intent podczas kolejki, odrzucenia przed mutacją i starej odpowiedzi enable kontra nowszy stop.
+- BudgetedOperations łączy ledger z operacjami kontenera: świeże metryki na ograniczonych blocking workers, zatrzymanie tokenu po anulowaniu/błędzie i release dopiero po potwierdzonym stopie. Test kompozycji controller+adapter sprawdza odmowę i ponowne uruchomienie po zwolnieniu miejsca bez zbędnego reconcile.
+- Nowy test SQLx guard działa wyłącznie na jawnie wskazanej jednorazowej bazie; CI otrzymał osobny job dla obu integracji PostgreSQL. Wyniki realnego przebiegu są zapisywane w docs/test-results/runtime-budget-2026-12-04.md.
+- Biblioteki nie są podłączone do executable/backendu. Nadal brak pełnego inventory/recovery, atomowej koordynacji zapisu DB↔Docker, odłączenia Node broker, gateway i testu z rzeczywistym Dockerem. Nie zmieniano serwera.
+
+## Koordynacja runtime — 3 grudnia 2026
+
+- Przegląd wykrył błąd scheduler: timer zakończonego zadania mógł wygasić późniejszy wake tego samego owner/project przed jego własnym terminem. Timer jest teraz związany z unikalną tożsamością wpisu; test z wirtualnym czasem odtworzył błąd przed poprawką i przeszedł po niej.
+- Controller wymaga WriterLock i utrzymuje go również w przyjętych zadaniach start/stop po usunięciu wszystkich uchwytów. Dwa testy sprawdzają brak możliwości przejęcia blokady podczas takiej operacji i zwolnienie dopiero po jej zakończeniu. Blokada nadal nie obejmuje Node broker, Docker restart policies ani administratora.
+- Controller jest połączony z lifecycle: wymaga rejestracji z zaufanym owner UUID i desired state oraz jawnego reconcile. Po restarcie projekty zaczynają od Unknown. Rejestr ma limit 10 000 projektów i nie resetuje istniejących stanów.
+- Ręczny stop blokuje nowe leases i unieważnia oczekujące wake nawet po ponownym enable. Stop podczas startu czeka i wykonuje kompensujący stop. Błąd/panika mutacji wymaga jawnego reconcile. Przyjęty stop działa po anulowaniu klienta; limit wynosi osiem operacji.
+- Leases HTTP/SFTP/terminal/background blokują stop; supervisor musi ponowić próbę po ich zakończeniu. Metoda idle_stop wymaga 600 sekund bezczynności i zachowuje Enabled, ale nie ma jeszcze podłączonego okresowego supervisora ani gateway utrzymującego leases.
+- Dodano 12 testów koordynacji i osobny test sleep→wake z prywatnie skróconym okresem idle. To testy fake-adaptera bez kontenerów. Controller nie jest podłączony do executable/HTTP, PostgreSQL ani resource ledger. Jedyny właściciel Dockera i pełne odtwarzanie pozostają w toku. Serwer produkcyjny nie był zmieniany.
+
+## Kontynuacja Rust core — 2 grudnia 2026
+
+- Dodano opcjonalny Rust `runtime-store` dla PostgreSQL z wersjonowanym stanem projektu, CAS i stronicowym odtwarzaniem. Na oddzielnym lokalnym PostgreSQL 17.12 przetestowano 300 **syntetycznych** rekordów, współbieżną zmianę, blokadę konta i wykrycie rozjazdu ze starym backendem. Nie połączono jeszcze tej tabeli z Dockerem ani nie uruchomiono migracji na serwerze.
+- Blokada zapisu Runtime Manager przeszła test między procesami i po SIGKILL, lecz obecny broker Node i restart Dockera jej nie przestrzegają. Executor planowania używa teraz kolejki round-robin per właściciel, ogranicza backlog, rozdziela wyniki według właściciela i wygasza oczekujące zadania. Testy obejmują kolejność fairness, kolizję właściciela i timeout przy działającym workerze. Lease maszyny stanów obejmuje też zadania w tle. Jedyny właściciel Dockera, bezpieczne usypianie i budzenie PHP nadal pozostają do wykonania.
+- Dodano eksperymentalną bibliotekę operacji Bollard: starty idą przez kolejkę per właściciel, każda operacja ponownie sprawdza UUID i etykiety, stan po starcie/zatrzymaniu jest weryfikowany, a start/stop tego samego projektu są serializowane w procesie. Testy używają fałszywych operacji Dockera (2/2). Nie testowano z działającym Dockerem; moduł nie jest wystawiony w serwisie, nie podłączono go do PostgreSQL intent store ani ledger rezerwacji i nie może jeszcze zastąpić Node broker. Trzeba jeszcze połączyć ręczny stan i kolejkę tak, aby zatrzymanie anulowało oczekujący start, a po restarcie wymagać pełnej rekoncyliacji przed operacjami.
+- W prywatnym Static Service dodano ograniczone ustawienia eksperymentalne i liczniki przyczyn HTTP 503. [Macierz pomiarów](docs/test-results/static-queue-matrix-2026-12-02.md) dla 10/30/50/100/300 syntetycznych klientów wykazała, że badane odrzucenia wynikały z pełnej kolejki, bez timeoutu. Przy 300 klientach pięć powtórzeń konfiguracji 8/64 dało od 0 do 48 odpowiedzi 503; 8/128 dało od 0 do 40. Keep-alive pozostał wyłączony domyślnie. Test dotyczy tmpfs na innym procesorze, bez HDD i pełnego stosu.
+- Formularz projektu wyjaśnia teraz, dlaczego pokazuje 0 MB: istniejący obraz może mieć przydzielony cały limit 1,2 GB, nawet gdy konto ma mniej niż pięć projektów. Nie zmieniano istniejących obrazów ani danych na serwerze; automatyczna redystrybucja kwoty wymaga bezpiecznej operacji offline i osobnego odbioru.
+
+- Backend może wybrać eksperymentalny Rust static reader przez `STATIC_DELIVERY_BACKEND=rust`; domyślny transport pozostaje Python. Projekt, host i stan weryfikuje backend, gniazdo jest prywatne, a brak usługi powoduje błąd i niejawnie nie włącza drugiego transportu. Rzeczywista komunikacja backend → proces Rust na prywatnym Unix socket przeszła test fixture. Normalny tryb Rust odmawia niezamontowanego katalogu i wymaga odrębnego ext4; rzeczywiste loop mounty, SELinux i odtwarzanie po restarcie nie zostały odebrane.
+- Eksperymentalny listener ogranicza równoczesne połączenia i całkowity czas każdego do 15 sekund; testy z prawdziwymi Unix socketami obejmują powolne nagłówki, nieczytany strumień i zawieszony handler. Pomiar produkcyjny i długotrwałe DoS nadal nie zostały przeprowadzone.
+- Przygotowano ograniczony read-only inspector Docker w Rust/Bollard. Sprawdza UUID i etykiety, nie ujawnia sekretów i nie udostępnia API Dockera. Przeszedł testy z fałszywym Docker API; nie uruchamia kontenerów i nie zastępuje obecnego brokera.
+- Eksperymentalny ledger rezerwuje RAM i udział CPU pod blokadą z kontrolą PSI, limitów cgroups v2 i rekoncyliacją. Jest pamięcią jednego procesu, nie został połączony z Dockerem i nie stanowi jądrowej gwarancji; przed użyciem wymaga jednolitego managera i odtworzenia stanu po awarii.
+- Maszyna stanów PHP rozdziela ręczne zatrzymanie i automatyczny sen; aktywne HTTP, terminal i SFTP blokują idle stop. Przeszła 10 testów stanów i współbieżności, lecz pozostaje w pamięci, bez połączenia z bazą, gateway lub Dockerem.
+- Na lokalnym systemd user scope ograniczonym do 4 logicznych CPU, 13 GiB i bez swap porównano 300 syntetycznych katalogów i 300 klientów. Po dodaniu kolejki Rust zwrócił 2924/3000 oraz 2979/3000 poprawnych odpowiedzi, a po dodatkowym ograniczeniu czasu i 384 połączeń — 2941/3000; pozostałe odpowiedzi to 503. Nie stwierdzono OOM. To tmpfs i inny procesor, bez rzeczywistych użytkowników, PHP, baz, Caddy i HDD: [raport](docs/test-results/static-scope-300-2026-12-02.md).
+- Krótki test 60 000 zapytań w 3 fazach po 20 000, 16 klientów i tym samym zakresie zasobów zakończył się bez błędów i OOM; około dziewięciu sekund testu nie potwierdza braku wycieków: [raport](docs/test-results/static-soak-4cpu-2026-12-02.md).
+- Sprawdzenie 115 zależności `Cargo.lock` przez OSV 2 grudnia 2026 wykryło `RUSTSEC-2026-0592` w `url` 2.5.8; lockfile zaktualizowano do 2.5.9 i powtórne zapytanie nie zwróciło znanych podatności. To wynik w dacie sprawdzenia, nie pełny audyt bezpieczeństwa.
+- Kontrole lokalne: 49 testów Rust i Clippy, 141 testów backendu i TypeScript, 22 testy istniejącego brokera Python, po dwa testy skryptu socketu i harnessu oraz pojedynczy test rzeczywistego połączenia backend–Rust. Nowe części Dockera używają fałszywego API, a test statyczny używa zwykłych katalogów fixture.
+- Uruchamianie PHP na żądanie, bezpieczne usypianie, trwały stan, rzeczywiste Docker/SELinux, 300 kont i stron PHP, długie obciążenie oraz pełne odtwarzanie po awarii pozostają nieukończone. Zmiany nie zostały wdrożone na serwer.
+
+## Rust core — stan eksperymentu
+
+- Kopia całej historii Git przed utworzeniem gałęzi została zweryfikowana w `/home/zawe/Projects/backups/rust-core/pre-rust-core-20261202.bundle`. Serwer produkcyjny nie był zmieniany.
+- Gotowe są izolowane biblioteki odczytu statycznego, kolejki i pomiaru presji zasobów oraz eksperymentalny serwer Axum wyłącznie do odczytu; nie są zamiennikami istniejących usług. Istniejące API, Entra, broker, bazy i migracje pozostają bez zmian.
+- Pomiar 300 syntetycznych katalogów z plikami 1 KiB w tmpfs, na innym komputerze, wskazuje potencjał optymalizacji odczytu: szczegóły i błędy [w porównaniu](docs/test-results/static-rust-comparison-2026-12-02.md). Nie mierzono docelowego HDD ani obciążenia całego systemu.
+- Uruchomienie PHP na żądanie, dynamiczna rezerwacja zasobów, pełne API Rust/SQLx/Bollard, 300 prawdziwych projektów, migracja i rollback Rust pozostają do wykonania i odbioru. Osobna VM nie jest obecnie dostępna.
+
+## Przygotowanie do 300 jednoczesnych stron PHP — 2 grudnia 2026
+
+- Cel operatora to 300 jednocześnie działających stron PHP. Obecny limit produkcyjny wynosi 60 kontenerów, a każdy projekt PHP ma limit 128 MiB. Sama suma takich limitów dla 300 projektów to 37,5 GiB; serwer ma około 13 GiB pamięci. Wyniki nie potwierdzają tej pojemności.
+- W kodzie dopuszczono konfigurację do 300 kontenerów bez zmiany domyślnej wartości 60. Broker ogranicza jednoczesne inspekcje Docker do ośmiu, nadal sprawdza każdą rezerwację i zachowuje rezerwę pamięci hosta. Panel administratora ogranicza równoległe odczyty stanu projektów do dwóch dla wszystkich żądań administratorów.
+- Testy kodu obejmują 300 syntetycznych rekordów, kolejność i ograniczenie równoległości; nie są pomiarem 300 kontenerów ani rzeczywistych stron. Test obciążeniowy wymaga oddzielnej maszyny o porównywalnych zasobach oraz uzgodnionego profilu ruchu.
+- Twardy limit aktywnych obrazów wynosi 120 GiB; suma maksymalnych przydziałów 300 kont × 1200 MiB to około 352 GiB, bez baz i archiwów. MariaDB korzysta z osobnego współdzielonego obrazu 4 GiB i nie ma twardej kwoty dyskowej na użytkownika. Nie podnosić limitu na serwerze bez zmierzenia wolnej przestrzeni i opracowania kwot baz oraz kopii zewnętrznych.
+- Te zmiany nie zostały wdrożone ani włączone w produkcji; wcześniejsze limity bezpieczeństwa pozostają aktywne. Szczegóły odbioru opisano w `docs/CAPACITY_300.md`.
+
+## Zmiana adresu panelu i limitów — 2 grudnia 2026
+
+- Wdrożono commit `e5301c6` na działającym serwerze. `www.zawertun.com` zwraca HTTP 200; `zawertun.com` i `host.zawertun.com` przekierowują do `www`, zachowując ścieżkę. Dotychczasowy testowy projekt nadal zwraca HTTP 200.
+- Właściciel potwierdził dodanie callback URI `https://www.zawertun.com/api/auth/microsoft/callback` w Microsoft Entra. `/api/auth/options` pokazuje tryb Microsoft i zamkniętą rejestrację; test publicznego endpointu startowego zwrócił `redirect_uri`, `response_type=code`, scope `openid profile`, S256, state, nonce i challenge.
+- Backend, PostgreSQL, MariaDB, Docker i storage zwracają `ok`; jednostki systemd hosta i Tunnel są aktywne. Faktyczne zakończenie wejścia kontem ucznia nadal wymaga testu użytkownika w przeglądarce.
+- Ustawiono limit 5 projektów i 1200 MiB wspólnej puli konta. Po pełnej kopii migracyjnej obraz istniejącego projektu bezpiecznie zmniejszono offline z 4096 do 1200 MiB; po remount dane zachowały się (około 1,1 MiB zajętego miejsca), projekt zwraca HTTP 200.
+- Istniejące konto zachowało UUID oraz rolę `admin`; login zmieniono na `O.Klufinskyi`, limit projektów na 5, a konfiguracja TOTP administratora jest zapisana.
+- Nowe konta Entra dostają login z podpisanego `preferred_username` szkolnego konta (np. `oklufinskyi` → `O.Klufinskyi`); kolizja otrzyma sufiks oparty na `tid` i `oid`.
+- Lokalny typecheck backendu, 136 testów jednostkowych/integracyjnych oraz produkcyjna kompilacja i typecheck frontendu zakończyły się powodzeniem. Kopia migracyjna znajduje się w `/opt/zawertun-host/backups/migration/20261202T193809Z`, konfiguracja przed zmianą i źródła — w `backups/system`.
+
+## Aktualizacja Entra i konta administratora — 2 grudnia 2026
+
+- Wcześniejszy stan `host.zawertun.com` i syntetycznego loginu został zastąpiony zmianą opisaną powyżej: panelem `www.zawertun.com` i loginem `O.Klufinskyi`.
+- Konto zachowuje UUID i rolę `admin`; ustawiono TOTP administratora. Wartość sekretu aplikacji przekazana w rozmowie wymaga rotacji po przetestowaniu wejścia.
+- Administrator logujący się przez Microsoft najpierw trafia do 10-minutowej sesji oczekującej. Backend nie udostępnia panelu przed poprawnym kodem TOTP. Pierwsze wejście wyświetla klucz rejestracyjny, zapisany szyfrowany w bazie; następne wejścia wymagają kodu z aplikacji.
+- Nowy przepływ został wdrożony po przejściu TypeScript check, builda frontendu, testów OIDC/TOTP (22/22), testów frontendu (14/14) i integracji callbacku + administratora + MFA na odizolowanym PostgreSQL (1/1). Tymczasowy kontener i sieć testowa zostały usunięte.
+- Backend i Caddy działają; backend jest healthy, strona publiczna zwraca HTTP 200, a tryb rejestracji publicznej pozostaje wyłączony. Nadal trzeba potwierdzić rzeczywiste logowanie szkolnym kontem. Ostatnie wcześniej zebrane próby callbacku kończyły się odmową; po włączeniu bezpiecznej diagnostyki nowej próby jeszcze nie było.
+- Wdrożenie znajduje się w commicie `52bf483` (gałąź `production-ready`). Kopia poprzednich źródeł i tagi obrazów sprzed aktualizacji zapisane są w katalogu `/root` z prawami root-only.
+
+## Odbiór na serwerze Ubuntu 26.04 — 2 grudnia 2026
+
+- Po zgodzie operatora zatrzymano i usunięto poprzednią instalację Zawertun Host oraz Telegram Content Manager wraz z aktywnymi danymi. System operacyjny, SSH, reguły sieciowe administratora, DNS i domena pozostały nietknięte. Przed usunięciem zapisano kopie w `/root/zawertun-predeploy-20261202T1425Z`; pozostają one wyłącznie do awaryjnego rollbacku.
+- Przygotowano nową instalację Docker CE 29.10.1 i Compose V2 2.40.3. Potwierdzono cgroups v2, AppArmor, build obrazów runtime, konfigurację host firewall guard i izolację sieci. Konfiguracja zawiera wygenerowane sekrety lokalne z prawami 0600; identyfikatory Entra podano w `.env`, a ujawniony client secret nie został zapisany ani użyty.
+- Na serwerze uruchomiono tymczasowy Compose bez publicznego Cloudflare Tunnel. Wszystkie usługi osiągnęły stan healthy. Pełny przebieg integracyjny zakończył się wynikiem **25/25**; raport: [Ubuntu integration](docs/test-results/ubuntu-server-integration-2026-12-02.md).
+- Test odkrył zawieszanie odpowiedzi SFTP przez `INPUT` host guard. Dodano wąską regułę `ESTABLISHED,RELATED` przed blokadą nowych połączeń z mostów `zh+`; test instalatora potwierdza kolejność reguł. Następny przebieg SFTP oraz pełna integracja przeszły.
+- Po teście usunięto konta fixture, testowe projekty i bazy, kontenery, sieci, obrazy loop/ext4 i wolumeny Compose. Docker pozostał aktywny, a wymagany przez niego storage broker pracuje bez testowych mountów (około 17 MiB RAM).
+- Po żądaniu operatora `zawertun-host.service` uruchomiono i włączono w `multi-user.target`; stack Compose działa, a `scripts/install-ubuntu.sh --check` zwrócił `ok` dla backendu, PostgreSQL, MariaDB, Docker i storage. Caddy mapuje porty wyłącznie na loopback (`127.0.0.1:80` i `127.0.0.1:8443`).
+- Po żądaniu operatora uruchomiono istniejący Cloudflare Tunnel `zawertun-host`; `cloudflared.service` jest aktywna i włączona przy starcie. Istniejące rekordy `@`, `host`, `db` i `*` pozostawiono; ich opublikowane trasy poprawiono z niedostępnego loopbacku kontenera na usługę `http://caddy:80`. Zewnętrzny HTTPS zwracał HTTP 200 dla `host.zawertun.com` i `db.zawertun.com`; Cloudflare connector ma cztery zdrowe edge-połączenia. Porty serwera pozostają loopback-only.
+- Backend pracuje w `AUTH_MODE=microsoft`; `REGISTRATION_OPEN=false`, `ADMIN_TOTP_REQUIRED=true`, identyfikatory Entra, callback URI i client secret są w root-only `.env` (0600). Właściciel dodał nowy redirect URI. `/api/auth/options` potwierdza tryb Microsoft; rzeczywiste zakończenie szkolnego logowania nadal wymaga próby w przeglądarce.
+- `systemd-networkd-wait-online.service` nadal ma wcześniejszy status failed; jego konfiguracji nie zmieniano, ponieważ może należeć do sieci Tailscale/hosta.
+- Cloudflare Tunnel działa, ale logowanie uczniów i konto administratora wymagają zakończenia konfiguracji Entra i testów operatora.
+
+## Wykonane i sprawdzone lokalnie
+
+- Zapisano i zweryfikowano kopię pełnej historii Git przed zmianami.
+- Naprawiono remount brokera, rozdzielono archiwa i aktywny budżet dysku, dodano rezerwację bloków.
+- Dodano cleanup nieudanego tworzenia projektów i odzyskiwanie po ponownym starcie backendu.
+- Ujednolicono limity i przywrócono podział quota między projektami.
+- Generator konfiguracji tworzy komplet podstawowych sekretów w pliku 0600.
+- Nowe PHP korzysta z zaimplementowanego runtime Docker.
+- Dodano odzyskiwanie lokalnego hasła, odwołanie sesji i TOTP administratora.
+- Dodano Entra OIDC z PKCE S256, state, nonce, weryfikacją podpisu RS256, issuer, audience, terminu, tid, oid, acct, UPN i opcjonalnej grupy.
+- Dodano jednorazowe powiązanie istniejącego konta z tożsamością Microsoft.
+- Dodano alternatywę szkolnego e-maila z obowiązkowym potwierdzeniem.
+- Bieżący zestaw backendu obejmuje 135 pozytywnie zakończonych przypadków. Testy runtime brokera obejmują kolejnych 20 przypadków, a testy Python storage/migracji 47 przypadków.
+- Osobne testy na tymczasowym PostgreSQL 17 sprawdziły reset hasła/TOTP, przepływ Entra/powiązania i wariant szkolnej poczty. Rozszerzony zestaw siedmiu fixture PostgreSQL oczekuje na powtórzenie w VM po ostatnich zmianach.
+- TypeScript backendu i frontendu oraz produkcyjny build Vite przeszły.
+- Production dependency audit npm dla obu aplikacji zwrócił 0 po aktualizacji locków.
+- Testy przeglądarkowe fixture zakończyły 14 scenariuszy, a osobny Chromium potwierdził zachowanie cookie w sandbox iframe. To właśnie wykazało, że obecny Net2FTP nie ma bezpiecznego przepływu sesji; funkcja jest więc domyślnie i produkcyjnie zablokowana.
+- Terminal projektu jest uruchamiany jako UID/GID 1000, bez dodatkowych capabilities kontenera projektu. Instalacja pakietów pozostaje wyłącznie w ograniczonym builderze.
+- Archiwa nowych usuniętych projektów mają właściciela i osobny budżet konta; przekroczenie usuwa najstarszy archiwalny obraz tylko tego samego właściciela. Stare archiwa bez metadanych nie są automatycznie przypisywane ani usuwane.
+
+## Przygotowanie Ubuntu Server i późniejszego przejścia na AlmaLinux
+
+- Zmieniony priorytet: najpierw wspierany Ubuntu Server, następnie zachowanie osobnego wariantu AlmaLinux/Rocky 9. Docelowy serwer ma Ubuntu 26.04.1 LTS.
+- Powyższy opis inwentaryzacji dotyczy stanu przed odbiorem z 2 grudnia. Bieżące działanie na serwerze jest opisane w sekcji „Odbiór na serwerze Ubuntu 26.04”.
+- Nie można użyć serwera jako testowej czystej instalacji. Przed aktualizacją trzeba przygotować i zweryfikować kopię zapasową, zachować istniejące UUID, uprawnienia, domeny i klucze oraz sprawdzić rollback na oddzielnej VM.
+- Dodano oddzielny instalator Ubuntu 24.04/26.04, profil AppArmor, reguły iptables `DOCKER-USER`, jednostki systemd, health check, Compose metrics wyłącznie na loopback i przewodnik [Ubuntu](docs/UBUNTU.md). Instalator odmawia pracy na hoście z istniejącymi danymi Dockera lub projektów.
+- Lokalne testy `bash -n`, `bash tests/install-ubuntu.sh`, `git diff --check` i walidacja Compose z profilami `tunnel,telegram` oraz losowymi tymczasowymi wymaganymi zmiennymi przeszły. Potwierdzono AppArmor, `no-new-privileges` i porty wyłącznie loopback. Testy nie uruchamiały usług ani firewalla hosta.
+- Wykonano odbiór Ubuntu Server 24.04 w jednorazowej VM z czystego obrazu cloud-init: pobranie podpisanego repozytorium Dockera i instalacja Docker Engine, weryfikacja Compose 2.40.3 SHA-256, przygotowanie systemd/AppArmor, budowa sześciu obrazów runtime, start platformy i `install-ubuntu.sh --check`.
+- Wykryto i naprawiono w VM: brak katalogu nadrzędnego snapshotu, brak `CAP_NET_ADMIN` dla firewallu przy zbyt szerokim umieszczeniu go w storage brokerze, duplikat Compose `security_opt`, błędny HTTP endpoint w `--check` oraz wyścig backupu przy starcie po restarcie. Jednostka platformy czeka teraz na readiness Compose, a backup zależy od zakończenia startu platformy.
+- W przerwanym teście migracji odkryto dwa kolejne problemy na czystym celu: brak host-auth SCRAM dla wewnętrznej podsieci PostgreSQL oraz healthcheck MariaDB zależny od pustego lokalnego pliku healthcheck. Compose jawnie konfiguruje SCRAM, a test InnoDB używa lokalnego gniazda MariaDB. Po utworzeniu świeżego wolumenu PostgreSQL stack osiągnął healthy, `install-ubuntu.sh --check` zwrócił wszystkie pięć usług `ok`, a `systemctl --failed` było puste.
+- Backend administrował MariaDB przez root nad TCP. Zmieniono go na Unix-socket, współdzielony wyłącznie backendowi i DB; backup, restore i healthcheck używają tego gniazda, a root nie ma konta wildcard. Kopia teraz czeka na healthcheck backendu i odświeża konfigurację Caddy po wznowieniu usług.
+- Najnowsza próba w Ubuntu VM potwierdziła wznowienie usług po przerwanym `fsfreeze`. VM zatrzymano przed zakończeniem testów miejsca i pełnego odtworzenia, gdy hostowi zabrakło miejsca na dysku podczas zapisu jednorazowego obrazu QEMU. Usunięto wyłącznie plik dysku tej disposable VM; obecny host odzyskał 11 GiB wolnego miejsca. Backup/restore nadal pozostaje niezaliczony.
+- Ostatni roundtrip Ubuntu nie jest zaliczony: przerwano go przed weryfikacją odtworzonych rekordów, routingu HTTP i kluczy SFTP. Test backupu dziennego oraz weryfikacja manifestu migracyjnego przeszły; restore wymaga ponownego przebiegu na świeżym celu.
+- Po dwóch restartach VM systemd uruchomił loop mount MariaDB przed Docker; `install-ubuntu.sh --check` zwrócił backend/postgres/mariadb/docker/storage `ok`, wszystkie siedem podstawowych kontenerów osiągnęło healthy i `systemctl --failed` był pusty.
+- Ręcznie uruchomiono pełną dzienną kopię na czystej VM. Zawartość miała `.complete`, a wszystkie wpisy `SHA256SUMS` zweryfikowano.
+- Nadal nie wykonano end-to-end backup/restore migawki migracyjnej z syntetycznymi projektami, próby izolacji ruchu z działającego kontenera projektu, Cloudflare Tunnel i rollback. Ubuntu 26.04 nie było testowane na VM. Obecnego serwera z danymi nie aktualizować przed tymi testami i zweryfikowanym pełnym migration roundtrip na staging.
+
+## Próba AlmaLinux 9
+
+- Na jednorazowej VM AlmaLinux 9.9 potwierdzono SELinux Enforcing, cgroups v2, podpisany Docker Compose 2.40.3, politykę SELinux, firewalld/nftables i uruchomienie siedmiu usług Compose ze zdrowym PostgreSQL, MariaDB, runtime i backendem.
+- Test obrazu Net2FTP/SFTP potwierdził chroot, odrzucenie złego klucza, zapis pliku, read-only rootfs i brak zdarzeń OOM. Nie oznacza to dopuszczenia webowego Net2FTP.
+- Pełny roundtrip v6 zakończył się powodzeniem. Zachował trzy projekty dwóch właścicieli, UUID, pliki, domeny, granty PostgreSQL/MariaDB, stan Entra, sekret plikowy i dwa niezależne zestawy kluczy SFTP; obcy klucz został odrzucony. Potwierdził też wznowienie po przerwanym `fsfreeze`, odmowę kopii bez rezerwy dysku, pełną kopię dzienną i odtworzenie na pustym celu.
+- Wcześniejsze przebiegi ujawniły i doprowadziły do naprawy: błędnej nazwy volume kluczy, braku portu na bridge `Internal=true`, rekursji fixture `fsfreeze`, pseudobazy ext4 `#mysql50#lost+found` w dumpie MariaDB oraz zbyt wąskiej walidacji nowych markerów archiwum. Po poprawkach końcowy przebieg przeszedł na SELinux Enforcing.
+- Ostatni pełny test integracyjny w tej VM przeszedł 25 scenariuszy integracyjnych z dwoma kontami użytkowników. Transfer 20 MiB osiągnął szczyt 338 MiB przy limicie backendu 384 MiB; kontener nie uruchomił się ponownie. Osobna próba sześciu równoczesnych logowań Argon2 i pobierania pliku również przeszła bez OOM i restartu.
+- Исправление MariaDB backup/restore теперь экспортирует только tenant-схемы и повторно создаёт ограниченные учётные записи из зашифрованных записей PostgreSQL. Его TypeScript и unit-проверки проходят, но полный roundtrip после этого изменения ещё нужно повторить.
+
+## W toku
+
+Siedem fixture PostgreSQL, pełny roundtrip po ostatniej zmianie backup/restore MariaDB, restart VM po bieżącej rewizji, test prawdziwego UI oraz osobny odbiór Rocky Linux 9. Po ich zakończeniu trzeba wykonać skan obrazów i uzgodnić rozwiązanie twardej kwoty współdzielonej MariaDB.
+
+## Granice bieżących wyników
+
+Nowe logowanie pozostaje wyłączone w domyślnej konfiguracji. Nie wykonano logowania przez rzeczywisty tenant szkoły, ponieważ wymagane są zatwierdzenie administratora, konfiguracja claimów/grupy i nowy sekret aplikacji. Wartość sekretu przesłana w rozmowie wymaga wymiany i nie została zapisana w repozytorium.
+
+Testowy PostgreSQL działał w tymczasowym katalogu i na prywatnym Unix-sokecie. Testy OIDC używały tymczasowych kluczy RSA i kontrolowanego dostawcy. Wyniki poprzednich wdrożeń zachowano w `docs/history/STATUS-before-production-ready.md`.
+
+Nie sprawdzono jeszcze rzeczywistego adresu klienta i anty-spoofingu przez Cloudflare Tunnel. DNS i domena pozostały bez zmian; tunel jest wyłączony. Konto utworzone wyłącznie przez Entra nie ma jeszcze samoobsługowego usunięcia z ponownym uwierzytelnieniem Microsoft; do czasu wdrożenia wymaga audytowanej obsługi administracyjnej.
+
+Projekt nie jest jeszcze gotowy do publicznego uruchomienia i wymaga dalszego odbioru P0/P1 z `ROADMAP.md`.
+
+Pierwszy realny CI run47248660709: PHPHTTP/kernel UID/AppArmor/seccomp/cgroups passed, Rust odrzucił Isolation. Przyczyną jest wymaganie jawnego OomKillDisable=false zamiast obsługi null/unset na cgroups v2; opcja nie jest tam wspierana. Walidator odrzuca true, akceptuje unset/default; limity memory/swap i test kernela pozostają obowiązkowe. Dodano regresję i ograniczoną diagnostykę tego pola. Źródło: https://docs.docker.com/engine/containers/runmetrics/ . Dalszy realny test pozostaje wymagany; nie wyłączono joba.

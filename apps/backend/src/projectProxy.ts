@@ -1,3 +1,4 @@
+import type {Sql} from 'postgres';
 type ProjectRoute={id:string;slug:string;runtime:string;execution_mode?:string;status:string};
 const validSlug=(value:string)=>/^[a-z][a-z0-9-]{1,30}[a-z0-9]$/.test(value);
 const validDomain=(value:string)=>value.length<=253&&value.split('.').every(label=>label.length>0&&label.length<=63&&/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(label));
@@ -11,4 +12,11 @@ export function projectProxySite(project:ProjectRoute,baseDomain:string):string|
  if(mode==='shared_php'&&project.runtime==='php'&&project.status==='running')return `${host} {\n root * /srv/projects/${project.id}\n php_fastcgi unix//run/php-projects/${project.id}.sock\n file_server\n}\n`;
  if(mode==='static'&&project.runtime==='static'&&project.status==='running')return `${host} {\n rewrite * /_public/${project.id}{uri}\n reverse_proxy backend:3000\n}\n`;
  return null;
+}
+
+/** Authoritative source for generated routes, including direct PHP paths that
+ * do not cross the backend per request. Never publish blocked-owner routes. */
+export async function routingProjects(sql:Sql):Promise<ProjectRoute[]>{
+ const rows=await sql<ProjectRoute[]>`select p.id,p.slug,p.runtime,p.execution_mode,p.status from projects p join users u on u.id=p.user_id where p.status in ('running','stopped') and not u.disabled and (not u.banned or (u.banned_until is not null and u.banned_until<=now()))`;
+ return Array.from(rows);
 }

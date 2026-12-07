@@ -1,0 +1,144 @@
+{
+  "implementation": "existing Python storage broker static HTTP handler",
+  "fixture": "300 temporary directories, 1 KiB file each, warm page cache, Unix HTTP socket; simulated mount status",
+  "limitations": [
+    "microbenchmark only",
+    "client and server share one machine",
+    "no Caddy, database, Docker, ext4 loop mounts or real disk workload"
+  ],
+  "python": "3.14.8 (main, Oct  2 2026, 10:23:31) [GCC 16.2.1 20260810]",
+  "os": "Linux 7.2.11-arch1-1",
+  "cpu_model": "12th Gen Intel(R) Core(TM) i5-12450H",
+  "clock_ticks_per_second": 100,
+  "runs": [
+    {
+      "concurrency": 1,
+      "requests": 3000,
+      "duration_seconds": 1.824,
+      "statuses": {
+        "200": 3000
+      },
+      "successful_requests_per_second": 1644.5,
+      "successful_p50_ms": 0.535,
+      "successful_p95_ms": 0.798,
+      "successful_p99_ms": 1.392,
+      "server_before": {
+        "VmHWM": "21740 kB",
+        "VmRSS": "21740 kB",
+        "Threads": "1",
+        "cpu_ticks": 17,
+        "io": {
+          "rchar": 1021919,
+          "wchar": 0,
+          "syscr": 634,
+          "syscw": 0,
+          "read_bytes": 0,
+          "write_bytes": 0,
+          "cancelled_write_bytes": 0
+        }
+      },
+      "server_after": {
+        "VmHWM": "22284 kB",
+        "VmRSS": "21940 kB",
+        "Threads": "1",
+        "cpu_ticks": 181,
+        "io": {
+          "rchar": 4093919,
+          "wchar": 0,
+          "syscr": 6634,
+          "syscw": 0,
+          "read_bytes": 0,
+          "write_bytes": 0,
+          "cancelled_write_bytes": 0
+        }
+      }
+    },
+    {
+      "concurrency": 4,
+      "requests": 3000,
+      "duration_seconds": 1.309,
+      "statuses": {
+        "200": 2606,
+        "503": 394
+      },
+      "successful_requests_per_second": 1991.4,
+      "successful_p50_ms": 1.842,
+      "successful_p95_ms": 3.023,
+      "successful_p99_ms": 3.868,
+      "server_before": {
+        "VmHWM": "22284 kB",
+        "VmRSS": "21940 kB",
+        "Threads": "1",
+        "cpu_ticks": 181,
+        "io": {
+          "rchar": 4093919,
+          "wchar": 0,
+          "syscr": 6634,
+          "syscw": 0,
+          "read_bytes": 0,
+          "write_bytes": 0,
+          "cancelled_write_bytes": 0
+        }
+      },
+      "server_after": {
+        "VmHWM": "23796 kB",
+        "VmRSS": "23208 kB",
+        "Threads": "1",
+        "cpu_ticks": 346,
+        "io": {
+          "rchar": 6762468,
+          "wchar": 0,
+          "syscr": 11847,
+          "syscw": 0,
+          "read_bytes": 0,
+          "write_bytes": 0,
+          "cancelled_write_bytes": 0
+        }
+      }
+    },
+    {
+      "concurrency": 16,
+      "requests": 3000,
+      "duration_seconds": 0.195,
+      "statuses": {
+        "200": 326,
+        "503": 130,
+        "client-BlockingIOError": 2544
+      },
+      "successful_requests_per_second": 1669.5,
+      "successful_p50_ms": 5.746,
+      "successful_p95_ms": 7.476,
+      "successful_p99_ms": 16.741,
+      "server_before": {
+        "VmHWM": "23796 kB",
+        "VmRSS": "23208 kB",
+        "Threads": "1",
+        "cpu_ticks": 346,
+        "io": {
+          "rchar": 6762468,
+          "wchar": 0,
+          "syscr": 11847,
+          "syscw": 0,
+          "read_bytes": 0,
+          "write_bytes": 0,
+          "cancelled_write_bytes": 0
+        }
+      },
+      "server_after": {
+        "VmHWM": "23796 kB",
+        "VmRSS": "23324 kB",
+        "Threads": "1",
+        "cpu_ticks": 370,
+        "io": {
+          "rchar": 7096292,
+          "wchar": 0,
+          "syscr": 12499,
+          "syscw": 0,
+          "read_bytes": 0,
+          "write_bytes": 0,
+          "cancelled_write_bytes": 0
+        }
+      }
+    }
+  ]
+}

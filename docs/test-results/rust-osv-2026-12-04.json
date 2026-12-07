@@ -1,0 +1,19 @@
+{
+  "checked_at": "2026-12-04T00:58:15.540085+00:00",
+  "source": "https://api.osv.dev/v1/querybatch",
+  "cargo_lock_sha256": "6204f8dd5686808683e5e551246d623c2dbb25cc30116bba9860da232babb4f4",
+  "packages_queried": 208,
+  "findings": [
+    {
+      "name": "libsqlite3-sys",
+      "version": "0.37.0",
+      "advisories": [
+        "RUSTSEC-2026-0459"
+      ],
+      "present_in_resolved_tree": false
+    }
+  ],
+  "scope": "Registry dependencies in Cargo.lock; advisory database snapshot, not a code or image audit.",
+  "resolved_tree": "rust-active-dependencies-2026-12-04.txt",
+  "active_affected_versions": 0
+}

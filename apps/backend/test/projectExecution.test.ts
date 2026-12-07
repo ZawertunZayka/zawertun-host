@@ -39,3 +39,16 @@ test('container-only APIs reject lightweight projects with HTTP 409',()=>{
  assert.throws(()=>requireProjectContainer(noDocker),(error:any)=>error.statusCode===409);
  assert.doesNotThrow(()=>requireProjectContainer(docker));
 });
+
+
+test('transitional control-plane states cannot masquerade as a running Docker project or restart static hosting',async()=>{
+ for(const status of ['creating','deleting','provision_failed','suspended']){
+  let calls=0;
+  assert.equal(await projectStatus({execution_mode:'docker',status},async()=>{calls++;return 'running';}),status);
+  assert.equal(calls,0);
+  for(const action of ['start','stop','restart'] as const){
+   await assert.rejects(applyStaticProjectAction({execution_mode:'static',status},action,{updateStatus:async()=>{calls++;},reloadProxy:async()=>{calls++;}}),(error:any)=>error.code==='PROJECT_PROVISIONING_STATE_CHANGED');
+  }
+  assert.equal(calls,0);
+ }
+});

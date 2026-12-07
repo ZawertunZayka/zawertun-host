@@ -1,0 +1,27 @@
+[package]
+name = "zawertun-runtime-inspector"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+axum = "0.8.9"
+bollard = { version = "0.21.1", default-features = false, features = ["pipe"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1.52", features = ["net", "rt-multi-thread", "macros", "sync", "signal", "time"] }
+tracing = "0.1"
+uuid = { version = "1.28", features = ["serde", "v4"] }
+libc = "0.2"
+zawertun-scheduler = { path = "../scheduler" }
+zawertun-project-lifecycle = { path = "../lifecycle" }
+zawertun-runtime-store = { path = "../runtime-store" }
+zawertun-resource-policy = { path = "../resource-policy" }
+
+sqlx = { version = "=0.9.0", default-features = false, features = ["runtime-tokio", "postgres", "uuid"] }
+
+[dev-dependencies]
+tokio = { version = "1.52", features = ["test-util"] }
+tempfile = "3"
+tower = { version = "0.5.3", features = ["util"] }
+http-body-util = "0.1"

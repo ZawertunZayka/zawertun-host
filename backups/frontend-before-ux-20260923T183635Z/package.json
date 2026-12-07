@@ -1,1 +1,0 @@
-{"name":"zawertun-frontend","private":true,"type":"module","scripts":{"dev":"vite","build":"vite build"},"dependencies":{"react":"^19.1.1","react-dom":"^19.1.1","@xterm/xterm":"^5.5.0","@xterm/addon-fit":"^0.10.0","lucide-react":"^0.468.0"},"devDependencies":{"vite":"^7.1.5","typescript":"^5.9.2","@types/react":"^19.1.13","@types/react-dom":"^19.1.9"}}

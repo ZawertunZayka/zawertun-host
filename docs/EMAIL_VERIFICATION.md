@@ -1,39 +1,11 @@
-# Potwierdzanie adresu e-mail
+# Potwierdzanie szkolnego e-maila
 
-Backend obsługuje potwierdzanie adresu przez link ważny 24 godziny. W bazie przechowywany jest skrót tokenu, a konto blokowane jest przy logowaniu dopiero po włączeniu wymaganej weryfikacji. Dotychczasowe konta pozostają potwierdzone.
+Szkolne logowanie Microsoft Entra jest opisane w [konfiguracji Entra](MICROSOFT_ENTRA.md). Potwierdzenie szkolnej skrzynki służy jako alternatywa po uzgodnieniu ze szkołą i sprawdzeniu odbierania zewnętrznych wiadomości.
 
-Jeśli Google nie udostępnia hasła aplikacji, użyj przygotowanego [Gmail Apps Script bridge](GMAIL_APPS_SCRIPT.md). Umożliwia wysyłkę z własnego Gmaila bez używania hasła konta. Konfiguracja SMTP poniżej jest alternatywą dla dostawcy SMTP, który udostępnia hasło aplikacyjne.
+Ustaw `AUTH_MODE=school_email`, skonfiguruj SMTP albo Gmail bridge, a następnie ustaw `REGISTRATION_OPEN=true`. Domena rejestracji musi być dokładnie `zstigliwicepl.onmicrosoft.com`. Backend wymusza potwierdzenie bez dodatkowej flagi. Link działa raz i wygasa po 24 godzinach. Ponowne wysłanie wymaga hasła ZSTI Host i jest ograniczone liczbą żądań.
 
-## Konfiguracja produkcyjna
+Istniejące konta szkolne wymagają świeżego potwierdzenia skrzynki w tym trybie. Na stronie logowania wybierz ponowne wysłanie linku. Konta spoza szkolnej domeny zachowują dane na czas uzgodnionej migracji, a dostęp szkolny wymaga powiązania z Entra lub rozpatrzenia sprawy przez administratora.
 
-W `/opt/zawertun-host/.env` ustaw wartości od dostawcy poczty:
+Port SMTP 587 używa STARTTLS, a port 465 używa TLS od początku. Wymagana wersja TLS wynosi co najmniej 1.2. Transport poczty wymaga `SMTP_HOST`, `SMTP_FROM` oraz spójnej pary `SMTP_USER` i `SMTP_PASSWORD`. Konfiguracja powinna korzystać z zatwierdzonego nadawcy.
 
-```dotenv
-EMAIL_VERIFICATION_REQUIRED=true
-SMTP_HOST=smtp.provider.example
-SMTP_PORT=587
-SMTP_USER=twoj-login-smtp
-SMTP_PASSWORD=haslo-lub-klucz-smtp
-SMTP_FROM=noreply@zawertun.com
-SMTP_FROM_NAME=Zawertun Host
-```
-
-Użyj nadawcy zweryfikowanego u dostawcy SMTP. Port 587 używa STARTTLS; port 465 używa TLS od początku połączenia. Jeśli dostawca nie wymaga uwierzytelnienia, pozostaw `SMTP_USER` i `SMTP_PASSWORD` puste. Nie wysyłaj danych SMTP w czacie i nie zapisuj ich w repozytorium.
-
-Po zapisaniu `.env` uruchom backend ponownie:
-
-```sh
-cd /opt/zawertun-host
-docker compose up -d --no-deps backend
-docker compose logs --tail=80 backend
-```
-
-Wymagane ustawienie nie uruchomi się bez `SMTP_HOST` i `SMTP_FROM`. Błędy dostarczenia nie zapisują hasła ani linku potwierdzającego do logów. Użytkownik może ponowić wysłanie ze strony logowania, używając loginu/e-maila oraz hasła.
-
-## Zachowanie
-
-- Rejestracja wysyła link tylko gdy `EMAIL_VERIFICATION_REQUIRED=true`.
-- Link prowadzi do `/verify-email?token=…`, działa raz i wygasa po 24 godzinach.
-- Ponowne wysłanie jest ograniczone rate limiterem; odpowiedź nie ujawnia, czy konto istnieje.
-- Istniejące konta są oznaczone jako zweryfikowane przy migracji.
-- Przy `EMAIL_VERIFICATION_REQUIRED=false` dotychczasowa rejestracja i logowanie działają jak wcześniej.
+Odzyskiwanie lokalnego hasła wysyła trzydziestominutowy, jednorazowy link. Zmiana hasła unieważnia sesje. W trybie Microsoft odzyskiwanie szkolnego hasła odbywa się w usługach szkoły i Microsoft. Administrator korzysta z oddzielnego wejścia awaryjnego i TOTP.

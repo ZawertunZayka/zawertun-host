@@ -1,0 +1,512 @@
+{
+  "implementation": "external experimental server",
+  "fixture": "300 temporary directories, 1 KiB file each, warm page cache, Unix HTTP socket; simulated mount status",
+  "limitations": [
+    "microbenchmark only",
+    "300 synthetic project directories, not authenticated users",
+    "client and server share one machine",
+    "no Caddy, database, Docker, ext4 loop mounts or real disk workload",
+    "cgroup memory.peak includes fixture setup and client",
+    "same-filesystem hardlink probe differs from separate production ext4 project mounts"
+  ],
+  "python": "3.14.8 (main, Oct  2 2026, 10:23:31) [GCC 16.2.1 20260810]",
+  "os": "Linux 7.2.11-arch1-1",
+  "cpu_model": "12th Gen Intel(R) Core(TM) i5-12450H",
+  "clock_ticks_per_second": 100,
+  "keepalive_requested": false,
+  "cgroup_initial": {
+    "cpu.max": "400000 100000",
+    "cpu.stat": "usage_usec 73010\nuser_usec 61221\nsystem_usec 11789\nnice_usec 0\ncore_sched.force_idle_usec 0\nnr_periods 0\nnr_throttled 0\nthrottled_usec 0\nnr_bursts 0\nburst_usec 0",
+    "memory.max": "13958643712",
+    "memory.swap.max": "0",
+    "memory.current": "14905344",
+    "memory.peak": "14905344",
+    "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\nsock_throttled 0",
+    "io.stat": null,
+    "cpu_affinity": [
+      0,
+      1,
+      2,
+      3
+    ]
+  },
+  "path_isolation": {
+    "encoded_traversal": {
+      "status": 404,
+      "sentinel_exposed": false
+    },
+    "symlink": {
+      "status": 404,
+      "sentinel_exposed": false
+    },
+    "hardlink_same_filesystem": {
+      "status": 404,
+      "sentinel_exposed": false
+    },
+    "unknown_project": {
+      "status": 404,
+      "sentinel_exposed": false
+    },
+    "head": {
+      "status": 200,
+      "sentinel_exposed": false
+    }
+  },
+  "runs": [
+    {
+      "concurrency": 10,
+      "requests": 3000,
+      "duration_seconds": 0.514,
+      "synchronized_first_wave": true,
+      "statuses": {
+        "200": 3000
+      },
+      "successful_requests_per_second": 5839.5,
+      "all_p50_ms": 1.554,
+      "all_p95_ms": 2.881,
+      "all_p99_ms": 3.739,
+      "by_status_latency_ms": {
+        "200": {
+          "p50": 1.554,
+          "p95": 2.881,
+          "p99": 3.739
+        }
+      },
+      "connect_attempts": 3000,
+      "connections_opened": 3000,
+      "admission_rejections": {
+        "queue_full": 0,
+        "queue_wait_timeout": 0
+      },
+      "successful_p50_ms": 1.554,
+      "successful_p95_ms": 2.881,
+      "successful_p99_ms": 3.739,
+      "server_before": {
+        "VmHWM": "4216 kB",
+        "VmRSS": "4216 kB",
+        "Threads": "6",
+        "cpu_ticks": 2,
+        "io": {
+          "rchar": 321286,
+          "wchar": 374951,
+          "syscr": 332,
+          "syscw": 1674,
+          "read_bytes": 0,
+          "write_bytes": 0,
+          "cancelled_write_bytes": 0
+        }
+      },
+      "server_after": {
+        "VmHWM": "4840 kB",
+        "VmRSS": "4840 kB",
+        "Threads": "11",
+        "cpu_ticks": 33,
+        "io": {
+          "rchar": 3393292,
+          "wchar": 4065014,
+          "syscr": 3334,
+          "syscw": 11774,
+          "read_bytes": 0,
+          "write_bytes": 0,
+          "cancelled_write_bytes": 0
+        }
+      },
+      "cgroup_before": {
+        "cpu.max": "400000 100000",
+        "cpu.stat": "usage_usec 129158\nuser_usec 101668\nsystem_usec 27489\nnice_usec 0\ncore_sched.force_idle_usec 0\nnr_periods 1\nnr_throttled 0\nthrottled_usec 0\nnr_bursts 0\nburst_usec 0",
+        "memory.max": "13958643712",
+        "memory.swap.max": "0",
+        "memory.current": "17891328",
+        "memory.peak": "18182144",
+        "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\nsock_throttled 0",
+        "io.stat": null,
+        "cpu_affinity": [
+          0,
+          1,
+          2,
+          3
+        ]
+      },
+      "cgroup_after": {
+        "cpu.max": "400000 100000",
+        "cpu.stat": "usage_usec 1072715\nuser_usec 706734\nsystem_usec 365981\nnice_usec 0\ncore_sched.force_idle_usec 0\nnr_periods 6\nnr_throttled 0\nthrottled_usec 0\nnr_bursts 0\nburst_usec 0",
+        "memory.max": "13958643712",
+        "memory.swap.max": "0",
+        "memory.current": "24453120",
+        "memory.peak": "26308608",
+        "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\nsock_throttled 0",
+        "io.stat": null,
+        "cpu_affinity": [
+          0,
+          1,
+          2,
+          3
+        ]
+      }
+    },
+    {
+      "concurrency": 30,
+      "requests": 3000,
+      "duration_seconds": 0.537,
+      "synchronized_first_wave": true,
+      "statuses": {
+        "200": 3000
+      },
+      "successful_requests_per_second": 5591.5,
+      "all_p50_ms": 4.954,
+      "all_p95_ms": 9.227,
+      "all_p99_ms": 11.754,
+      "by_status_latency_ms": {
+        "200": {
+          "p50": 4.954,
+          "p95": 9.227,
+          "p99": 11.754
+        }
+      },
+      "connect_attempts": 3000,
+      "connections_opened": 3000,
+      "admission_rejections": {
+        "queue_full": 0,
+        "queue_wait_timeout": 0
+      },
+      "successful_p50_ms": 4.954,
+      "successful_p95_ms": 9.227,
+      "successful_p99_ms": 11.754,
+      "server_before": {
+        "VmHWM": "4840 kB",
+        "VmRSS": "4840 kB",
+        "Threads": "11",
+        "cpu_ticks": 33,
+        "io": {
+          "rchar": 3393292,
+          "wchar": 4065213,
+          "syscr": 3334,
+          "syscw": 11776,
+          "read_bytes": 0,
+          "write_bytes": 0,
+          "cancelled_write_bytes": 0
+        }
+      },
+      "server_after": {
+        "VmHWM": "5076 kB",
+        "VmRSS": "5076 kB",
+        "Threads": "13",
+        "cpu_ticks": 66,
+        "io": {
+          "rchar": 6465292,
+          "wchar": 7754684,
+          "syscr": 6334,
+          "syscw": 21795,
+          "read_bytes": 0,
+          "write_bytes": 0,
+          "cancelled_write_bytes": 0
+        }
+      },
+      "cgroup_before": {
+        "cpu.max": "400000 100000",
+        "cpu.stat": "usage_usec 1072715\nuser_usec 706734\nsystem_usec 365981\nnice_usec 0\ncore_sched.force_idle_usec 0\nnr_periods 6\nnr_throttled 0\nthrottled_usec 0\nnr_bursts 0\nburst_usec 0",
+        "memory.max": "13958643712",
+        "memory.swap.max": "0",
+        "memory.current": "24453120",
+        "memory.peak": "26308608",
+        "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\nsock_throttled 0",
+        "io.stat": null,
+        "cpu_affinity": [
+          0,
+          1,
+          2,
+          3
+        ]
+      },
+      "cgroup_after": {
+        "cpu.max": "400000 100000",
+        "cpu.stat": "usage_usec 2064416\nuser_usec 1365347\nsystem_usec 699069\nnice_usec 0\ncore_sched.force_idle_usec 0\nnr_periods 11\nnr_throttled 0\nthrottled_usec 0\nnr_bursts 0\nburst_usec 0",
+        "memory.max": "13958643712",
+        "memory.swap.max": "0",
+        "memory.current": "26963968",
+        "memory.peak": "28958720",
+        "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\nsock_throttled 0",
+        "io.stat": null,
+        "cpu_affinity": [
+          0,
+          1,
+          2,
+          3
+        ]
+      }
+    },
+    {
+      "concurrency": 50,
+      "requests": 3000,
+      "duration_seconds": 0.542,
+      "synchronized_first_wave": true,
+      "statuses": {
+        "200": 3000
+      },
+      "successful_requests_per_second": 5531.9,
+      "all_p50_ms": 8.281,
+      "all_p95_ms": 15.48,
+      "all_p99_ms": 20.042,
+      "by_status_latency_ms": {
+        "200": {
+          "p50": 8.281,
+          "p95": 15.48,
+          "p99": 20.042
+        }
+      },
+      "connect_attempts": 3000,
+      "connections_opened": 3000,
+      "admission_rejections": {
+        "queue_full": 0,
+        "queue_wait_timeout": 0
+      },
+      "successful_p50_ms": 8.281,
+      "successful_p95_ms": 15.48,
+      "successful_p99_ms": 20.042,
+      "server_before": {
+        "VmHWM": "5076 kB",
+        "VmRSS": "5076 kB",
+        "Threads": "13",
+        "cpu_ticks": 66,
+        "io": {
+          "rchar": 6465292,
+          "wchar": 7754883,
+          "syscr": 6334,
+          "syscw": 21797,
+          "read_bytes": 0,
+          "write_bytes": 0,
+          "cancelled_write_bytes": 0
+        }
+      },
+      "server_after": {
+        "VmHWM": "5124 kB",
+        "VmRSS": "5124 kB",
+        "Threads": "13",
+        "cpu_ticks": 99,
+        "io": {
+          "rchar": 9537292,
+          "wchar": 11445266,
+          "syscr": 9334,
+          "syscw": 31925,
+          "read_bytes": 0,
+          "write_bytes": 0,
+          "cancelled_write_bytes": 0
+        }
+      },
+      "cgroup_before": {
+        "cpu.max": "400000 100000",
+        "cpu.stat": "usage_usec 2064416\nuser_usec 1365347\nsystem_usec 699069\nnice_usec 0\ncore_sched.force_idle_usec 0\nnr_periods 11\nnr_throttled 0\nthrottled_usec 0\nnr_bursts 0\nburst_usec 0",
+        "memory.max": "13958643712",
+        "memory.swap.max": "0",
+        "memory.current": "26963968",
+        "memory.peak": "28958720",
+        "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\nsock_throttled 0",
+        "io.stat": null,
+        "cpu_affinity": [
+          0,
+          1,
+          2,
+          3
+        ]
+      },
+      "cgroup_after": {
+        "cpu.max": "400000 100000",
+        "cpu.stat": "usage_usec 3069407\nuser_usec 2038870\nsystem_usec 1030537\nnice_usec 0\ncore_sched.force_idle_usec 0\nnr_periods 17\nnr_throttled 0\nthrottled_usec 0\nnr_bursts 0\nburst_usec 0",
+        "memory.max": "13958643712",
+        "memory.swap.max": "0",
+        "memory.current": "27045888",
+        "memory.peak": "31170560",
+        "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\nsock_throttled 0",
+        "io.stat": null,
+        "cpu_affinity": [
+          0,
+          1,
+          2,
+          3
+        ]
+      }
+    },
+    {
+      "concurrency": 100,
+      "requests": 3000,
+      "duration_seconds": 0.576,
+      "synchronized_first_wave": true,
+      "statuses": {
+        "200": 3000
+      },
+      "successful_requests_per_second": 5208.1,
+      "all_p50_ms": 17.379,
+      "all_p95_ms": 33.256,
+      "all_p99_ms": 41.156,
+      "by_status_latency_ms": {
+        "200": {
+          "p50": 17.379,
+          "p95": 33.256,
+          "p99": 41.156
+        }
+      },
+      "connect_attempts": 3000,
+      "connections_opened": 3000,
+      "admission_rejections": {
+        "queue_full": 0,
+        "queue_wait_timeout": 0
+      },
+      "successful_p50_ms": 17.379,
+      "successful_p95_ms": 33.256,
+      "successful_p99_ms": 41.156,
+      "server_before": {
+        "VmHWM": "5124 kB",
+        "VmRSS": "5124 kB",
+        "Threads": "13",
+        "cpu_ticks": 100,
+        "io": {
+          "rchar": 9537292,
+          "wchar": 11445465,
+          "syscr": 9334,
+          "syscw": 31927,
+          "read_bytes": 0,
+          "write_bytes": 0,
+          "cancelled_write_bytes": 0
+        }
+      },
+      "server_after": {
+        "VmHWM": "5152 kB",
+        "VmRSS": "5152 kB",
+        "Threads": "13",
+        "cpu_ticks": 133,
+        "io": {
+          "rchar": 12609292,
+          "wchar": 15135808,
+          "syscr": 12334,
+          "syscw": 42056,
+          "read_bytes": 0,
+          "write_bytes": 0,
+          "cancelled_write_bytes": 0
+        }
+      },
+      "cgroup_before": {
+        "cpu.max": "400000 100000",
+        "cpu.stat": "usage_usec 3069407\nuser_usec 2038870\nsystem_usec 1030537\nnice_usec 0\ncore_sched.force_idle_usec 0\nnr_periods 17\nnr_throttled 0\nthrottled_usec 0\nnr_bursts 0\nburst_usec 0",
+        "memory.max": "13958643712",
+        "memory.swap.max": "0",
+        "memory.current": "27045888",
+        "memory.peak": "31170560",
+        "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\nsock_throttled 0",
+        "io.stat": null,
+        "cpu_affinity": [
+          0,
+          1,
+          2,
+          3
+        ]
+      },
+      "cgroup_after": {
+        "cpu.max": "400000 100000",
+        "cpu.stat": "usage_usec 4144736\nuser_usec 2697108\nsystem_usec 1447628\nnice_usec 0\ncore_sched.force_idle_usec 0\nnr_periods 23\nnr_throttled 0\nthrottled_usec 0\nnr_bursts 0\nburst_usec 0",
+        "memory.max": "13958643712",
+        "memory.swap.max": "0",
+        "memory.current": "28999680",
+        "memory.peak": "35184640",
+        "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\nsock_throttled 0",
+        "io.stat": null,
+        "cpu_affinity": [
+          0,
+          1,
+          2,
+          3
+        ]
+      }
+    },
+    {
+      "concurrency": 300,
+      "requests": 3000,
+      "duration_seconds": 0.784,
+      "synchronized_first_wave": true,
+      "statuses": {
+        "200": 3000
+      },
+      "successful_requests_per_second": 3826.2,
+      "all_p50_ms": 65.724,
+      "all_p95_ms": 141.116,
+      "all_p99_ms": 176.552,
+      "by_status_latency_ms": {
+        "200": {
+          "p50": 65.724,
+          "p95": 141.116,
+          "p99": 176.552
+        }
+      },
+      "connect_attempts": 3000,
+      "connections_opened": 3000,
+      "admission_rejections": {
+        "queue_full": 0,
+        "queue_wait_timeout": 0
+      },
+      "successful_p50_ms": 65.724,
+      "successful_p95_ms": 141.116,
+      "successful_p99_ms": 176.552,
+      "server_before": {
+        "VmHWM": "5152 kB",
+        "VmRSS": "5152 kB",
+        "Threads": "13",
+        "cpu_ticks": 133,
+        "io": {
+          "rchar": 12609292,
+          "wchar": 15135999,
+          "syscr": 12334,
+          "syscw": 42057,
+          "read_bytes": 0,
+          "write_bytes": 0,
+          "cancelled_write_bytes": 0
+        }
+      },
+      "server_after": {
+        "VmHWM": "6816 kB",
+        "VmRSS": "6816 kB",
+        "Threads": "29",
+        "cpu_ticks": 170,
+        "io": {
+          "rchar": 15681292,
+          "wchar": 18827806,
+          "syscr": 15334,
+          "syscw": 52354,
+          "read_bytes": 0,
+          "write_bytes": 0,
+          "cancelled_write_bytes": 0
+        }
+      },
+      "cgroup_before": {
+        "cpu.max": "400000 100000",
+        "cpu.stat": "usage_usec 4144736\nuser_usec 2697108\nsystem_usec 1447628\nnice_usec 0\ncore_sched.force_idle_usec 0\nnr_periods 23\nnr_throttled 0\nthrottled_usec 0\nnr_bursts 0\nburst_usec 0",
+        "memory.max": "13958643712",
+        "memory.swap.max": "0",
+        "memory.current": "28999680",
+        "memory.peak": "35184640",
+        "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\nsock_throttled 0",
+        "io.stat": null,
+        "cpu_affinity": [
+          0,
+          1,
+          2,
+          3
+        ]
+      },
+      "cgroup_after": {
+        "cpu.max": "400000 100000",
+        "cpu.stat": "usage_usec 5863884\nuser_usec 3543882\nsystem_usec 2320002\nnice_usec 0\ncore_sched.force_idle_usec 0\nnr_periods 31\nnr_throttled 0\nthrottled_usec 0\nnr_bursts 0\nburst_usec 0",
+        "memory.max": "13958643712",
+        "memory.swap.max": "0",
+        "memory.current": "35241984",
+        "memory.peak": "49856512",
+        "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\nsock_throttled 0",
+        "io.stat": null,
+        "cpu_affinity": [
+          0,
+          1,
+          2,
+          3
+        ]
+      }
+    }
+  ]
+}

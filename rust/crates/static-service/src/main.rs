@@ -1,0 +1,87 @@
+//! Isolated experimental process. This does not replace the privileged broker.
+use std::{
+    env,
+    fs::{File, OpenOptions},
+    os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+    path::PathBuf,
+};
+use tokio::net::UnixListener;
+use zawertun_static_service::{
+    listener::serve_bounded_with_keepalive, router, ReaderLimits, StaticRoot,
+};
+
+fn env_integer(key: &str, default: usize) -> Result<usize, Box<dyn std::error::Error>> {
+    match env::var(key) {
+        Err(env::VarError::NotPresent) => Ok(default),
+        Ok(value) if !value.is_empty() && value.bytes().all(|c| c.is_ascii_digit()) => {
+            Ok(value.parse()?)
+        }
+        _ => Err(format!("invalid {key}").into()),
+    }
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if env::var("ZAWERTUN_EXPERIMENTAL_STATIC").as_deref() != Ok("1") {
+        return Err("set ZAWERTUN_EXPERIMENTAL_STATIC=1 for the isolated experiment".into());
+    }
+    let args: Vec<_> = env::args_os().collect();
+    if args.len() != 3 {
+        return Err("usage: zawertun-static-service PROJECTS_DIR PRIVATE_SOCKET".into());
+    }
+    let socket = PathBuf::from(&args[2]);
+    let parent = socket.parent().ok_or("socket needs a private directory")?;
+    let metadata = std::fs::symlink_metadata(parent)?;
+    // Only the owner can access the parent; no unsafe interval while the socket is created.
+    if !metadata.file_type().is_dir()
+        || metadata.mode() & 0o077 != 0
+        || metadata.uid() != unsafe { libc::geteuid() }
+    {
+        return Err("socket directory must be owned by the current user and mode 0700".into());
+    }
+    let root: File = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(&args[1])?;
+    let limits = ReaderLimits {
+        workers: env_integer("ZAWERTUN_STATIC_WORKERS", 4)?,
+        queued: env_integer("ZAWERTUN_STATIC_QUEUE", 32)?,
+        queue_timeout: std::time::Duration::from_millis(
+            env_integer("ZAWERTUN_STATIC_WAIT_MS", 1000)?.try_into()?,
+        ),
+    }
+    .validate()?;
+    let keep_alive = match env::var("ZAWERTUN_STATIC_KEEP_ALIVE").as_deref() {
+        Err(env::VarError::NotPresent) | Ok("0") => false,
+        Ok("1") => true,
+        _ => return Err("invalid ZAWERTUN_STATIC_KEEP_ALIVE".into()),
+    };
+    let root = match env::var("ZAWERTUN_STATIC_ALLOW_UNMOUNTED").as_deref() {
+        Err(env::VarError::NotPresent) => StaticRoot::with_limits(root, true, limits)?,
+        Ok("1") => StaticRoot::with_limits(root, false, limits)?,
+        _ => return Err("invalid ZAWERTUN_STATIC_ALLOW_UNMOUNTED".into()),
+    };
+    let listener = UnixListener::bind(&socket)?; // refuses to replace an existing socket or file
+    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))?;
+    let original = std::fs::symlink_metadata(&socket)?;
+    tracing::info!("experimental static server started");
+    let result = serve_bounded_with_keepalive(
+        listener,
+        router(root),
+        384,
+        std::time::Duration::from_secs(15),
+        keep_alive,
+        async {
+            let _ = tokio::signal::ctrl_c().await;
+        },
+    )
+    .await;
+    if let Ok(now) = std::fs::symlink_metadata(&socket) {
+        if now.file_type().is_socket() && now.dev() == original.dev() && now.ino() == original.ino()
+        {
+            let _ = std::fs::remove_file(&socket);
+        }
+    }
+    result?;
+    Ok(())
+}

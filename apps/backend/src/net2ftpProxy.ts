@@ -13,7 +13,7 @@ export function net2FtpProxySite(projectId:string):string|null{
    X-Frame-Options "SAMEORIGIN"
   }
   reverse_proxy zh-n2f-gateway-${projectId}:8080 {
-   header_up Cookie {http.request.cookie.ZHNet2Ftp}
+   header_up Cookie "ZHNet2Ftp={http.request.cookie.ZHNet2Ftp}"
    header_up -Authorization
    header_up -Origin
    header_up -X-Forwarded-For
