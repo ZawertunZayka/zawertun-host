@@ -1,5 +1,10 @@
 # Plan wydania ZSTI Host v1.0
 
+## Wspólna kwota konta — kolejność integracji
+
+Rdzeń shared pool i realne kernel/remount testy są ukończone dla eksperymentalnego zakresu. Przed przełączeniem publicznego konta: połączyć root locking z legacy, wprowadzić prywatną mapę storage mode/generation do backendu i atomowego admission, raportować faktyczne account usage, dodać archive/delete oraz pełny backup/restore. Następnie przetestować migrację legacy obrazu ze sprawdzeniem zawartości i rollback przed publicznymi zapisami. Nie zastępować tego samym licznikiem UI lub per-upload sprawdzaniem rozmiaru.
+
+
 ## Recovery gate — 7 grudnia 2026
 
 Trwały crash fence zaimplementowany w restricted executable. Następne kroki: niezależny protokół drain/recovery rzeczywistych consumers, trwała identyfikacja aktywności, ciągły service lifecycle i kontrolowany handoff. Sam marker celowo blokuje automatyczne wznowienie niepewnego writera; nie rozwiązuje jeszcze bezobsługowego recovery produkcji.

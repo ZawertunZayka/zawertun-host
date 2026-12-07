@@ -55,3 +55,11 @@ NIE importujemy modułu do działającego storage.py i nie migrujemy jeszcze
 publicznego konta. Przed aktywacją trzeba połączyć lock z legacy allocator,
 server-side admission/statystyki, archive/delete, backup/restore i migrację.
 Sam moduł nie jest pełnym rozwiązaniem zgłoszonego problemu w publicznej wersji.
+
+CI47780000821 dla acb89db zakończył się success po19jobs. Moduł przeszedł
+rzeczywisty1GiB+10MiB, ENOSPC, izolację drugiego account i fresh-process mount
+restore. To nie host reboot ani test ścieżek aplikacyjnych PHP/SFTP.
+Nie przeniesiono istniejącego publicznego konta. Globalny limit legacy120GiB
+pozostaje limitem także prototypu; nie mieści300pełnych poolów1200MiB.
+Budżet hosta i zewnętrzne kopie trzeba osobno zweryfikować przed zwiększeniem
+wielkości platformy. Nie zwiększono go automatycznie na działającym serwerze.

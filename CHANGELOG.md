@@ -1,5 +1,13 @@
 # Historia zmian
 
+## 2026-12-07 — shared account disk core (inactive)
+
+- Jeden account filesystem zamiast równych project slices; kernel cap obejmuje wszystkich bezpośrednich writerów do bind mountów.
+- Root-only moduł ze stanami pending/ready, trwałą mapą, generation fence i cross-process lock; legacy storage nie jest automatycznie adoptowane.
+- CI47780000821:19jobs success, w tym rzeczywiste1GiB+10MiB, ENOSPC, izolacja kont i odtworzenie mountów w świeżym procesie.
+- Brak aktywacji na publicznym serwerze; backend/migration/archive/backup integration pozostają wymagane.
+
+
 ## 2026-12-07 — persistent crash fence
 
 - Trwały fd-relative marker, fsync pliku i katalogu, brak automatycznego clear na Drop.

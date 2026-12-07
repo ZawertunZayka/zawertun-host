@@ -1,5 +1,12 @@
 # Bieżący stan ZSTI Host
 
+## Shared account pool core — 7 grudnia 2026
+
+Zaakceptowana semantyka: do5projektów współdzieli1200MiB według sumy użycia, bez dzielenia na równe części. acb89db i CI47780000821 przeszły wszystkie19jobs. Rzeczywisty moduł tworzy/montuje pool, utrwala mapę/generation, binduje projekty, odmawia obcego account/stale generation/przekroczenia globalnego budżetu;1GiB+10MiB, ENOSPC, drugie konto i fresh-process remount/restore passed.
+
+To jeszcze nie funkcja publicznego backendu: storage.py nie importuje modułu, a istniejący projekt pozostaje w starym obrazie. Następne wymagane prace: wspólny lock z legacy, admission/statystyki bez sumowania per-project przydziałów, archive/delete, backup/restore i zweryfikowana migracja. Nie zmieniono ani nie zmniejszono danych na serwerze. Użytkownik nadal może widzieć brak przydziału w starym modelu do czasu migracji.
+
+
 ## Wspólny pool konta — 7 grudnia 2026
 
 Dodano rzeczywisty CI eksperyment jednego ext4 filesystemu na konto: dwa projekty różnych UID używają1GiB+10MiB bez równych przydziałów, pełny pool ma zwrócić ENOSPC, a inne konto nadal przyjmuje zapis. To etap wyboru/odbioru mechanizmu, nie aktywowany storage engine ani migracja produkcyjnych danych. Wynik realnego CI jeszcze nieznany. Integracja brokera, admission, mount recovery i backup/restore jest kolejnym etapem; szczegóły w docs/SHARED_ACCOUNT_STORAGE.md.
