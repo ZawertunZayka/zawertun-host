@@ -608,3 +608,19 @@ approved_result=$(timeout --kill-after=5s 45s "$runtime_binary" --audit-approved
   echo 'Applied private PHP recipe audit failed.' >&2; exit 1;
 }
 echo 'Verified applied private PHP recipe through actual SQLx and Docker executable audit.'
+# A weaker but internally consistent private recipe must still disagree with
+# the actual runtime; this is a read-only refusal, not an automatic repair.
+docker exec "$postgres_id" psql -X -v ON_ERROR_STOP=1 -h /run/zh-postgres -U zawertun -d zawertun_runtime_exercise_test \
+  -c 'UPDATE project_runtime_configuration SET expected_nano_cpus=125000000,applied_nano_cpus=125000000' >/dev/null
+if timeout --kill-after=5s 45s "$runtime_binary" --audit-approved-php /var/run/docker.sock > "$secrets_root/approved-rejection.log" 2>&1; then
+  echo 'Applied PHP recipe drift was unexpectedly accepted.' >&2; exit 1
+fi
+if ! rg -q 'PHP audit rejected: Policy' "$secrets_root/approved-rejection.log"; then
+  echo 'Applied PHP recipe rejection was not the expected policy refusal.' >&2; exit 1
+fi
+docker exec "$postgres_id" psql -X -v ON_ERROR_STOP=1 -h /run/zh-postgres -U zawertun -d zawertun_runtime_exercise_test \
+  -c 'UPDATE project_runtime_configuration SET expected_nano_cpus=250000000,applied_nano_cpus=250000000' >/dev/null
+[[ $(docker inspect "$container_id" --format '{{.State.Running}}') == false ]] || {
+  echo 'Read-only approved audit changed PHP runtime state.' >&2; exit 1
+}
+echo 'Verified applied PHP recipe drift refusal without runtime mutation.'
