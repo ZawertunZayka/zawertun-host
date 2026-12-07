@@ -65,6 +65,7 @@ async function project(tx:TransactionSql,projectId:string,ownerId?:string){
 function admission(row:ProjectRow,restore:boolean,start:boolean){
  if(!restore&&!row.available)throw failure(403,'RUNTIME_CONFIGURATION_ACCOUNT_BLOCKED');
  if(!restore&&start&&row.status==='stopped')throw failure(409,'RUNTIME_CONFIGURATION_PROJECT_STATE');
+ if(!restore&&!start&&row.status==='running')throw failure(409,'RUNTIME_CONFIGURATION_PROJECT_STATE');
  if(restore&&start)throw failure(400,'RUNTIME_CONFIGURATION_INVALID');
 }
 function sameProject(row:Pick<ProjectRow,'runtime'|'slug'|'memory_mb'>,recipe:Pick<RuntimeRecipe,'runtime'|'slug'|'memoryMb'>){

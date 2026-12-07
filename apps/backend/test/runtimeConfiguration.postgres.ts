@@ -73,6 +73,7 @@ test('runtime approval is generation-fenced, privately durable and atomic with p
   await assert.rejects(a.complete(project,next.generation,'f'.repeat(64)),code('RUNTIME_CONFIGURATION_CONFLICT'));
   await assert.rejects(a.begin(project,owner,recipe),code('RUNTIME_CONFIGURATION_NEEDS_RECOVERY'));
   await assert.rejects(a.assertApplied(project,owner),code('RUNTIME_CONFIGURATION_NEEDS_RECOVERY'));
+  await assert.rejects(a.begin(await create('running'),owner,recipe,{start:false}),code('RUNTIME_CONFIGURATION_PROJECT_STATE'));
   const stopped=await create('running'),stoppedClaim=await a.begin(stopped,owner,recipe);
   await first`update projects set status='stopped' where id=${stopped}`;
   await assert.rejects(a.complete(stopped,stoppedClaim.generation,'1'.repeat(64)),code('RUNTIME_CONFIGURATION_PROJECT_STATE'));
