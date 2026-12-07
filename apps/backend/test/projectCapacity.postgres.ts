@@ -54,6 +54,21 @@ test('project slots, fresh owner quota and disk allocation are reserved atomical
   await reserveProject(first,duplicate,limits);
   await assert.rejects(reserveProject(second,duplicate,limits),(e:any)=>e.code==='23505');
   assert.equal((await readProjectCapacity(first,limits)).total.used,2);
+  const previousStorageMode=process.env.STORAGE_MODE;
+  process.env.STORAGE_MODE='account';
+  try{
+   await first`delete from projects`;
+   await first`update users set max_projects=5,disabled=false,banned=false where id=${owner}`;
+   const sharedLimits={total:10,static:10,php:10};
+   const attempts=await Promise.allSettled(Array.from({length:6},(_,index)=>reserveProject(index%2?first:second,{...input('static'),userStorageMb:1200,projectStorageMb:500},sharedLimits)));
+   assert.equal(attempts.filter(result=>result.status==='fulfilled').length,5,'shared storage still atomically enforces five project slots');
+   assert.equal(attempts.filter(result=>result.status==='rejected'&&result.reason.message==='Project quota reached').length,1);
+   const saved=await first`select storage_mb from projects where user_id=${owner}`;
+   assert.ok(saved.every(project=>project.storage_mb===1200),'shared rows describe the common account cap, never equal partitions');
+   const {occupiedCapacity}=await import('../src/projectRequestCore.js');
+   assert.equal((await occupiedCapacity(first)).project_storage_mb,1200,'physical capacity counts the owner pool once');
+  }finally{if(previousStorageMode===undefined)delete process.env.STORAGE_MODE;else process.env.STORAGE_MODE=previousStorageMode;}
+
  }finally{
   await first.end();await second.end();
   await admin`drop schema if exists ${admin(schema)} cascade`;

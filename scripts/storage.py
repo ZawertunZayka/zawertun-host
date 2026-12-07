@@ -12,6 +12,70 @@ ARCHIVE_RETENTION_DAYS=30
 REQUEST_TIMEOUT=15
 MAX_WORKERS=4
 LIFECYCLE_LOCK=threading.RLock()
+SHARED_ENGINE=None
+SHARED_BINDINGS={}
+
+def storage_mode():
+ mode=os.environ.get('STORAGE_MODE','project')
+ if mode not in ('project','account'):raise ValueError('Invalid storage mode')
+ return mode
+
+def account_engine():
+ global SHARED_ENGINE
+ if SHARED_ENGINE is None or SHARED_ENGINE.base!=BASE:
+  # Reuse this module when running as a script; do not instantiate a second
+  # service/module copy through the shared filesystem helper import.
+  if __name__=='__main__':sys.modules.setdefault('storage',sys.modules[__name__])
+  from shared_account_storage import SharedAccountStorage
+  SHARED_ENGINE=SharedAccountStorage(BASE,global_limit_mib=ACTIVE_LIMIT//MIB,free_reserve_mib=FREE_RESERVE//MIB,max_quota_mib=int(os.environ.get('USER_STORAGE_MB','1200')),max_projects=int(os.environ.get('MAX_PROJECTS','5')))
+ return SHARED_ENGINE
+
+def refresh_account_bindings():
+ global SHARED_BINDINGS
+ SHARED_BINDINGS=account_engine().ready_bindings()
+
+def account_usage(owner):
+ from shared_account_storage import identity
+ identity(owner);engine=account_engine()
+ if not engine.metadata_path(owner).exists():
+  if engine.image(owner).exists() or engine.pool(owner).exists():raise ValueError('Unclaimed account storage requires recovery')
+  return {'scope':'account','account_id':owner,'allocated':False,'used':0,'total':engine.max_quota*MIB,'available':engine.max_quota*MIB,'files_available':None}
+ usage=engine.usage(owner)
+ return {'scope':'account','account_id':owner,'allocated':True,'used':usage['used_bytes'],'total':usage['quota_bytes'],'available':usage['available_bytes'],'files_available':usage['files_available']}
+
+def dispatch_account(b):
+ engine=account_engine();op=b.get('op')
+ if op=='account-usage':return account_usage(b['account'])
+ if op=='account-release':
+  try:engine.release_account(b['account'])
+  finally:refresh_account_bindings()
+  return {'ok':True}
+ ident=b['id'];location(ident) # canonical UUID before any action
+ account=b.get('account')
+ from shared_account_storage import identity
+ identity(account)
+ if op=='account-allocate':
+  if b.get('account_quota_mb')!=engine.max_quota:raise ValueError('Account quota policy mismatch')
+  generation=engine.allocate_account(account,engine.max_quota)
+  usage=engine.usage(account)
+  if usage['available_bytes']<65536 or usage['files_available']<2:raise ValueError('Account disk quota reached')
+  try:engine.attach_project(account,ident,1000,generation=generation)
+  finally:refresh_account_bindings()
+  return {'ok':True,'scope':'account'}
+ if op in ('account-archive','account-discard'):
+  if op=='account-archive' and b.get('archive_owner')!=account:raise ValueError('Archive owner mismatch')
+  try:engine.remove_project(account,ident,archive=op=='account-archive')
+  finally:refresh_account_bindings()
+  return {'ok':True}
+ if op=='account-project-usage':
+  engine.resolve_project(account,ident)
+  return account_usage(account)
+ if op not in ('read','list','write','mkdir','rename','delete','extract'):raise ValueError('Shared storage protocol required')
+ # The shared lock also coordinates accepted file writes with backup/drain.
+ with engine.locked():
+  root,owner=engine.resolve_project(account,ident)
+  return fileop(root,b,owner)
+
 STATIC_MIME={'.html':'text/html; charset=utf-8','.htm':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'application/javascript; charset=utf-8','.mjs':'application/javascript; charset=utf-8','.json':'application/json; charset=utf-8','.txt':'text/plain; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.gif':'image/gif','.webp':'image/webp','.ico':'image/vnd.microsoft.icon','.woff':'font/woff','.woff2':'font/woff2'}
 
 def parts(s):
@@ -227,11 +291,11 @@ def location(ident):
  if str(uuid.UUID(ident))!=ident: raise ValueError('Invalid project ID')
  return BASE/'projects'/ident, BASE/'images'/(ident+'.img')
 
-def mount_image(image, root):
+def mount_image(image, root, *, noatime=False):
  enforcing = os.environ.get('ZAWERTUN_STORAGE_SELINUX') == '1'
  context = 'system_u:object_r:container_file_t:s0'
  if not os.path.ismount(root):
-  options = 'loop,nodev,nosuid,noexec'
+  options = 'loop,nodev,nosuid,noexec'+(',noatime' if noatime else '')
   if enforcing:
    options += ',context=' + context
   subprocess.run(['mount','-o',options,str(image),str(root)],
@@ -269,9 +333,9 @@ def create_image(image,size):
  finally:
   os.unlink(temporary)
 
-def expire_archives(now=None):
+def expire_archives(now=None,directory=None):
  cutoff=(time.time() if now is None else now)-ARCHIVE_RETENTION_DAYS*86400
- directory=BASE/'archived'
+ directory=directory if directory is not None else BASE/'archived'
  count=0
  for marker in directory.glob('*.retired'):
   ident=marker.stem
@@ -308,22 +372,23 @@ def reserve_owner_archive(directory,owner,required,limit):
  if used+required>limit: raise ValueError('Account archive storage budget reached')
 
 def dispatch(b):
- if b.get('op')=='health': return {'ok':True}
+ if b.get('op')=='health': return {'ok':True,**({'storage_mode':'account','account_quota_mb':account_engine().max_quota} if storage_mode()=='account' else {})}
  with LIFECYCLE_LOCK:
   return dispatch_locked(b)
 
 def dispatch_locked(b):
  op=b.get('op')
- if op=='health': return {'ok':True}
- if op=='expire-archives': return {'removed':expire_archives()}
+ if op=='health': return dispatch({'op':'health'})
+ if op=='expire-archives': return {'removed':expire_archives()+expire_archives(directory=BASE/'account-archives')}
  if op=='host-usage':
   d=shutil.disk_usage(BASE);m={}
   for line in pathlib.Path('/proc/meminfo').read_text().splitlines():
    k,v=line.split(':',1);m[k]=int(v.strip().split()[0])*1024
   return {'disk_used':d.used,'disk_total':d.total,'disk_free':d.free,
-          'active_storage_reserved':image_bytes(BASE/'images'),'active_storage_limit':ACTIVE_LIMIT,
-          'archive_storage_reserved':image_bytes(BASE/'archived'),'disk_free_reserve':FREE_RESERVE,
+          'active_storage_reserved':image_bytes(BASE/'images')+image_bytes(BASE/'account-images'),'active_storage_limit':ACTIVE_LIMIT,
+          'archive_storage_reserved':image_bytes(BASE/'archived')+image_bytes(BASE/'account-archives'),'disk_free_reserve':FREE_RESERVE,
           'memory_used':m['MemTotal']-m['MemAvailable'],'memory_total':m['MemTotal'],'load':os.getloadavg()[0]}
+ if storage_mode()=='account':return dispatch_account(b)
  ident=b['id']
  root,img=location(ident)
  owner=int(b.get('uid',1000))
@@ -430,11 +495,15 @@ class StorageHandler(http.server.BaseHTTPRequestHandler):
   try:
    with LIFECYCLE_LOCK:
     root,_=location(pieces[2])
-    if not os.path.ismount(root):
+    if storage_mode()=='account':
+     owner=SHARED_BINDINGS.get(pieces[2])
+     if owner is None:return self._empty(404)
+     root,_=account_engine().resolve_project(owner,pieces[2])
+    elif not os.path.ismount(root):
      if not (BASE/'images'/(pieces[2]+'.img')).exists(): return self._empty(404)
      mount(pieces[2])
     fd,mime,size=open_static_file(root,pieces[3] if len(pieces)>3 else '')
-  except (ValueError,OSError,UnicodeError,subprocess.CalledProcessError): return self._empty(404)
+  except (ValueError,OSError,UnicodeError,RuntimeError,subprocess.CalledProcessError): return self._empty(404)
   try:
    self.send_response(200);self.send_header('Content-Type',mime);self.send_header('Content-Length',str(size));self.send_header('X-Content-Type-Options','nosniff');self.send_header('Cache-Control','no-cache');self.end_headers()
    if send_body:
@@ -473,12 +542,18 @@ class StorageHandler(http.server.BaseHTTPRequestHandler):
  def do_OPTIONS(self): self._empty(405)
 if __name__=='__main__':
  BASE.mkdir(exist_ok=True)
+ mode=storage_mode()
+ if mode=='account' and any((BASE/'images').glob('*.img')):raise RuntimeError('Legacy storage migration incomplete')
+ if mode=='project' and any((BASE/'account-meta').glob('*.json')):raise RuntimeError('Shared storage requires compatible broker')
  service_root=BASE/'mariadb';service_image=BASE/'mariadb.img'
  service_root.mkdir(exist_ok=True)
  if not service_image.exists():
   create_image(service_image,4096*MIB)
  mount_image(service_image,service_root)
- for img in (BASE/'images').glob('*.img'): mount(img.stem)
+ if mode=='account':
+  account_engine().restore_accounts();refresh_account_bindings()
+ else:
+  for img in (BASE/'images').glob('*.img'): mount(img.stem)
  if '--restore' in sys.argv: sys.exit(0)
  run=pathlib.Path('/run/zawertun-storage');run.mkdir(exist_ok=True)
  sock=run/'storage.sock'

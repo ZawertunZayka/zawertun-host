@@ -113,6 +113,7 @@ export async function routes(app:FastifyInstance){
    for(const project of ownedProjects)await removeProjectData(project);
    await reloadProxy();
   }
+  if(config.STORAGE_MODE==='account')await storage({op:'account-release',account:req.user.id});
   await db.transaction(async tx=>{
    await tx.update(audit_logs).set({user_id:null}).where(eq(audit_logs.user_id,req.user.id));
    await tx.insert(audit_logs).values({id:randomUUID(),user_id:null,action:'account.self_delete'});

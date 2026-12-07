@@ -1,5 +1,6 @@
 import type {Sql,TransactionSql} from 'postgres';
 import {randomUUID} from 'node:crypto';
+import {readStorageMode} from './storageMode.js';
 
 export const projectCapacityLock=1539869220;
 export const requestStatuses=['pending','waiting','approved','rejected','cancelled','expired','fulfilled'] as const;
@@ -40,9 +41,10 @@ export async function expireProjectRequests(tx:TransactionSql){
  for(const row of expired)await requestEvent(tx,{requestId:row.id,ownerId:row.user_id,status:'expired',actor:'system',comment:'Rezerwacja miejsca wygasła.'});
 }
 export async function occupiedCapacity(tx:CapacityConnection,excludeRequest:string|null=null){
+ const shared=readStorageMode()==='account';
  const [counts]=await tx<{total:number;static:number;php:number;project_storage_mb:number;reserved_storage_mb:number;project_total:number;project_static:number;project_php:number;reserved_total:number;reserved_static:number;reserved_php:number}[]>`
- with p as(select count(*)::int as total,count(*) filter(where runtime='static')::int as static,count(*) filter(where runtime='php')::int as php,coalesce(sum(storage_mb),0)::int as storage from projects),
- r as(select count(*)::int as total,count(*) filter(where type='static')::int as static,count(*) filter(where type='php')::int as php,coalesce(sum(reserved_storage_mb),0)::int as storage from project_requests where status='approved' and expires_at>now() and (${excludeRequest}::uuid is null or id<>${excludeRequest}::uuid))
+ with p as(select count(*)::int as total,count(*) filter(where runtime='static')::int as static,count(*) filter(where runtime='php')::int as php,coalesce((select sum(s.bytes) from (select case when ${shared} then max(storage_mb) else sum(storage_mb) end as bytes from projects group by user_id) s),0)::int as storage from projects),
+ r as(select count(*)::int as total,count(*) filter(where type='static')::int as static,count(*) filter(where type='php')::int as php,coalesce((select sum(s.bytes) from (select case when ${shared} then max(x.reserved_storage_mb) else sum(x.reserved_storage_mb) end as bytes from project_requests x where x.status='approved' and x.expires_at>now() and (${excludeRequest}::uuid is null or x.id<>${excludeRequest}::uuid) and (not ${shared} or not exists(select 1 from projects p where p.user_id=x.user_id)) group by x.user_id) s),0)::int as storage from project_requests where status='approved' and expires_at>now() and (${excludeRequest}::uuid is null or id<>${excludeRequest}::uuid))
  select p.total+r.total as total,p.static+r.static as static,p.php+r.php as php,p.storage as project_storage_mb,r.storage as reserved_storage_mb,
  p.total as project_total,p.static as project_static,p.php as project_php,r.total as reserved_total,r.static as reserved_static,r.php as reserved_php from p cross join r`;
  return counts;

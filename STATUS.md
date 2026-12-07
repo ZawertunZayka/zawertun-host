@@ -1,5 +1,10 @@
 # Bieżący stan ZSTI Host
 
+## Подключение общего пула — 7 декабря 2026
+
+В работе явный STORAGE_MODE=account: backend проверяет протокол/квоту брокера до listen, передаёт актуального владельца из PostgreSQL и использует отдельные account-операции, которые старый брокер не сможет исполнить как legacy allocate/archive. Добавлены owner-deduplicated SQL budget и shared admission без равных долей. Root-брокер монтирует ready пулы, изолирует незавершённые binding, использует noatime и сохраняет private snapshot при удалении проекта; журнал freeze/thaw восстанавливает прерванную операцию. Режим не включён на сервере: CI, UI, backup/restore и миграция ещё в работе. Legacy unit22tests и TypeScript passed; новые PostgreSQL/ядровые lifecycle checks ожидают CI.
+
+
 ## Shared account pool core — 7 grudnia 2026
 
 Zaakceptowana semantyka: do5projektów współdzieli1200MiB według sumy użycia, bez dzielenia na równe części. acb89db i CI47780000821 przeszły wszystkie19jobs. Rzeczywisty moduł tworzy/montuje pool, utrwala mapę/generation, binduje projekty, odmawia obcego account/stale generation/przekroczenia globalnego budżetu;1GiB+10MiB, ENOSPC, drugie konto i fresh-process remount/restore passed.

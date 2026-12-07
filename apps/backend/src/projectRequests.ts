@@ -1,3 +1,4 @@
+import {readStorageMode} from './storageMode.js';
 import {randomUUID} from 'node:crypto';
 import type {Sql,TransactionSql} from 'postgres';
 import {z} from 'zod';
@@ -81,9 +82,9 @@ export class ProjectRequestStore{
     try{assertProjectCapacity(occupied,this.configuration.limits,row.type);}catch{reason='Brak wolnego miejsca w limicie platformy.';}
     if(!owner?.available)reason='Konto użytkownika nie jest dostępne.';
     else if(account.count>=owner.max_projects)reason='Osiągnięto indywidualny limit projektów konta.';
-    else reserved=allocateProjectStorage({quotaMb:this.configuration.userStorageMb,projectCapMb:this.configuration.projectStorageMb,maxProjects:owner.max_projects,projectCount:account.count,allocatedMb:account.allocated});
+    else reserved=readStorageMode()==='account'?this.configuration.userStorageMb:allocateProjectStorage({quotaMb:this.configuration.userStorageMb,projectCapMb:this.configuration.projectStorageMb,maxProjects:owner.max_projects,projectCount:account.count,allocatedMb:account.allocated});
     if(reserved<minimumProjectStorageMb&&!reason)reason='Brak wolnego miejsca w kwocie dysku konta.';
-    if(!reason&&!physicalReservationFits(physical,occupied.project_storage_mb,occupied.reserved_storage_mb,reserved))reason='Nie potwierdzono bezpiecznego budżetu dysku serwera. Wniosek pozostaje w kolejce.';
+    if(!reason&&!physicalReservationFits(physical,occupied.project_storage_mb,occupied.reserved_storage_mb,readStorageMode()==='account'&&account.count>0?0:reserved))reason='Nie potwierdzono bezpiecznego budżetu dysku serwera. Wniosek pozostaje w kolejce.';
     if(reason){target='waiting';reserved=0;}
    }
    if(target===row.status&&row.admin_comment===(input.comment??''))return {request:row,...(reason?{capacity_reason:reason}:{})};
@@ -128,8 +129,8 @@ export class ProjectRequestStore{
     const occupied=await occupiedCapacity(tx),account=await ownerOccupancy(tx,row.user_id);
     let fits=Boolean(owner?.available)&&account.count<(owner?.max_projects??0);
     try{assertProjectCapacity(occupied,this.configuration.limits,row.type);}catch{fits=false;}
-    const available=owner?allocateProjectStorage({quotaMb:this.configuration.userStorageMb,projectCapMb:this.configuration.projectStorageMb,maxProjects:owner.max_projects,projectCount:account.count,allocatedMb:account.allocated}):0;
-    if(available<row.reserved_storage_mb||!physicalReservationFits(physical,occupied.project_storage_mb,occupied.reserved_storage_mb,row.reserved_storage_mb))fits=false;
+    const available=owner?(readStorageMode()==='account'?this.configuration.userStorageMb:allocateProjectStorage({quotaMb:this.configuration.userStorageMb,projectCapMb:this.configuration.projectStorageMb,maxProjects:owner.max_projects,projectCount:account.count,allocatedMb:account.allocated})):0;
+    if(available<row.reserved_storage_mb||!physicalReservationFits(physical,occupied.project_storage_mb,occupied.reserved_storage_mb,readStorageMode()==='account'&&account.count>0?0:row.reserved_storage_mb))fits=false;
     if(!fits){target='waiting';comment='Tworzenie projektu nie powiodło się. Zmieniły się limity lub budżet dysku; administrator musi ponownie rozpatrzyć wniosek.';}
    }
    await tx`update project_requests set status=${target},reserved_storage_mb=case when ${target}='approved' then reserved_storage_mb else 0 end,expires_at=case when ${target}='waiting' then null else expires_at end,updated_at=date_trunc('milliseconds',clock_timestamp()) where id=${row.id}`;

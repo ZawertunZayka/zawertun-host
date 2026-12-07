@@ -13,7 +13,7 @@ def require_lab():
         or os.environ.get('CI')!='true' or os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted'
         or os.environ.get('ZAWERTUN_DISPOSABLE_SHARED_STORAGE_TEST')!='1'):
         raise SystemExit('Refusing shared-storage lab outside opted-in disposable CI')
-    for tool in ('mount','umount','mkfs.ext4','losetup'):
+    for tool in ('mount','umount','mkfs.ext4','losetup','fsfreeze'):
         if shutil.which(tool) is None: raise SystemExit('Shared-storage lab tool unavailable')
 
 def command(*args):
@@ -103,6 +103,27 @@ def main():
         env=dict(os.environ,PYTHONPATH=str(pathlib.Path(__file__).resolve().parents[1]/'scripts'))
         subprocess.run([sys.executable,'-c',restore,str(root)],env=env,check=True,timeout=30)
         if digest(targets[1]/'payload')!=original or (targets[0]/'payload').stat().st_size<1024*MIB:raise RuntimeError('restored account content mismatch')
+        # Durable freeze journal recovers a killed snapshot writer, including
+        # the crash window before FIFREEZE. No user operation remains in this lab.
+        with engine.locked():engine.mark_freeze(engine.read(owners[1]))
+        command('fsfreeze','--freeze',str(engine.pool(owners[1])))
+        subprocess.run([sys.executable,'-c',restore,str(root)],env=env,check=True,timeout=30)
+        write_project(targets[2],23003,1)
+        if (targets[2]/'payload').stat().st_size!=2*MIB:raise RuntimeError('interrupted snapshot remained frozen')
+        engine.remove_project(owners[0],projects[0],archive=True)
+        engine.remove_project(owners[0],projects[0],archive=True) # lost-ACK retry
+        if digest(targets[1]/'payload')!=original:raise RuntimeError('project archive changed sibling data')
+        if engine.usage(owners[0])['projects']!=1:raise RuntimeError('deleted project still consumes a slot')
+        archived=root/'account-archives'/(projects[0]+'.img')
+        snapshot=root/'snapshot-check';snapshot.mkdir(mode=0o700)
+        command('mount','-o','loop,ro,noload,nodev,nosuid,noexec',str(archived),str(snapshot))
+        if (snapshot/projects[0]/'payload').stat().st_size<1024*MIB:raise RuntimeError('archived project content missing')
+        command('umount',str(snapshot))
+        engine.remove_project(owners[0],projects[1],archive=False)
+        if engine.usage(owners[0])['projects']!=0:raise RuntimeError('discard did not free project slot')
+        engine.release_account(owners[0]);engine.release_account(owners[0])
+        if engine.image(owners[0]).exists() or engine.metadata_path(owners[0]).exists():raise RuntimeError('deleted account retains active pool')
+        if not archived.exists() or (targets[2]/'payload').stat().st_size!=2*MIB:raise RuntimeError('account release changed archive or another owner')
         print('shared_pool_verified=1 unequal_usage=1GiB+10MiB kernel_enospc=true separate_account_writable=true remount_restore=true production_ready=false')
     finally:
         failed=False

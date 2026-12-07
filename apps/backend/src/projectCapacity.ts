@@ -2,6 +2,7 @@ import type {Sql} from 'postgres';
 import {randomUUID} from 'node:crypto';
 import {allocateProjectStorage,minimumProjectStorageMb} from './storageQuota.js';
 import {fail} from './authTokens.js';
+import {readStorageMode} from './storageMode.js';
 import {beginCapacityTransaction,occupiedCapacity,ownerOccupancy,requestEvent} from './projectRequestCore.js';
 
 // All application paths reserving a new project must use this transaction lock.
@@ -53,7 +54,7 @@ export async function reserveProject(connection:Sql,input:ProjectReservationInpu
   assertProjectCapacity(counts,limits,input.runtime);
   const {count,allocated}=await ownerOccupancy(tx,input.ownerId,approved?.id??null);
   if(count>=owner.max_projects)throw fail(409,approved?'PROJECT_REQUEST_LIMIT_CHANGED':'Project quota reached');
-  const calculated=allocateProjectStorage({quotaMb:input.userStorageMb,projectCapMb:input.projectStorageMb,maxProjects:owner.max_projects,projectCount:count,allocatedMb:allocated});
+  const calculated=readStorageMode()==='account'?input.userStorageMb:allocateProjectStorage({quotaMb:input.userStorageMb,projectCapMb:input.projectStorageMb,maxProjects:owner.max_projects,projectCount:count,allocatedMb:allocated});
   if(calculated<minimumProjectStorageMb)throw fail(409,approved?'PROJECT_REQUEST_LIMIT_CHANGED':'Account storage quota reached');
   if(approved&&calculated<approved.reserved_storage_mb)throw fail(409,'PROJECT_REQUEST_LIMIT_CHANGED');
   const storageMb=approved?.reserved_storage_mb??calculated;

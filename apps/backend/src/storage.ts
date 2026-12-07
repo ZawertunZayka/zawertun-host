@@ -1,7 +1,18 @@
+import {readStorageMode} from './storageMode.js';
 import http from 'node:http';
 
 const maximumResponse=32*1024*1024;
-export function storage(body:object,{socketPath='/run/zawertun-storage/storage.sock'}={}):Promise<any>{
+export async function storage(body:object,{socketPath='/run/zawertun-storage/storage.sock'}={}):Promise<any>{
+ // The authenticated route authorizes the operation. Root storage receives
+ // the current authoritative owner, never an account selected in a user body.
+ const input=body as Record<string,unknown>;
+ if(readStorageMode()==='account'&&typeof input.id==='string'){
+  const {sql}=await import('./db.js');const {config}=await import('./config.js');
+  const [project]=await sql<{user_id:string}[]>`select user_id from projects where id=${input.id}`;
+  if(!project)throw Object.assign(new Error('Project not found'),{statusCode:404});
+  const scoped:Record<string,string>={allocate:'account-allocate',archive:'account-archive',discard:'account-discard',usage:'account-project-usage'};
+  body={...input,op:scoped[String(input.op)]??input.op,account:project.user_id,account_quota_mb:config.USER_STORAGE_MB};
+ }
  return new Promise((resolve,reject)=>{
   const data=JSON.stringify(body);
   const request=http.request({socketPath,path:'/',method:'POST',headers:{
