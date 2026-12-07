@@ -1,5 +1,10 @@
 # Rust core — etap eksperymentalny
 
+## Approved source i guard — 7 grudnia 2026
+
+Zrealizowano odczyt private runtime configuration, osobny --audit-approved-php oraz fresh approved start guard w restricted actual executable. Celowo zachowano oryginalny legacy read-only audit. Generacja i pełna recipe są fence, a świeży intent/eligibility pozostają źródłem pozwolenia na wake. Wcześniejsza blokada „Rust nie odczytuje nowej tabeli” jest rozwiązana dla tego zakresu. Produkcyjny lifecycle, dynamic fleet/image variants, consumers leases i crash recovery nadal wymagają pracy; realny CI najnowszej integracji jest w toku.
+
+
 ## Stan integracji — 7 grudnia 2026
 
 Executable PHP + PostgreSQL + Unix activity przeszedł realny CI dla aa928ca i0710e1a. Collector obejmuje również natywną politykę SFTP; nowy scenariusz jednego PHP i jednego zatrzymanego SFTP oczekuje potwierdzenia po naprawie wersji API. Nie uruchamia ani nie zatrzymuje automatycznie companion SFTP. `b575b58` negocjuje wspierane Docker API 1.44–1.53 i przypina rzeczywiste URI; pięć focused testów transportu przeszło lokalnie.

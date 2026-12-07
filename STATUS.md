@@ -1,5 +1,14 @@
 # Bieżący stan ZSTI Host
 
+## Zatwierdzona polityka PHP — 7 grudnia 2026, kolejny krok
+
+CI `7c26a78` (47765188833/47765193124) i `c7ee661` (47765351687/47765358702) zakończyły się success po19jobs: realny mixed PHP + zatrzymany SFTP, PostgreSQL, SSH/key rotation, browser i dependency audit. Przyczyna Docker API została usunięta bez osłabienia izolacji.
+
+`fce1f7a`/`0cd8318`: Rust odczytuje prywatną approved konfigurację PHP; dodatkowy --audit-approved-php nie ma legacy fallback, sprawdza niezależne pins i dokładne CPU/PIDs, a rewalidacja obejmuje generation. Rzeczywisty fixture PostgreSQL przeszedł już w CI47765659720. `5ed90eb` połączył również fresh approved admission z actual executable wake; lokalne5guard tests i8audit tests oraz Clippy przeszły. Cały realny CI dla tej nowszej integracji pozostaje w toku.
+
+Następne zależności: ciągły lifecycle/handoff writera i dynamiczna flota/obrazy; rzeczywiste leases gateway/SFTP/terminal; niezależne crash recovery; backup/restore/rollback nowych metadanych i końcowy pełnostosowy test wydajności. Brak zmian serwera i deklaracji gotowości na300witryn.
+
+
 ## Aktualizacja — 7 grudnia 2026
 
 Etap 3–4: Runtime Manager i bezpieczne przekazanie zarządzania. CI dla `aa928ca` (47705553458/47705556790) oraz `0710e1a` (47705827378/47705832664) przeszedł wszystkie 18 zadań, w tym rzeczywisty executable PostgreSQL + PHP + prywatny Unix API. Następna próba z rzeczywistym zatrzymanym SFTP ujawniła niezgodność wersji Docker API; poprawka `b575b58` jawnie przypina wersję w rzeczywistych żądaniach Bollard. Nowy mixed-fleet CI nadal wymaga potwierdzenia. Historyczne wyniki poniżej odnoszą się do wskazanych rewizji, nie do bieżącego HEAD.

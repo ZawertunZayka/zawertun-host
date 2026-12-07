@@ -1,5 +1,10 @@
 # Zawertun Engine — architektura i granice odbioru
 
+## Approved PHP admission — 7 grudnia 2026
+
+Runtime-store ma teraz odrębny approved snapshot; legacy read-only source nie jest automatycznie podnoszone do zaufanej polityki. Approved audit porównuje prywatną recipe z niezależnymi deployment pins i dokładnymi limitami runtime. ApprovedPhpStartGuard zachowuje generation/recipe z przyjętej floty, sprawdza świeże desired/eligibility i odmawia po drift. Zmiany intent version są dozwolone przy niezmienionej recipe; generation prywatnej konfiguracji nie jest intent epoch. Guard jest używany w restricted executable lab, ale nie rozwiązuje wyłączności legacy mutatorów ani produkcyjnego lifecycle.
+
+
 ## Trwała konfiguracja i transport — 7 grudnia 2026
 
 Backend provisioning zapisuje `project_runtime_configuration` przed mutacją Docker i atomowo publikuje applied recipe wraz z `projects.container_id`. Generacja oraz poprzedni immutable ID wiążą przebudowę z aktualnym właścicielem/stanem. Pending/uncertain nie są zgodą na retry lub usuwanie po restarcie. To nadal legacy provisioning przez ograniczony broker; nie jest zakończonym przekazaniem jedynego writera do Rust. Rust snapshot PHP nie konsumuje jeszcze tej tabeli.

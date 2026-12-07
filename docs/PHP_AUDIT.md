@@ -87,3 +87,25 @@ Rollback tego komponentu polega na zaprzestaniu wywoływania opcjonalnej komendy
 i użyciu poprzedniego executable. Nie ma migracji ani zapisów wymagających
 odwracania. Siedem lokalnych testów komponentu nie jest testem pojemności
 300 witryn ani pełnego stosu Docker/PostgreSQL.
+
+## Prywatna zatwierdzona konfiguracja — 7 grudnia 2026
+
+`--audit-approved-php DOCKER_SOCKET` używa tych samych chronionych ustawień
+połączenia oraz niezależnych przypięć obrazu/sieci co `--audit-php`. Dodatkowo
+wymaga `project_runtime_configuration` w stanie applied dla każdego PHP.
+Brak tabeli, rekordu, pending/uncertain lub drift powoduje odmowę; nie ma fallback
+do legacy obserwacji, zapisu bootstrap ani automatycznej naprawy kontenera.
+
+Jedna bounded transakcja repeatable-read/read-only pobiera projekt, konto,
+intent i prywatną konfigurację. Kontrolowane są owner, generation, container ID,
+slug, RAM i pełna zgodność expected/applied recipe. Obraz i sieć muszą odpowiadać
+niezależnym deployment pins; CPU i PIDs mają odpowiadać dokładnie zatwierdzonej
+wartości, nawet jeśli inna wartość również mieściłaby się w globalnym ceiling.
+Dwa Docker discovery i końcowy approved snapshot obejmują zmianę generation.
+Historyczne start_requested/restore_mode nie zastępują bieżącego desired state.
+
+Oryginalny `--audit-php` pozostaje jawną diagnostyką legacy read-only bez nowej
+tabeli. Żadna z tych komend nie aktywuje writera. Guard dla restricted executable
+weryfikuje teraz świeżą eligibility/desired oraz przechwyconą generację i recipe
+przed wake; nie zamienia obserwacji DB w blokadę obejmującą operację Docker.
+Produkcja nadal wymaga pełnej wyłączności writera i zweryfikowanego handoff.

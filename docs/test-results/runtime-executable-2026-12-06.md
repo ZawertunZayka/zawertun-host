@@ -93,3 +93,23 @@ Production service activation, full dynamic inventory/supported image variants,
 new private PHP policy consumption, consumer migration, crash recovery of live
 operations, backup/restore/rollback and full-stack300site/60minute/soak/HDD tests
 remain open. No result here demonstrates physical i5-4440 capacity.
+
+## Approved source follow-up — 2026-12-07
+
+- b575b58:47765138753/47765142993, 7c26a78:47765188833/47765193124 and
+  c7ee661:47765351687/47765358702 all19jobs passed. Exact native fixture,
+  PHP+stoppedSFTP composition, real SSH rotation, PostgreSQL and browser remained
+  enabled. This confirms the API transport correction in the disposable lab.
+- 0cd8318:47765659720/47765667079 all19jobs passed, including the new real
+  approved PostgreSQL source and actual --audit-approved-php against Docker.
+- 8433d6d:47765767920 Dockerjob146450455792 failed AFTER successful positive
+  approved audit because rg was absent from runner. The negative policy
+  assertion was not weakened: 5ed90eb uses standard grep for the same fixed
+  expected rejection. Raw bounded log kept locally at
+  /tmp/zh-approved-negative-ci.log; no private fixture contents published.
+- ApprovedPhpStartGuard five focused tests passed locally: exact immutable
+  recipe/generation drift, fresh desired/version/eligibility, unknown identity,
+  constructor validity, concurrency, timeout and query failure. PHP audit8tests
+  passed; TypeScript/backend/frontend checks and focused Clippy passed.
+- 5ed90eb wires this guard to the actual restricted executable. Its real full
+  CI remains pending. It is not a continuous production writer or handoff.

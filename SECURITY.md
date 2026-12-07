@@ -1,5 +1,10 @@
 # Bezpieczeństwo ZSTI Host
 
+## Approved PHP guard — 7 grudnia 2026
+
+Approved source nie ma fallback do legacy obserwacji; brak/pending/uncertain wymaga recovery. Świeże admission porównuje generation i pełną recipe, sprawdza bieżący owner/eligibility/desired i ogranicza współbieżność oraz czas DB. Nie przyznaje runtime uprawnień samym odczytem i nie zastępuje niezależnego full-fleet verifier, host attestation ani pojedynczego writera. Same historyczne restore/start flags nie umożliwiają wake zatrzymanego projektu.
+
+
 ## Runtime provisioning i rollback — 7 grudnia 2026
 
 Niepewny wynik Docker/commit nie jest dowodem braku kontenera. Pending/uncertain oraz przerwane tworzenie wymagają niezależnej kontroli rzeczywistego stanu przed retry/cleanup. Nie uruchamiać starszego backendu z automatycznym startup cleanup, dopóki takie projekty nie zostały bezpiecznie uzgodnione. Zachować nowe tabele podczas rollback; nie kasować zapisów ani danych, aby ominąć blokadę. Wymagane: quiescence jedynego writera, zweryfikowany backup, kontrola stanu i test odtworzenia na staging.

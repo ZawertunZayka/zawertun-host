@@ -1,5 +1,13 @@
 # Historia zmian
 
+## 2026-12-07 — approved PHP source i fresh wake admission
+
+- SQLx approved snapshot obejmuje prywatną generację i recipe w jednej bounded RR/read-only transakcji; legacy audit pozostaje zgodny.
+- Nowa opcjonalna komenda --audit-approved-php sprawdza osobno zatwierdzone pins i dokładne CPU/PIDs; brak lub niepewna polityka blokuje audit.
+- Restricted executable przechwytuje approved recipe, sprawdza ją dwukrotnie i świeżo weryfikuje przed wake, pozostawiając zmiany desired/version w istniejącym mechanizmie.
+- Rozszerzono realne PostgreSQL i Docker fixtures o applied source oraz odmowę resource drift; nie aktywowano writera na produkcji.
+
+
 ## 2026-12-07 — Docker transport i trwałe provisioning
 
 - Jawne przypięcie wersji w rzeczywistym URI Bollard po read-only negocjacji zgodności 1.44–1.53; niezgodny daemon nie otrzymuje mutacji.
