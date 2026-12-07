@@ -1,5 +1,12 @@
 # Bieżący stan ZSTI Host
 
+## Public application update — 7 grudnia 2026
+
+Za oddzielną zgodą operatora wdrożono aplikacyjną część8027c49 na istniejącym serwerze. Backup kodu/ustawień/obrazów i finalna kopia danych zweryfikowane; migration na kopii PG passed. Public panel/health i istniejący statyczny projekt HTTP200; apex301→www; Microsoft start z właściwym callback iPKCE passed. PostgreSQL/MariaDB/Tunnel zachowano, bez zmian OS/SSH/firewall/DNS. Rust writer nadal nieaktywny. Szczegóły i ograniczenia: docs/test-results/deployment-2026-12-07.md.
+
+Nowe wymaganie: do5projektów współdzieli1200MiB według sumarycznego użycia, bez równych przydziałów. Dotychczasowy obraz projektu zajmuje cały przydział mimo małego użycia. Nie zmieniono danych ani nie zmniejszono filesystemu; potrzebny kernel-enforced account pool oraz sprawdzona migracja, nie tylko inny licznik UI.
+
+
 ## Crash fence — 7 grudnia 2026
 
 Dodano trwały marker runtime-recovery.required przed pracą restricted executable. Proces fsyncuje marker i katalog; crash albo zwykłe zakończenie nie kasuje go automatycznie. Ponowna aktywacja wymaga niezależnego potwierdzenia quiescence. Test rzeczywistego kill pokazuje: kernel writer lock zostaje zwolniony, ale marker blokuje nowy start. Produkcyjny daemon, trwałe odtworzenie aktywnych sesji i handoff legacy pozostają otwarte.
