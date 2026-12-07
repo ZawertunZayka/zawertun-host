@@ -87,6 +87,121 @@ async fn desired_state_is_atomic_and_refuses_legacy_drift() {
         php.snapshot(0).await,
         Err(zawertun_runtime_store::php::PhpSnapshotError::InvalidLimit)
     );
+    // Legacy observation remains usable without the new private relation.
+    use zawertun_runtime_store::php::PhpSnapshotError as PhpError;
+    assert_eq!(php.approved_snapshot(1).await, Err(PhpError::Database));
+    php.revalidate(&snapshot, 1).await.unwrap();
+    // Execute the actual additive production DDL, not a second schema recipe.
+    let source = include_str!("../../../../apps/backend/src/runtimeConfiguration.ts");
+    let migration = source
+        .split_once("export const runtimeConfigurationMigration=`\n")
+        .expect("production migration start")
+        .1
+        .split_once("\n`;")
+        .expect("production migration end")
+        .0;
+    sqlx::raw_sql(migration).execute(&pool).await.unwrap();
+    assert_eq!(php.approved_snapshot(0).await, Err(PhpError::InvalidLimit));
+    assert_eq!(
+        php.approved_snapshot(301).await,
+        Err(PhpError::InvalidLimit)
+    );
+    assert_eq!(php.approved_snapshot(1).await, Err(PhpError::NeedsRecovery));
+    let generation = Uuid::new_v4();
+    sqlx::query("INSERT INTO project_runtime_configuration(project_id,owner_id,generation,state,start_requested,expected_runtime,expected_slug,expected_memory_mb,expected_nano_cpus,expected_pids_limit,expected_image_id,expected_network_id,applied_runtime,applied_slug,applied_memory_mb,applied_nano_cpus,applied_pids_limit,applied_image_id,applied_network_id,container_id) VALUES($1,$2,$3,'applied',true,'php','fixture-php',128,250000000,64,'sha256:'||repeat('b',64),repeat('c',64),'php','fixture-php',128,250000000,64,'sha256:'||repeat('b',64),repeat('c',64),repeat('a',64))")
+        .bind(project).bind(owner).bind(generation).execute(&pool).await.unwrap();
+    let approved = php.approved_snapshot(1).await.unwrap();
+    assert_eq!(approved.len(), 1);
+    assert_eq!(approved[0].project, snapshot[0]);
+    assert_eq!(approved[0].generation, generation);
+    assert_eq!(approved[0].image_id, format!("sha256:{}", "b".repeat(64)));
+    assert_eq!(approved[0].network_id, "c".repeat(64));
+    assert_eq!(approved[0].nano_cpus, 250_000_000);
+    assert_eq!(approved[0].pids_limit, 64);
+    assert_eq!(
+        format!("{:?}", approved[0]),
+        "ApprovedPhpRecord(<redacted>)"
+    );
+    php.revalidate_approved(&approved, 1).await.unwrap();
+    for state in ["pending", "uncertain"] {
+        sqlx::query("UPDATE project_runtime_configuration SET state=$1")
+            .bind(state)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(php.approved_snapshot(1).await, Err(PhpError::NeedsRecovery));
+    }
+    sqlx::query("UPDATE project_runtime_configuration SET state='applied'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    for (mutation, reset) in [
+        ("UPDATE projects SET slug='different-slug'", "UPDATE projects SET slug='fixture-php'"),
+        ("UPDATE projects SET memory_mb=64", "UPDATE projects SET memory_mb=128"),
+        ("UPDATE projects SET container_id=repeat('d',64)", "UPDATE projects SET container_id=repeat('a',64)"),
+        ("UPDATE project_runtime_configuration SET expected_runtime='static',applied_runtime='static'", "UPDATE project_runtime_configuration SET expected_runtime='php',applied_runtime='php'"),
+    ] {
+        sqlx::raw_sql(mutation).execute(&pool).await.unwrap();
+        assert_eq!(php.approved_snapshot(1).await, Err(PhpError::InvalidPolicy), "{mutation}");
+        sqlx::raw_sql(reset).execute(&pool).await.unwrap();
+    }
+    sqlx::query("UPDATE project_runtime_configuration SET generation=$1")
+        .bind(Uuid::nil())
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(php.approved_snapshot(1).await, Err(PhpError::InvalidPolicy));
+    sqlx::query("UPDATE project_runtime_configuration SET generation=$1")
+        .bind(generation)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let over_capacity = Uuid::new_v4();
+    sqlx::query("INSERT INTO projects(id,user_id,runtime,execution_mode,status) VALUES($1,$2,'php','docker','stopped')")
+        .bind(over_capacity).bind(owner).execute(&pool).await.unwrap();
+    assert_eq!(php.approved_snapshot(1).await, Err(PhpError::Capacity));
+    sqlx::query("DELETE FROM projects WHERE id=$1")
+        .bind(over_capacity)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE project_runtime_configuration SET owner_id=$1")
+        .bind(outsider)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(php.approved_snapshot(1).await, Err(PhpError::InvalidPolicy));
+    sqlx::query("UPDATE project_runtime_configuration SET owner_id=$1")
+        .bind(owner)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for (mutation, reset) in [
+        ("UPDATE project_runtime_configuration SET expected_image_id='sha256:'||repeat('e',64),applied_image_id='sha256:'||repeat('e',64)", "UPDATE project_runtime_configuration SET expected_image_id='sha256:'||repeat('b',64),applied_image_id='sha256:'||repeat('b',64)"),
+        ("UPDATE project_runtime_configuration SET expected_network_id=repeat('e',64),applied_network_id=repeat('e',64)", "UPDATE project_runtime_configuration SET expected_network_id=repeat('c',64),applied_network_id=repeat('c',64)"),
+        ("UPDATE project_runtime_configuration SET expected_nano_cpus=200000000,applied_nano_cpus=200000000", "UPDATE project_runtime_configuration SET expected_nano_cpus=250000000,applied_nano_cpus=250000000"),
+        ("UPDATE project_runtime_configuration SET expected_pids_limit=32,applied_pids_limit=32", "UPDATE project_runtime_configuration SET expected_pids_limit=64,applied_pids_limit=64"),
+        ("UPDATE project_runtime_configuration SET restore_mode=true,start_requested=false", "UPDATE project_runtime_configuration SET restore_mode=false,start_requested=true"),
+    ] {
+        sqlx::raw_sql(mutation).execute(&pool).await.unwrap();
+        assert_eq!(php.revalidate_approved(&approved, 1).await, Err(PhpError::Changed), "{mutation}");
+        sqlx::raw_sql(reset).execute(&pool).await.unwrap();
+    }
+    sqlx::query("UPDATE project_runtime_configuration SET generation=$1")
+        .bind(Uuid::new_v4())
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        php.revalidate_approved(&approved, 1).await,
+        Err(PhpError::Changed)
+    );
+    sqlx::query("UPDATE project_runtime_configuration SET generation=$1")
+        .bind(generation)
+        .execute(&pool)
+        .await
+        .unwrap();
+    php.revalidate_approved(&approved, 1).await.unwrap();
     assert_eq!(
         store.bootstrap(project, owner).await,
         Err(Error::StaleVersion)
@@ -107,6 +222,15 @@ async fn desired_state_is_atomic_and_refuses_legacy_drift() {
         Err(zawertun_runtime_store::php::PhpSnapshotError::Changed)
     );
     assert_eq!(php.snapshot(300).await.unwrap()[0].intent, stopped);
+    // Provisioning's historical start flag is not today's desired state.
+    assert_eq!(
+        php.approved_snapshot(1).await.unwrap()[0].project.intent,
+        stopped
+    );
+    assert_eq!(
+        php.revalidate_approved(&approved, 1).await,
+        Err(PhpError::Changed)
+    );
     // Snapshot metadata never silently drops blocked or corrupt records.
     sqlx::query("UPDATE users SET disabled=true WHERE id=$1")
         .bind(owner)
@@ -114,6 +238,12 @@ async fn desired_state_is_atomic_and_refuses_legacy_drift() {
         .await
         .unwrap();
     assert!(!php.snapshot(300).await.unwrap()[0].intent.eligible);
+    assert!(
+        !php.approved_snapshot(1).await.unwrap()[0]
+            .project
+            .intent
+            .eligible
+    );
     sqlx::query("UPDATE users SET disabled=false WHERE id=$1")
         .bind(owner)
         .execute(&pool)
