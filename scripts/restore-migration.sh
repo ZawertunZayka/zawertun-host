@@ -130,6 +130,7 @@ done
 if [[ $storage_mode == account ]]; then
   # A fresh process reconstructs every bind mount and its private routing map
   # before Docker or any PHP/SFTP writer is allowed to start.
+  python3 "$script_dir/configure-storage-policy.py" --env /opt/zawertun-host/.env
   systemctl start zawertun-storage.service
   systemctl is-active --quiet zawertun-storage.service
   curl --silent --show-error --fail --max-time 60 --unix-socket /run/zawertun-storage/storage.sock \

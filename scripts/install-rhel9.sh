@@ -245,6 +245,8 @@ prepare() {
   if [[ ! -e .env ]]; then python3 scripts/init-env.py; fi
   [[ -f .env && ! -L .env && $(stat -c '%u:%a' .env) == 0:600 ]] ||
     die 'The platform environment must be a root-owned regular file with mode 0600.'
+  python3 scripts/configure-storage-policy.py --env "$root/.env" --output "$temporary_dir/storage-policy.env"
+  install_preserving_previous "$temporary_dir/storage-policy.env" /etc/zawertun-storage-policy.env 600
   check_compose
 
   install_preserving_previous scripts/zawertun-storage.service /etc/systemd/system/zawertun-storage.service

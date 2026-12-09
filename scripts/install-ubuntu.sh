@@ -331,6 +331,14 @@ prepare() {
   install -d -m 755 /etc/apt/keyrings /etc/apt/sources.list.d \
     /etc/systemd/system/docker.service.d /usr/local/lib/docker/cli-plugins /usr/local/libexec
 
+  if [[ ! -e .env ]]; then python3 scripts/init-env.py; fi
+  [[ -f .env && ! -L .env && $(stat -c '%u:%a' .env) == 0:600 ]] ||
+    die 'The platform environment must be a root-owned regular file with mode 0600.'
+  # Configure the broker before its first start; never load the secret .env into
+  # the privileged service. Retain the previous nonsecret policy for rollback.
+  python3 scripts/configure-storage-policy.py --env "$ROOT/.env" --output "$temporary_dir/storage-policy.env"
+  install_preserving_previous "$temporary_dir/storage-policy.env" /etc/zawertun-storage-policy.env 600
+
   # Add an early host INPUT guard before any Docker package can start dockerd.
   install_preserving_previous infra/ubuntu/network-guard.sh /usr/local/libexec/zawertun-network-guard 755
   install_preserving_previous infra/ubuntu/zawertun-host-guard.service /etc/systemd/system/zawertun-host-guard.service
@@ -398,9 +406,6 @@ APTUPGRADES
     "$(systemctl is-active apt-daily-upgrade.timer 2>/dev/null || printf inactive)" \
     > "$snapshot_dir/apt-daily-upgrade.state"
   systemctl enable --now apt-daily-upgrade.timer
-  if [[ ! -e .env ]]; then python3 scripts/init-env.py; fi
-  [[ -f .env && ! -L .env && $(stat -c '%u:%a' .env) == 0:600 ]] ||
-    die 'The platform environment must be a root-owned regular file with mode 0600.'
   if "$with_tunnel" && ! grep -q '^CLOUDFLARE_TUNNEL_TOKEN=.' .env; then
     die '--with-tunnel requires a configured CLOUDFLARE_TUNNEL_TOKEN in .env.'
   fi
@@ -666,7 +671,7 @@ rollback() {
   while IFS=$'\t' read -r state target; do
     [[ $target == /* && $target != *'/../'* && $target != *'/..' ]] || die 'Invalid path in installer snapshot.'
     case "$target" in
-      /etc/apt/keyrings/docker.asc|/etc/apt/sources.list.d/docker.sources|/etc/apt/apt.conf.d/52zawertun-upgrades|/etc/docker/daemon.json|\
+      /etc/apt/keyrings/docker.asc|/etc/apt/sources.list.d/docker.sources|/etc/apt/apt.conf.d/52zawertun-upgrades|/etc/docker/daemon.json|/etc/zawertun-storage-policy.env|\
       /usr/local/lib/docker/cli-plugins/docker-compose|/usr/local/libexec/zawertun-network-guard|\
       /etc/systemd/system/zawertun-*|/etc/systemd/system/docker.service.d/zawertun.conf|\
       "$ROOT/compose.override.yaml") :;;
