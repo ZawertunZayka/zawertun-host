@@ -246,3 +246,11 @@ ZAWERTUN_RUST_STATIC_TEST_BIN="$(pwd)/../../rust/target/debug/zawertun-static-se
 Serwer ogranicza cztery aktywne strumienie i 32 oczekujące operacje z limitem jednej sekundy, 384 przyjęte połączenia, nagłówki do 16 KiB oraz całkowity czas połączenia do 15 sekund. Testy na prywatnych socketach obejmują powolne nagłówki, nieczytane pliki oraz anulowanie zawieszonego handlera. Testy długotrwałego DoS i współpracy z rzeczywistym proxy nadal są wymagane. Nie podłączono runtime inspector ani ledger do zarządzania kontenerami; wszystkie zmiany uruchamiania i usypiania PHP pozostają w toku.
 
 Pierwszy realny CI run47248660709: PHPHTTP/kernel UID/AppArmor/seccomp/cgroups passed, Rust odrzucił Isolation. Przyczyną jest wymaganie jawnego OomKillDisable=false zamiast obsługi null/unset na cgroups v2; opcja nie jest tam wspierana. Walidator odrzuca true, akceptuje unset/default; limity memory/swap i test kernela pozostają obowiązkowe. Dodano regresję i ograniczoną diagnostykę tego pola. Źródło: https://docs.docker.com/engine/containers/runmetrics/ . Dalszy realny test pozostaje wymagany; nie wyłączono joba.
+
+## 2026-12-09 shared-storage integration gate
+
+Shared account storage is being integrated into the existing production path,
+not replacing authentication or enabling the experimental Rust Docker writer.
+CI2475ccb passed; new migration/restore real-mount proofs await their run.
+A newly published active serde_json advisory was fixed through1.0.157 with no
+security-check suppression. Whole-host300site capacity remains unproven.

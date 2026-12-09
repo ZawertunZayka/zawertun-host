@@ -63,3 +63,57 @@ Nie przeniesiono istniejącego publicznego konta. Globalny limit legacy120GiB
 pozostaje limitem także prototypu; nie mieści300pełnych poolów1200MiB.
 Budżet hosta i zewnętrzne kopie trzeba osobno zweryfikować przed zwiększeniem
 wielkości platformy. Nie zwiększono go automatycznie na działającym serwerze.
+
+## Integracja i warunki aktywacji (2026-12-09)
+
+Backend i UI obsługują `STORAGE_MODE=account` jako opt-in. `/api/account/storage`
+zwraca jeden świeży agregat; współpracownik nie otrzymuje agregatu cudzego konta.
+Każda operacja projektu bierze właściciela z PostgreSQL. Quota w wierszu projektu
+jest wskaźnikiem limitu wspólnego konta, a nie osobną rezerwacją1200MiB.
+Dotychczasowy tryb `project` zachowuje stare zachowanie. Zmiana flagi bez migracji
+nie jest metodą naprawy; handshake backend/broker odrzuca różne polityki.
+
+`scripts/migrate_shared_account.py` obsługuje wyłącznie instalację z jednym
+legacy obrazem i projektem. Nie formatuje ani nie zmienia rozmiaru obrazu.
+Przy większej instalacji odmawia pracy: potrzebny jest odrębny migrator z
+pełnym manifestem właścicieli. Aktualne wsparcie backup formatu account obejmuje
+64–4096MiB na konto. Pojemność ext4 dostępna dla plików jest mniejsza od rozmiaru
+obrazu o metadane filesystemu; UI pokazuje także rzeczywiście dostępne miejsce.
+
+Procedura operatora dla obsługiwanej instalacji:
+
+1. Zweryfikować kopię legacy (`backup.sh --migration`) oraz kopię kodu, `.env`,
+   jednostek systemd i starych obrazów aplikacji. Dane i sekrety pozostają root0600.
+2. Zbudować kandydackie backend/frontend i uzyskać zielone CI, w tym rzeczywisty
+   `shared_account_migration_lab.py` i `shared_backup_roundtrip.py`.
+3. Zatrzymać platformę i wszystkie kontenery, następnie storage broker.
+   Docker zależy od broker; nie wywoływać `docker ps` przy zatrzymanym Docker,
+   bo socket activation może go uruchomić. Migrator sprawdza wtedy `ctr -n moby
+   tasks list -q` i aktywne scopes. Sam broker i migrator współdzielą flock.
+4. Uruchomić `prepare --base /opt/zawertun-host/data --owner UUID --project UUID
+   --quota-mib 1200 --offline-maintenance-approved`. Journal
+   `.account-migration.pending` blokuje uruchomienie broker i zwykły dostęp.
+   Zachowywane są pliki, inode/hardlink, UUID, UID, tryb, rootmtime i xattr;
+   istniejący obraz przenosi się, a katalog projektu dostaje bind mount.
+5. Przygotować zgodną konfigurację aplikacji i root policy (account/1200/5).
+   `configure-storage-policy.py` zapisuje wyłącznie niesekretne trzy ustawienia,
+   nigdy cały `.env` w systemd. Wykonać `systemctl daemon-reload`.
+6. `commit` ponownie sprawdza fingerprint przed zdjęciem fence; dopiero potem
+   uruchomić broker, Docker i zgodne obrazy aplikacji. UUID/projekty/bazy/OIDC
+   nie wymagają zmiany. Sprawdzić zdrowie i istniejącą stronę publiczną.
+7. Wykonać i zweryfikować nową kopię account. Sprawdzić odtworzenie w osobnym
+   pustym środowisku przed ogłoszeniem pełnej gotowości disaster recovery.
+
+Przed commit/publikacją `rollback` odtwarza legacy strukturę w tym samym obrazie
+po sprawdzeniu fingerprint. Kolizja lub niepewny stan pozostawia dane i journal;
+nie stosuje się lazy umount, automatycznego kasowania ani nadpisania plików.
+Po publikacji nowych zapisów nie wolno cofać flagi ani automatycznie podmieniać
+obrazu starą kopią. Wymagany jest kontrolowany rollback uwzględniający nowe dane.
+
+Kopia account ma oddzielny `account-storage.tar.gz` z obrazami kont, prywatnymi
+manifestami i prywatnymi snapshotami usuniętych projektów. Snapshot usuniętego
+projektu zawiera cały filesystem konta i nigdy nie jest udostępniany uczniowi
+jako archiwum pojedynczego projektu. Parser odrzuca mixed legacy/account,
+linki/traversal, pending states, drift właściciela/quota i niezgodne SHA-256.
+`restore-migration.sh` jest operacją wyłącznie na pustym celu; odtwarza świeży
+broker i weryfikuje bind mounts przed uruchomieniem runtime.

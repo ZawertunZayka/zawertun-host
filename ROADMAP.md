@@ -238,3 +238,11 @@ To nie jest pełny security inventory ani aktywny writer. Nadal wymagane są spr
 - [ ] Uzgodnione progi monitoringu i dobór limitu równoczesnych projektów do pamięci serwera.
 
 Każde pole wymaga wyniku sprawdzenia. Odbiór nowego hosta i przełączenie istniejącego ruchu wymagają odrębnej autoryzacji operatora.
+
+### Shared quota follow-up — 2026-12-09
+- [x] Opt-in account API/UI; common usage instead of per-project allocation sum.
+- [x] Offline single-legacy-image migration and prepublication rollback implementation.
+- [x] Distinct shared backup format and strict restore validation implementation.
+- [ ] Green mounted migration/backup CI and matching root policy installer.
+- [ ] Authorized production account migration and postmigration backup verification.
+- [ ] Full-stack empty-target shared restore and Enforcing SELinux PHP/SFTP proof.
