@@ -20,6 +20,11 @@ if (($#)); then
 fi
 exec 9>/run/zawertun-backup.lock
 flock -n 9 || { echo "Backup already running" >&2; exit 1; }
+storage_mode=$(python3 "$script_dir/migration-verify.py" storage-mode /opt/zawertun-host)
+[[ ! -e data/.account-migration.pending && ! -L data/.account-migration.pending ]] || {
+  echo 'Finish the pending account storage migration before creating a backup.' >&2
+  exit 1
+}
 
 backup_root=${ZAWERTUN_BACKUP_DIR:-backups/daily}
 retention=${ZAWERTUN_BACKUP_DAYS:-7}
@@ -85,6 +90,10 @@ thaw() {
 cleanup() {
   local result=$?
   trap - EXIT
+  if [[ -e "$staging/.account-thaw-failed" ]]; then
+    echo "Account filesystem recovery required. Services remain stopped; preserve $staging." >&2
+    exit 1
+  fi
   if thaw; then
     if "$paused"; then resume || result=1; fi
   else
@@ -102,6 +111,7 @@ services=()
 for service in backend phpmyadmin telegram-bot; do
   if grep -Fxq "$service" <<< "$running_services"; then services+=("$service"); fi
 done
+if [[ $storage_mode == account ]] && grep -Fxq runtime <<< "$running_services"; then services+=(runtime); fi
 # Adminer also has database write access. Stop it if it was running.
 if grep -Fxq adminer <<< "$running_services"; then services+=(adminer); fi
 
@@ -115,8 +125,11 @@ while read -r name _state; do
       python3 "$script_dir/migration-verify.py" check-sftp-mounts "${name#zh-sftp-}"
   fi
 done < "$staging/runtime-state.txt"
-docker compose exec -T postgres psql -X -A -t -v ON_ERROR_STOP=1 -U zawertun -d zawertun -c \
-  "SELECT coalesce(json_agg(json_build_object('id',id,'storage_mb',storage_mb,'execution_mode',execution_mode,'status',status)),'[]') FROM projects" \
+project_inventory="SELECT coalesce(json_agg(json_build_object('id',id,'storage_mb',storage_mb,'execution_mode',execution_mode,'status',status)),'[]') FROM projects"
+if [[ $storage_mode == account ]]; then
+  project_inventory="SELECT coalesce(json_agg(json_build_object('id',id,'owner_id',user_id,'storage_mb',storage_mb,'execution_mode',execution_mode,'status',status)),'[]') FROM projects"
+fi
+docker compose exec -T postgres psql -X -A -t -v ON_ERROR_STOP=1 -U zawertun -d zawertun -c "$project_inventory" \
   > "$staging/project-state.json"
 running_output=$(docker ps --filter label=zawertun.project --format '{{.ID}}')
 if [[ -n "$running_output" ]]; then mapfile -t running <<< "$running_output"; fi
@@ -144,6 +157,10 @@ else
 fi
 shopt -s nullglob
 images=(data/images/*.img)
+if [[ $storage_mode == account ]]; then
+  ((${#images[@]} == 0)) || { echo 'Shared storage must not contain legacy active project images.' >&2; exit 1; }
+  python3 "$script_dir/migration-verify.py" capture-account-storage "$staging" --installation /opt/zawertun-host
+fi
 for image in "${images[@]}"; do
   id=${image##*/}
   id=${id%.img}

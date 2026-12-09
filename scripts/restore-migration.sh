@@ -22,6 +22,7 @@ esac
   exit 1
 }
 python3 "$script_dir/migration-verify.py" verify "$snapshot"
+storage_mode=$(python3 "$script_dir/migration-verify.py" storage-mode "$snapshot")
 cd /opt/zawertun-host
 [[ -f .env && ! -L .env ]] && cmp --silent .env "$snapshot/.env" || {
   echo 'Install the matching protected .env from the snapshot before restoring' >&2
@@ -33,6 +34,12 @@ flock -n 9 || { echo 'A backup or restore is already running' >&2; exit 1; }
 
 clean_target() {
   local conflicts status pattern
+  if [[ $storage_mode == account ]]; then
+    # Restarting the broker can stop its Docker dependent. Do not disturb
+    # unrelated running containers on a target described as empty.
+    conflicts=$(docker ps -q)
+    [[ -z "$conflicts" ]] || return 1
+  fi
   conflicts=$(docker ps -a --format '{{.Names}}' --filter label=com.docker.compose.project=zawertun)
   [[ -z "$conflicts" ]] || return 1
   conflicts=$(docker ps -a --format '{{.Names}}' --filter label=zawertun.project)
@@ -43,12 +50,17 @@ clean_target() {
   done
   mountpoint -q data/mariadb || return 1
   [[ -S /run/zawertun-storage/storage.sock ]] || return 1
-  for directory in data/images data/projects data/archived; do
+  for directory in data/images data/projects data/archived data/account-images data/accounts data/account-archives; do
     if [[ -e "$directory" ]]; then
       status=$(find "$directory" -mindepth 1 -maxdepth 1 -print -quit) || return 1
       [[ -z "$status" ]] || return 1
     fi
   done
+  if [[ -d data/account-meta ]]; then
+    status=$(find data/account-meta -mindepth 1 -maxdepth 1 ! -name .writer.lock -print -quit) || return 1
+    [[ -z "$status" ]] || return 1
+  fi
+  [[ ! -e data/.account-migration.pending && ! -L data/.account-migration.pending ]] || return 1
   status=$(find data/mariadb -mindepth 1 -maxdepth 1 ! -name lost+found -print -quit) || return 1
   [[ -z "$status" ]]
 }
@@ -78,9 +90,19 @@ fail() {
 trap fail EXIT
 
 tar --extract --gzip --sparse --no-same-owner --no-same-permissions --file "$snapshot/project-images.tar.gz" --directory "$staging"
-python3 "$script_dir/migration-verify.py" manifest "$snapshot" --images "$staging/images" > "$staging/runtime.json"
+image_directory=images
+if [[ $storage_mode == account ]]; then
+  # This is an empty-target operation, never an in-place migration. Stop the
+  # broker before publishing manifests; Docker depends on it and may stop too.
+  # There are no application containers at this point (clean_target above).
+  systemctl stop zawertun-storage.service
+  systemctl is-active --quiet zawertun-storage.service && { echo 'Storage broker did not stop.' >&2; exit 1; }
+  tar --extract --gzip --sparse --no-same-owner --no-same-permissions --file "$snapshot/account-storage.tar.gz" --directory "$staging"
+  image_directory=account-images
+fi
+python3 "$script_dir/migration-verify.py" manifest "$snapshot" --images "$staging/$image_directory" > "$staging/runtime.json"
 # Verify capacity for the entire logical allocation before reserving sparse image blocks.
-python3 - "$staging/images" <<'PY'
+python3 - "$staging/$image_directory" <<'PY'
 import pathlib
 import shutil
 import sys
@@ -91,7 +113,7 @@ if missing + reserve > shutil.disk_usage(images).free:
     sys.exit('Insufficient project-image capacity, including the host disk reserve')
 PY
 shopt -s nullglob
-for image in "$staging"/images/*.img; do
+for image in "$staging/$image_directory"/*.img; do
   fallocate --length "$(stat -c '%s' "$image")" -- "$image"
   chmod 600 "$image"
 done
@@ -99,12 +121,22 @@ if [[ -f "$snapshot/archived.tar.gz" ]]; then
   tar --extract --gzip --sparse --no-same-owner --no-same-permissions --file "$snapshot/archived.tar.gz" --directory "$staging"
 fi
 
-for directory in images archived; do
+for directory in images archived account-images account-meta account-archives; do
   if [[ -d "$staging/$directory" ]]; then
     install -d -m 700 "data/$directory"
-    for artifact in "$staging/$directory"/*; do mv -n -- "$artifact" "data/$directory/"; done
+    for artifact in "$staging/$directory"/*; do chmod 600 "$artifact"; mv -n -- "$artifact" "data/$directory/"; done
   fi
 done
+if [[ $storage_mode == account ]]; then
+  # A fresh process reconstructs every bind mount and its private routing map
+  # before Docker or any PHP/SFTP writer is allowed to start.
+  systemctl start zawertun-storage.service
+  systemctl is-active --quiet zawertun-storage.service
+  curl --silent --show-error --fail --max-time 60 --unix-socket /run/zawertun-storage/storage.sock \
+    -H 'Content-Type: application/json' --data-binary '{"op":"health"}' http://localhost/ | \
+    python3 -c 'import json,sys; v=json.load(sys.stdin); assert v.get("ok") is True and v.get("storage_mode")=="account" and not v.get("maintenance",False), "Shared storage broker is not ready"'
+  systemctl start docker.service
+fi
 for image in data/images/*.img; do
   id=${image##*/}
   id=${id%.img}
@@ -132,8 +164,9 @@ docker compose up -d --wait --wait-timeout 180 runtime
 docker compose up -d --no-deps caddy
 docker compose run --rm --no-deps -T backend node --import tsx src/restoreRuntime.ts < "$staging/runtime.json"
 rm -- "$staging/runtime.json" "$staging/postgres-import.log" "$staging/mariadb-import.log"
-rmdir "$staging/images"
-if [[ -d "$staging/archived" ]]; then rmdir "$staging/archived"; fi
+for directory in images archived account-images account-meta account-archives; do
+  if [[ -d "$staging/$directory" ]]; then rmdir "$staging/$directory"; fi
+done
 rmdir "$staging"
 if [[ -f "$snapshot/operator-config.tar.gz" ]]; then
   echo 'Operator configuration is stored inactive under backups/restored-settings. Review it before activating any connector or backup destination.'

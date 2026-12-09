@@ -7,9 +7,12 @@ import {databases,projects} from './schema.js';
 import {hasProjectContainer} from './projectLifecycle.js';
 import {packages} from './security.js';
 import {cname,docker,createRuntime,setupSftp} from './runtime.js';
+import {config} from './config.js';
+import {storage} from './storage.js';
 
 const publicKey=sftpPublicKey;
 const manifestSchema=z.object({
+ storageMode:z.enum(['project','account']).default('project'),
  images:z.array(z.object({id:z.uuid(),sizeMb:z.number().int().min(64).max(4096)})),
  containers:z.array(z.object({
   id:z.uuid(),
@@ -31,6 +34,11 @@ async function readManifest(){
 
 try{
  const manifest=await readManifest();
+ if(manifest.storageMode!==config.STORAGE_MODE)throw new Error('Restore storage mode does not match the protected configuration');
+ if(manifest.storageMode==='account'){
+  const hello=await storage({op:'health'});
+  if(hello.storage_mode!=='account'||hello.maintenance===true)throw new Error('Shared storage broker is not ready for runtime restore');
+ }
  await migrate();
  const restoredDatabases=await db.select().from(databases);
  for(const database of restoredDatabases){
@@ -75,6 +83,12 @@ try{
   }
   if(imageById.get(project.id)!==project.storage_mb&&project.status!=='error'){
    throw new Error(`Project image missing or different size: ${project.id}`);
+  }
+  if(manifest.storageMode==='account'&&imageById.has(project.id)){
+   const usage=await storage({op:'usage',id:project.id});
+   if(usage.scope!=='account'||usage.account_id!==project.user_id||usage.total!==project.storage_mb*1024*1024||usage.allocated!==true){
+    throw new Error('Shared project mount does not match the restored owner and quota');
+   }
   }
   if(hasProjectContainer(project)&&['running','stopped'].includes(project.status)&&!appIds.has(project.id)){
    throw new Error(`Docker project runtime missing from the snapshot: ${project.id}`);

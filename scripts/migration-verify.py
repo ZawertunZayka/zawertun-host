@@ -19,11 +19,11 @@ RUNTIME = re.compile(r'zh-(?:p|sftp)-' + UUID)
 OTHER_RUNTIME = re.compile(r'zh-n2f-(?:sftp-|gateway-)?' + UUID)
 ARCHIVE_MARKER = re.compile(UUID + r'\.retired')
 TENANT_DATABASE = re.compile(r'p[0-9a-f]{12}x[a-z0-9]{6,16}')
-PLATFORM_SERVICES = {'backend', 'phpmyadmin', 'adminer', 'telegram-bot'}
+PLATFORM_SERVICES = {'backend', 'runtime', 'phpmyadmin', 'adminer', 'telegram-bot'}
 KEY_FILES = {'authorized_keys', 'ssh_host_ed25519_key', 'ssh_host_ed25519_key.pub'}
 REQUIRED = {'.env', 'docker-compose.yml', 'postgres.sql.gz', 'mariadb.sql.gz',
             'project-images.tar.gz', 'runtime-state.txt', 'active-services.txt', 'project-state.json'}
-OPTIONAL = {'SOURCE_REVISION', 'archived.tar.gz', 'platform-secrets.tar.gz', 'operator-config.tar.gz'}
+OPTIONAL = {'SOURCE_REVISION', 'archived.tar.gz', 'account-storage.tar.gz', 'platform-secrets.tar.gz', 'operator-config.tar.gz'}
 MIB = 1024**2
 SECRET_FILE = 'microsoft-client-secret'
 SECRET_CONTAINER_PATH = '/run/zawertun-secrets/' + SECRET_FILE
@@ -313,14 +313,26 @@ def restore_secrets(root, destination):
         handle.write(data)
 
 
-def project_states(path):
+def snapshot_storage_mode(root):
+    value = env_setting((root / '.env').read_text(), 'STORAGE_MODE') or 'project'
+    if value not in {'project', 'account'}:
+        raise ValueError('Invalid snapshot storage mode')
+    return value
+
+
+def project_states(path, storage_mode='project'):
     states = json.loads(path.read_text())
     if not isinstance(states, list):
         raise ValueError('Invalid project state inventory')
     result = {}
     for project in states:
-        if not isinstance(project, dict) or set(project) != {'id', 'storage_mb', 'execution_mode', 'status'}:
+        fields = {'id', 'storage_mb', 'execution_mode', 'status'}
+        if storage_mode == 'account':
+            fields.add('owner_id')
+        if not isinstance(project, dict) or set(project) != fields:
             raise ValueError('Invalid project state row')
+        if storage_mode == 'account' and (not isinstance(project['owner_id'], str) or not re.fullmatch(UUID, project['owner_id'])):
+            raise ValueError('Invalid saved project owner')
         identifier = project['id']
         if not isinstance(identifier, str) or not re.fullmatch(UUID, identifier) or identifier in result:
             raise ValueError('Invalid or duplicate project identifier')
@@ -378,6 +390,167 @@ def inventory(root):
     return allowed
 
 
+def shared_metadata(value, owner):
+    if not isinstance(value, dict) or set(value) != {'owner', 'generation', 'quota_mib', 'state', 'projects'}:
+        raise ValueError('Invalid shared account metadata')
+    if value['owner'] != owner or owner == '00000000-0000-0000-0000-000000000000' or not isinstance(value['generation'], str) or not re.fullmatch(UUID, value['generation']) or value['generation'] == '00000000-0000-0000-0000-000000000000':
+        raise ValueError('Invalid shared account identity')
+    if value['state'] != 'ready' or type(value['quota_mib']) is not int or not image_size(value['quota_mib'] * MIB):
+        raise ValueError('Shared account must be ready with a supported quota')
+    if not isinstance(value['projects'], dict) or len(value['projects']) > 100:
+        raise ValueError('Invalid shared project bindings')
+    for identifier, binding in value['projects'].items():
+        if not re.fullmatch(UUID, identifier) or identifier == '00000000-0000-0000-0000-000000000000' or not isinstance(binding, dict) or set(binding) != {'uid', 'state'}:
+            raise ValueError('Invalid shared project binding')
+        if binding['state'] != 'ready' or type(binding['uid']) is not int or not (binding['uid'] == 1000 or 20000 <= binding['uid'] <= 89999):
+            raise ValueError('Finish pending shared project operations before backup')
+    return value
+
+
+def check_shared_entries(path, projects):
+    """Strictly validate the distinct account archive; never treat it as project images.
+
+    Retired snapshots contain a private whole-account filesystem. Their marker
+    binds the image hash, owner and original project; they cannot be restored by
+    the legacy per-project archive path.
+    """
+    directories = {'account-images', 'account-meta', 'account-archives'}
+    seen, images, metadata, retired_images, markers = set(), {}, {}, {}, {}
+    bounded_metadata_bytes = 0
+    with tarfile.open(path, 'r|gz') as archive:
+        for member in archive:
+            name = member.name.rstrip('/')
+            if name in seen or len(seen) >= 50000:
+                raise ValueError('Duplicate or excessive shared account artifacts')
+            seen.add(name)
+            if name in directories and member.isdir():
+                if member.uid != 0 or member.mode & 0o077:
+                    raise ValueError('Shared archive directories must be root private')
+                continue
+            parts = name.split('/')
+            if len(parts) != 2 or parts[0] not in directories or not member.isreg() or member.linkname or member.uid != 0 or member.mode & 0o077:
+                raise ValueError('Invalid shared account archive member')
+            top, filename = parts
+            if top in {'account-images', 'account-archives'} and IMAGE.fullmatch(filename) and image_size(member.size):
+                identifier = filename.removesuffix('.img')
+                if top == 'account-images':
+                    images[identifier] = member.size // MIB
+                else:
+                    checksum = hashlib.sha256()
+                    source = archive.extractfile(member)
+                    for chunk in iter(lambda: source.read(MIB), b''):
+                        checksum.update(chunk)
+                    retired_images[identifier] = (member.size, checksum.hexdigest())
+                continue
+            if top == 'account-meta' and re.fullmatch(UUID + r'\.json', filename) and 0 < member.size <= 65536:
+                bounded_metadata_bytes += member.size
+                if bounded_metadata_bytes > 16 * MIB or len(metadata) >= 10000:
+                    raise ValueError('Shared account metadata exceeds its inventory limit')
+                owner = filename.removesuffix('.json')
+                metadata[owner] = shared_metadata(json.loads(archive.extractfile(member).read(65537)), owner)
+                continue
+            if top == 'account-archives' and ARCHIVE_MARKER.fullmatch(filename) and 0 < member.size <= 4096:
+                bounded_metadata_bytes += member.size
+                if bounded_metadata_bytes > 16 * MIB:
+                    raise ValueError('Shared archive metadata exceeds its inventory limit')
+                identifier = filename.removesuffix('.retired')
+                value = json.loads(archive.extractfile(member).read(4097))
+                fields = {'format', 'project', 'project_uid', 'owner', 'account_generation', 'bytes', 'sha256', 'project_tree_sha256'}
+                if not isinstance(value, dict) or set(value) != fields or value['format'] != 'shared-account-snapshot-v1' or value['project'] != identifier:
+                    raise ValueError('Invalid private shared snapshot marker')
+                if identifier == '00000000-0000-0000-0000-000000000000' or any(not isinstance(value[k], str) or not re.fullmatch(UUID, value[k]) or value[k] == '00000000-0000-0000-0000-000000000000' for k in ('owner', 'account_generation')):
+                    raise ValueError('Invalid private shared snapshot identity')
+                if type(value['project_uid']) is not int or not (value['project_uid'] == 1000 or 20000 <= value['project_uid'] <= 89999):
+                    raise ValueError('Invalid private shared snapshot UID')
+                if type(value['bytes']) is not int or not image_size(value['bytes']) or any(not isinstance(value[k], str) or not re.fullmatch(r'[0-9a-f]{64}', value[k]) for k in ('sha256', 'project_tree_sha256')):
+                    raise ValueError('Invalid private shared snapshot integrity metadata')
+                markers[identifier] = value
+                continue
+            raise ValueError('Unexpected shared account artifact; pending recovery must finish before backup')
+    if not directories <= seen or set(images) != set(metadata):
+        raise ValueError('Incomplete shared account storage archive')
+    bindings = {}
+    for owner, value in metadata.items():
+        if images[owner] != value['quota_mib']:
+            raise ValueError('Shared pool capacity differs from its manifest')
+        for identifier in value['projects']:
+            if identifier in bindings:
+                raise ValueError('Duplicate shared project owner')
+            bindings[identifier] = {'owner': owner, 'quota': value['quota_mib']}
+    for identifier, project in projects.items():
+        binding = bindings.get(identifier)
+        if binding is None and project['status'] == 'error':
+            continue
+        if binding != {'owner': project['owner_id'], 'quota': project['storage_mb']}:
+            raise ValueError('Shared project owner, binding or quota differs from PostgreSQL inventory')
+    if not set(bindings) <= set(projects):
+        raise ValueError('Orphan shared project binding requires review')
+    if set(retired_images) != set(markers):
+        raise ValueError('Incomplete private shared snapshots')
+    for identifier, marker in markers.items():
+        if retired_images[identifier] != (marker['bytes'], marker['sha256']):
+            raise ValueError('Private shared snapshot checksum differs from its marker')
+    return bindings
+
+
+def capture_account_storage(root, installation):
+    """Quiesced backup assembly; lock broker mutations and freeze each pool once."""
+    import os
+    import subprocess
+    from shared_account_storage import SharedAccountStorage
+    data = installation / 'data'
+    if data.resolve() != data.absolute():
+        raise ValueError('Shared capture requires the canonical installation data directory')
+    if snapshot_storage_mode(installation) != 'account':
+        raise ValueError('Shared storage capture requires explicit account mode')
+    if (data / '.account-migration.pending').exists() or (data / '.account-migration.pending').is_symlink():
+        raise ValueError('Finish storage migration before creating a backup')
+    engine = SharedAccountStorage(data)
+    frozen = []
+    with engine.locked():
+        if any((data / 'images').iterdir()):
+            raise ValueError('Mixed legacy and shared active images require review')
+        for path in (data / 'account-meta').iterdir():
+            if path.name != '.writer.lock' and not re.fullmatch(UUID + r'\.json', path.name):
+                raise ValueError('Finish shared storage recovery before backup')
+        manifests = [engine.read(path.stem) for path in (data / 'account-meta').glob('*.json')]
+        for manifest in manifests:
+            engine.verify_pool(manifest)
+            for identifier, binding in manifest['projects'].items():
+                engine.verify_binding(engine.pool(manifest['owner']) / identifier, data / 'projects' / identifier, binding['uid'])
+        try:
+            for manifest in manifests:
+                engine.mark_freeze(manifest)
+                frozen.append(manifest)
+                subprocess.run(['fsfreeze', '--freeze', str(engine.pool(manifest['owner']))], check=True, timeout=15, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            command = ['tar', '--sparse', '--numeric-owner', '--exclude=account-meta/.writer.lock', '--exclude=account-meta/.freeze-*', '-czf', '-', '-C', str(data), 'account-images', 'account-meta', 'account-archives']
+            with subprocess.Popen(command, stdout=subprocess.PIPE) as process:
+                try:
+                    write_backup_artifact(root / 'account-storage.tar.gz', process.stdout)
+                except BaseException:
+                    process.kill()
+                    process.wait()
+                    raise
+                if process.wait() != 0:
+                    raise ValueError('Shared storage archive failed')
+        finally:
+            failure = False
+            for manifest in reversed(frozen):
+                try:
+                    engine.recover_thaw(manifest)
+                except BaseException:
+                    failure = True
+            if failure:
+                # backup.sh must not resume mutators after an uncertain thaw.
+                marker = root / '.account-thaw-failed'
+                with marker.open('xb') as handle:
+                    os.fchmod(handle.fileno(), 0o600)
+                    handle.write(b'Shared account filesystem thaw requires root recovery\n')
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                raise ValueError('Shared pool thaw failed; keep all mutators stopped')
+
+
 def check_content(root):
     files = inventory(root)
     check_entries(root / 'project-images.tar.gz', 'images', is_image)
@@ -386,10 +559,18 @@ def check_content(root):
     if 'archived.tar.gz' in files:
         check_entries(root / 'archived.tar.gz', 'archived', is_archived)
     states = read_states(root / 'runtime-state.txt')
-    projects = project_states(root / 'project-state.json')
+    mode = snapshot_storage_mode(root)
+    projects = project_states(root / 'project-state.json', mode)
     with tarfile.open(root / 'project-images.tar.gz', 'r|gz') as archive:
         images = {pathlib.PurePosixPath(member.name).stem: member.size // MIB
                   for member in archive if member.isreg()}
+    if mode == 'account':
+        if images or 'account-storage.tar.gz' not in files:
+            raise ValueError('Shared mode requires its account archive and no legacy project images')
+        bindings = check_shared_entries(root / 'account-storage.tar.gz', projects)
+        images = {identifier: value['quota'] for identifier, value in bindings.items()}
+    elif 'account-storage.tar.gz' in files:
+        raise ValueError('Shared account artifact is not allowed in legacy storage mode')
     for identifier, project in projects.items():
         if images.get(identifier) != project['storage_mb'] and not (project['status'] == 'error' and identifier not in images):
             raise ValueError('Project image missing or different size')
@@ -466,7 +647,7 @@ def check_restore_capacity(root, destination):
     # Reserve the full logical allocation, including retired images. Sparse
     # archive extraction must not be allowed to consume the host's last blocks.
     required = 0
-    for name in ('project-images.tar.gz', 'archived.tar.gz'):
+    for name in ('project-images.tar.gz', 'archived.tar.gz', 'account-storage.tar.gz'):
         path = root / name
         if not path.exists():
             continue
@@ -493,11 +674,22 @@ def write_backup_artifact(path, source):
 
 def runtime_manifest(root, images_dir):
     images = []
-    for image in sorted(images_dir.iterdir()):
-        size = image.stat().st_size
-        if not image.is_file() or image.is_symlink() or not is_image(image.name, size):
-            raise ValueError('Restored image violates the snapshot inventory')
-        images.append({'id': image.stem, 'sizeMb': size // MIB})
+    mode = snapshot_storage_mode(root)
+    if mode == 'account':
+        projects = project_states(root / 'project-state.json', mode)
+        bindings = check_shared_entries(root / 'account-storage.tar.gz', projects)
+        for owner in set(value['owner'] for value in bindings.values()):
+            image = images_dir / (owner + '.img')
+            expected = next(value['quota'] for value in bindings.values() if value['owner'] == owner)
+            if image.is_symlink() or not image.is_file() or image.stat().st_size != expected * MIB:
+                raise ValueError('Restored shared image differs from the snapshot inventory')
+        images = [{'id': identifier, 'sizeMb': value['quota']} for identifier, value in sorted(bindings.items())]
+    else:
+        for image in sorted(images_dir.iterdir()):
+            size = image.stat().st_size
+            if not image.is_file() or image.is_symlink() or not is_image(image.name, size):
+                raise ValueError('Restored image violates the snapshot inventory')
+            images.append({'id': image.stem, 'sizeMb': size // MIB})
     containers = []
     for name, state in read_states(root / 'runtime-state.txt').items():
         if name.startswith('zh-sftp-'):
@@ -508,19 +700,28 @@ def runtime_manifest(root, images_dir):
             containers.append({'id': identifier, 'type': 'sftp', 'state': state, 'publicKey': public_key})
         else:
             containers.append({'id': name.removeprefix('zh-p-'), 'type': 'app', 'state': state})
-    return {'images': images, 'containers': containers}
+    result = {'images': images, 'containers': containers}
+    if mode == 'account':
+        result['storageMode'] = 'account'
+    return result
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('verify', 'check-content', 'check-capacity', 'check-sftp-mounts', 'validate-database-names', 'write-artifact', 'manifest', 'running', 'capture-secrets', 'restore-secrets'))
+    parser.add_argument('action', choices=('verify', 'check-content', 'check-capacity', 'check-sftp-mounts', 'validate-database-names', 'write-artifact', 'manifest', 'running', 'capture-secrets', 'restore-secrets', 'storage-mode', 'capture-account-storage'))
     parser.add_argument('snapshot', type=pathlib.Path)
     parser.add_argument('--images', type=pathlib.Path)
     parser.add_argument('--installation', type=pathlib.Path)
     parser.add_argument('--system-root', type=pathlib.Path, default=pathlib.Path('/'))
     args = parser.parse_args()
     try:
-        if args.action == 'check-sftp-mounts':
+        if args.action == 'storage-mode':
+            print(snapshot_storage_mode(args.snapshot))
+        elif args.action == 'capture-account-storage':
+            if not args.installation:
+                parser.error('capture-account-storage requires --installation')
+            capture_account_storage(args.snapshot, args.installation)
+        elif args.action == 'check-sftp-mounts':
             check_sftp_mounts(str(args.snapshot), json.loads(sys.stdin.buffer.read(MIB)))
         elif args.action == 'validate-database-names':
             data = sys.stdin.buffer.read(MIB + 1)

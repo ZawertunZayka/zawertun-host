@@ -29,6 +29,9 @@ jobs:
       - name: Shared account disk pool and kernel quota isolation
         run: |
           sudo env GITHUB_ACTIONS="$GITHUB_ACTIONS" CI="$CI" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" ZAWERTUN_DISPOSABLE_SHARED_STORAGE_TEST=1 python3 tests/shared_account_pool.py
+          python3 tests/shared_account_migration_unit.py
+          sudo env GITHUB_ACTIONS="$GITHUB_ACTIONS" CI="$CI" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" ZAWERTUN_DISPOSABLE_SHARED_STORAGE_TEST=1 python3 tests/shared_account_migration_lab.py
+          sudo env GITHUB_ACTIONS="$GITHUB_ACTIONS" CI="$CI" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" ZAWERTUN_DISPOSABLE_SHARED_STORAGE_TEST=1 python3 tests/shared_backup_roundtrip.py
   rust-experiments:
     runs-on: ubuntu-latest
     timeout-minutes: 15
