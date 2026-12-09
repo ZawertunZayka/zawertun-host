@@ -187,3 +187,9 @@ RUSTSEC-2026-0459 nadal dotyczy opcjonalnego libsqlite3-sys w lock, lecz pakiet 
 ## Granica waiterów scheduler
 
 Globalny permit przed await ogranicza także oczekiwanie na mutex admission. Slot projektu jest przyznawany po sprawdzeniu owner. Timeout/abort klienta nie zwalnia worker capacity ani tokenu zasobów. Słabe referencje pul są usuwane, ale dopóki starszy wynik ma callera, nowy start tego samego projektu nie resetuje jego limitu. Te gwarancje nie ograniczają automatycznie połączeń przyjętych wcześniej przez przyszły gateway.
+
+## Aktualizacja serde_json — 9 grudnia 2026
+
+Audyt OSV aktywnego grafu wykrył `serde_json 1.0.154`: [RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649.html) (walidacja RawValue), [RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650.html) (przepełnienie stosu przy niezaufanym JSON) oraz [RUSTSEC-2026-0659](https://rustsec.org/advisories/RUSTSEC-2026-0659.html) (niepoprawny UTF-8/undefined behavior przy kluczach bool). Zaktualizowano wyłącznie wersję i checksum w `rust/Cargo.lock` do `1.0.157`, wskazanej jako poprawiona dla wszystkich trzech zgłoszeń. Nie wyciszono advisories ani nie zmieniono zakresu skanera.
+
+Powtórne `cargo tree --workspace --locked --prefix none --format '{p}'` oraz `scripts/audit-rust-lock.py --active-only --resolved-tree …` sprawdziły208pakietów:0podatnych aktywnych wersji,1podatna wersja wyłącznie w lock (`libsqlite3-sys 0.37.0`, wcześniej opisany RUSTSEC-2026-0459). `cargo tree -i libsqlite3-sys --locked` nie wykazuje aktywnej zależności; SQLx nadal ma wyłączone default features i korzysta z PostgreSQL, bez SQLite. To nie jest poprawka opcjonalnego SQLite. Pełne testy Rust po zmianie zależności pozostają zadaniem CI; lokalnie nie wykonywano pełnego rebuild.
