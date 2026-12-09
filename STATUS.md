@@ -1,3 +1,14 @@
+## 2026-12-09 — background supervisor przeszedł real CI
+
+CI48260674986 (de1c288) zakończył się success19/19, w tym rzeczywisty
+PG/Bollard/Unix peer: dwa raportowane background ticks przy aktywnym HTTP lease,
+automatyczny manual drain po completion i shutdown owned task. Lokalnie16testów
+supervisor, fmt, Clippy i backend TypeScript passed. Rust writer nadal nieaktywny.
+Kolejny security gate: rust static reader nie ma ready-binding attestation dla
+account pools; kombinacja rust+account jest jawnie odrzucana do czasu implementacji.
+Python reader pozostaje wybrany na publicznym serwerze. Osiem transport/usage
+testów passed; nowy gate oczekuje pełnego CI.
+
 ## 2026-12-09 — kolejny krok Runtime Manager (przed odbiorem CI)
 
 W disposable executable uruchomiono rzeczywistą owned pętlę supervisor zamiast

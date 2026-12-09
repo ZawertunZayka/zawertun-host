@@ -271,3 +271,13 @@ Docker stop and unchanged durable ManualStopped intent. It sends shutdown and
 awaits the owned task. Only the lab interval becomes1s; idle remains600s.
 This prepares long-lived composition acceptance; it is not the production daemon
 or HTTP wake gateway, nor a600second idle test. Real Docker CI is required.
+
+CI48260674986/de1c288 completed19/19success, including the actual background
+supervisor exercise. Local16supervisor tests, cargo fmt and Clippy passed.
+This remains disposable acceptance; no production Rust writer was enabled.
+
+Shared bind security gate: the Rust reader's ext4/device check accepts a bind
+mount but does not attest owner/project/generation and dev+inode against root
+ready metadata. The Python broker does. Explicit rust+account configuration is
+therefore refused until attestation/invalidation and wrong-bind mount tests exist.
+Path confinement alone cannot prove the correct leaf was mounted by the operator.

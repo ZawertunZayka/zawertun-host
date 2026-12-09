@@ -17,6 +17,13 @@ test('static mode defaults to Python and only permits an explicit fixed Rust mod
  for(const value of ['','true','/tmp/evil.sock','RUST'])assert.throws(()=>readStaticDeliveryMode({STATIC_DELIVERY_BACKEND:value}));
 });
 
+test('shared account storage cannot select a reader without ready-binding attestation',()=>{
+ assert.equal(readStaticDeliveryMode({STORAGE_MODE:'account'}),'python');
+ assert.equal(readStaticDeliveryMode({STORAGE_MODE:'account',STATIC_DELIVERY_BACKEND:'python'}),'python');
+ assert.throws(()=>readStaticDeliveryMode({STORAGE_MODE:'account',STATIC_DELIVERY_BACKEND:'rust'}),/shared binding attestation/);
+ assert.equal(readStaticDeliveryMode({STORAGE_MODE:'project',STATIC_DELIVERY_BACKEND:'rust'}),'rust');
+});
+
 test('backend chooses the configured Unix socket and keeps host and project checks',async t=>{
  const dir=await mkdtemp(path.join(os.tmpdir(),'zh-static-route-'));
  const pythonSocket=path.join(dir,'python.sock'),rustSocket=path.join(dir,'rust.sock');

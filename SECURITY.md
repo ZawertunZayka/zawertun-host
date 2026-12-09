@@ -204,3 +204,13 @@ retired snapshots contain the complete owner's filesystem, remain root-private
 and cannot be exposed through legacy project restore. Production migration and
 verified account backup are recorded in the2026-12-09deployment report. A mounted
 filesystem roundtrip does not establish full-stack disaster-recovery readiness.
+
+## Rust static/shared account gate
+
+Rust static ext4/device validation alone cannot attest that an operator bind
+mount points to the correct account project leaf. Backend refuses
+`STATIC_DELIVERY_BACKEND=rust` with `STORAGE_MODE=account` until root ready-binding
+identity validation and wrong-bind regression tests exist. Existing production
+uses the Python broker, which resolves ready owner/project bindings and compares
+source/target dev+inode. This gate preserves the current integration without
+claiming Rust shared-storage compatibility.

@@ -1,4 +1,5 @@
 import http from 'node:http';
+import {readStorageMode} from './storageMode.js';
 import {selectStaticHeaders,type StaticFileTransport} from './staticDelivery.js';
 
 export type StaticDeliveryMode='python'|'rust';
@@ -8,6 +9,7 @@ export const rustStaticSocket='/run/zawertun-static/static.sock';
 export function readStaticDeliveryMode(env:NodeJS.ProcessEnv):StaticDeliveryMode{
  const value=env.STATIC_DELIVERY_BACKEND??'python';
  if(value!=='python'&&value!=='rust')throw new Error('Invalid STATIC_DELIVERY_BACKEND');
+ if(value==='rust'&&readStorageMode(env.STORAGE_MODE??'project')==='account')throw new Error('Rust static delivery requires shared binding attestation before account mode');
  return value;
 }
 
