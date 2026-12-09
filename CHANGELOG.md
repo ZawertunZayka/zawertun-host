@@ -1,3 +1,9 @@
+## 2026-12-09 — deployed shared account pool
+
+- Preserved existing project/data while enabling one1200MiB pool for up to5projects.
+- Restored the existing Cloudflare container after maintenance; public health green.
+- CI19/19 success; legacy backup retained alongside new shared backup format.
+
 ## Unreleased — shared account storage
 
 - Account-level usage/admission and Polish shared quota UI, preserving legacy mode.

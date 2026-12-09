@@ -1,3 +1,16 @@
+## 2026-12-09 — wspólny dysk aktywny na serwerze
+
+Wdrożono6422a7c: do5projektów współdzieli jeden pool1200MiB, bez równych
+przydziałów. Istniejący obraz przeniesiono bez formatowania, z fingerprintem
+plików i zachowaniem UUID/owner. Broker/backend account mode zdrowe; publiczny
+health wszystkie5ok. Po maintenance uruchomiono istniejący Tunnel bez zmianyDNS.
+Kopia account20261209T080401Z zweryfikowana; istniejąca strona HTTP200
+i zgodne SHA, identyfikatory projektu bez zmian. Microsoft initiation200
+z PKCE/state/nonce; pełnego logowania ucznia nie wykonywano.
+CI48256580706:19/19success. Szczegóły i granice w
+`docs/test-results/deployment-2026-12-09-shared-storage.md`.
+Rust writer pozostaje wyłączony; nie potwierdzono300sites ani pełnego restore.
+
 ## 2026-12-09 — wspólny dysk: integracja i migracja przed aktywacją
 
 CI2475ccb (47785701084) zakończył się success. Dodano wspólne statystyki konta,

@@ -172,3 +172,15 @@ Scheduler przyjmuje najwyżej384 równoczesnych callerów,64 na projekt, z jawn�
 Dodano czysty verifier resource profile: exact project/owner/name/labels, immutable 64-hex container ID, rzeczywiste dodatnie Memory/NanoCpus/PidsLimit poniżej zaufanych ceilings, swap równy RAM oraz jednoznaczny stan. MilliCPU jest zaokrąglane w górę bez overflow. Stare projekty nie otrzymują milcząco nowych defaults; inventory musi używać faktycznych limitów.
 
 To nie jest pełny security inventory ani aktywny writer. Nadal wymagane są sprawdzenia mountów, sieci, capabilities/seccomp, efektywnych cgroups, restart policy, kompletności listy oraz wyłączny handoff. BollardOperations używa teraz przypiętego immutable ID; nie uznaje samego resource profile za pełny security inventory. Nie włączono nowego runtime i nie zmieniono serwera.
+
+## Shared account disk (opt-in, 2026-12-09)
+
+`STORAGE_MODE=account` replaces per-project physical allocations with one
+root-private loop/ext4 image per owner. Separate project bind mounts retain UUID
+paths and runtime namespaces; kernel filesystem capacity constrains combined
+PHP/SFTP/API writes. Authoritative SQL owner binding is added by backend, never
+accepted from tenant input. Quota reporting is account-scoped and hidden from
+collaborators. Root nonsecret policy and backend mode must match before listen.
+Legacy mode remains supported; a flag change alone cannot migrate data. Offline
+single-image migration uses durable fence, singleton lease, content fingerprint
+and prepublication rollback. See docs/SHARED_ACCOUNT_STORAGE.md for exact limits.

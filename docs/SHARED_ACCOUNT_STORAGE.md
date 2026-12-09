@@ -1,4 +1,10 @@
-# Wspólny dysk konta — implementacja w toku
+# Stan aktualny — 2026-12-09
+
+Tryb account wdrożono na obsługiwanej jednoprojektowej instalacji po zielonym
+CI19/19. Poniższe sekcje prototypu zachowują historię etapów; bieżący raport:
+`docs/test-results/deployment-2026-12-09-shared-storage.md`.
+
+# Wspólny dysk konta
 
 Docelowa semantyka: maksymalnie5projektów współdzieli1200MiB. Nie ma podziału
 po240MiB i nie rezerwuje się pełnego limitu dla każdego projektu. Jeden projekt

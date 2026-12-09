@@ -193,3 +193,14 @@ Globalny permit przed await ogranicza także oczekiwanie na mutex admission. Slo
 Audyt OSV aktywnego grafu wykrył `serde_json 1.0.154`: [RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649.html) (walidacja RawValue), [RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650.html) (przepełnienie stosu przy niezaufanym JSON) oraz [RUSTSEC-2026-0659](https://rustsec.org/advisories/RUSTSEC-2026-0659.html) (niepoprawny UTF-8/undefined behavior przy kluczach bool). Zaktualizowano wyłącznie wersję i checksum w `rust/Cargo.lock` do `1.0.157`, wskazanej jako poprawiona dla wszystkich trzech zgłoszeń. Nie wyciszono advisories ani nie zmieniono zakresu skanera.
 
 Powtórne `cargo tree --workspace --locked --prefix none --format '{p}'` oraz `scripts/audit-rust-lock.py --active-only --resolved-tree …` sprawdziły208pakietów:0podatnych aktywnych wersji,1podatna wersja wyłącznie w lock (`libsqlite3-sys 0.37.0`, wcześniej opisany RUSTSEC-2026-0459). `cargo tree -i libsqlite3-sys --locked` nie wykazuje aktywnej zależności; SQLx nadal ma wyłączone default features i korzysta z PostgreSQL, bez SQLite. To nie jest poprawka opcjonalnego SQLite. Pełne testy Rust po zmianie zależności pozostają zadaniem CI; lokalnie nie wykonywano pełnego rebuild.
+
+## Account pool activation — 2026-12-09
+
+The root broker now uses a process-lifetime singleton lease shared with offline
+migration, and refuses admission/startup while a migration journal is pending.
+Backend refuses a mismatched root storage mode/quota. Per-project owner identity
+comes from SQL, while account-level usage is hidden from collaborators. Shared
+retired snapshots contain the complete owner's filesystem, remain root-private
+and cannot be exposed through legacy project restore. Production migration and
+verified account backup are recorded in the2026-12-09deployment report. A mounted
+filesystem roundtrip does not establish full-stack disaster-recovery readiness.

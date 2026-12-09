@@ -243,6 +243,6 @@ Każde pole wymaga wyniku sprawdzenia. Odbiór nowego hosta i przełączenie ist
 - [x] Opt-in account API/UI; common usage instead of per-project allocation sum.
 - [x] Offline single-legacy-image migration and prepublication rollback implementation.
 - [x] Distinct shared backup format and strict restore validation implementation.
-- [ ] Green mounted migration/backup CI and matching root policy installer.
-- [ ] Authorized production account migration and postmigration backup verification.
+- [x] Green mounted migration/backup CI and matching root policy installer.
+- [x] Authorized production account migration; postmigration backup verification recorded separately.
 - [ ] Full-stack empty-target shared restore and Enforcing SELinux PHP/SFTP proof.

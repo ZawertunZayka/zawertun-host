@@ -254,3 +254,8 @@ not replacing authentication or enabling the experimental Rust Docker writer.
 CI2475ccb passed; new migration/restore real-mount proofs await their run.
 A newly published active serde_json advisory was fixed through1.0.157 with no
 security-check suppression. Whole-host300site capacity remains unproven.
+
+Shared storage production update:6422a7c deployed after19/19CI jobs; existing
+static project migrated with content fingerprint preservation. New backend/UI
+use common account usage. Rust runtime writer remains disabled. See deployment
+2026-12-09 report; this is not a full-stack capacity or reboot acceptance test.
