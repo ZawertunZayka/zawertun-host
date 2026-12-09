@@ -14,7 +14,18 @@ def require_offline(service='zawertun-storage.service'):
  if os.geteuid()!=0:raise PermissionError('Root required')
  result=subprocess.run(['systemctl','is-active',service],capture_output=True,text=True,timeout=10)
  if result.returncode not in (3,4) or result.stdout.strip() not in ('inactive','failed','unknown'):raise PoolRecoveryRequired('Stop storage broker before migration')
- if run(['docker','ps','-q']):raise PoolRecoveryRequired('Stop all Docker containers before offline migration')
+ docker=subprocess.run(['systemctl','is-active','docker.service'],capture_output=True,text=True,timeout=10)
+ if docker.returncode==0 and docker.stdout.strip()=='active':
+  if run(['docker','ps','-q']):raise PoolRecoveryRequired('Stop all Docker containers before offline migration')
+ elif docker.returncode==3 and docker.stdout.strip() in ('inactive','failed'):
+  # Never contact docker.sock while dockerd is down: socket activation can
+  # restart Docker and its storage dependency during filesystem migration.
+  # containerd's moby task inventory also detects Docker live-restore tasks.
+  if run(['ctr','-n','moby','tasks','list','-q']):raise PoolRecoveryRequired('Docker live-restore tasks remain active')
+ else:raise PoolRecoveryRequired('Docker service state is unknown or transitioning')
+ # A lingering docker cgroup scope is an independent fail-closed signal,
+ # including tasks that have not yet disappeared from systemd accounting.
+ if run(['systemctl','list-units','--type=scope','--state=active','--no-legend','--plain','docker-*.scope']):raise PoolRecoveryRequired('Active Docker scopes remain')
 @contextlib.contextmanager
 def service_lock(engine):
  path=engine.base/'.storage-service.lock'
