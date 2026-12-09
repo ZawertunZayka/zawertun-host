@@ -1,3 +1,14 @@
+## 2026-12-09 — kolejny krok Runtime Manager (przed odbiorem CI)
+
+W disposable executable uruchomiono rzeczywistą owned pętlę supervisor zamiast
+ręcznych sweep. Bounded watch przechowuje tylko ostatni raport; fixture wymaga
+dwóch zakończonych ticków chroniących aktywny HTTP lease, następnie automatycznego
+manual drain po completion i potwierdzonego shutdown. Idle timeout nadal600s,
+skrócono tylko laboratoryjny scan interval. Produkcyjny Rust writer nieaktywny.
+Dodano request-local coalescing wspólnego dysku: lista własnych projektów wykonuje
+jeden odczyt agregatu bez cache między HTTP requests; cudzy agregat ukryty.
+Nowe zmiany nie są jeszcze wdrożone na serwerze; odbiór real Docker czeka na CI.
+
 ## 2026-12-09 — wspólny dysk aktywny na serwerze
 
 Wdrożono6422a7c: do5projektów współdzieli jeden pool1200MiB, bez równych

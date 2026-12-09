@@ -30,7 +30,7 @@ use zawertun_runtime_inspector::{
     },
     runtime_api::{self, UnixPeer},
     startup::{PreparedRuntime, StartupConfig},
-    supervisor::SupervisorConfig,
+    supervisor::{SupervisorConfig, SweepReport},
     trusted_fleet::collect_trusted_fleet,
     writer_lock::WriterLock,
 };
@@ -643,8 +643,11 @@ pub async fn run(socket: &str) -> Result<(), String> {
         .activate_commands_after_quiescence(store.clone(), CommandConfig::default())
         .await
         .map_err(|error| format!("disposable command activation rejected: {error:?}"))?;
-    let mut supervisor = commands
-        .idle_supervisor(SupervisorConfig::default())
+    let supervisor = commands
+        .idle_supervisor(SupervisorConfig {
+            interval: Duration::from_secs(1),
+            ..SupervisorConfig::default()
+        })
         .map_err(|error| format!("disposable supervisor rejected: {error:?}"))?;
     // Exercise the real transport and SO_PEERCRED adapter, rather than calling
     // the coordinator directly for the manual command. The directory is 0700;
@@ -676,6 +679,11 @@ pub async fn run(socket: &str) -> Result<(), String> {
         })
         .await
     });
+    // Own the daemon-style loop; the fixture must not drive individual sweeps.
+    // Only the scan interval is shortened. The real 600-second idle policy stays.
+    let (supervisor_shutdown, supervisor_requested) = tokio::sync::watch::channel(false);
+    let (reports, mut observed_sweeps) = tokio::sync::watch::channel(SweepReport::default());
+    let supervisor_task = tokio::spawn(supervisor.run_reporting(supervisor_requested, reports));
     let exercise = async {
         let token = begin_http_activity(control_path.clone(), project, owner).await?;
         stop_over_socket(
@@ -708,9 +716,21 @@ pub async fn run(socket: &str) -> Result<(), String> {
         {
             return Err("disposable active lease did not protect running PHP".into());
         }
-        let active = supervisor.sweep().await;
-        if active.stopped != 0 || active.failed != 0 || active.timed_out != 0 {
-            return Err("disposable supervisor violated active lease".into());
+        // Observe two actual completed sweeps, rather than assuming a sleep
+        // gave the background task enough CPU time to inspect the active lease.
+        for _ in 0..2 {
+            tokio::time::timeout(Duration::from_secs(10), observed_sweeps.changed())
+                .await
+                .map_err(|_| "disposable active supervisor tick timed out")?
+                .map_err(|_| "disposable supervisor reports closed")?;
+            let active = *observed_sweeps.borrow_and_update();
+            if active.examined != 1
+                || active.stopped != 0
+                || active.failed != 0
+                || active.timed_out != 0
+            {
+                return Err("disposable background supervisor violated active lease".into());
+            }
         }
         let completed = control_request(
             control_path.clone(),
@@ -722,14 +742,24 @@ pub async fn run(socket: &str) -> Result<(), String> {
         if completed.status != 204 || completed.body != serde_json::Value::Null {
             return Err("disposable activity completion not confirmed".into());
         }
-        let drained = supervisor.sweep().await;
-        if drained.stopped != 1
-            || drained.manual_stopped != 1
-            || drained.failed != 0
-            || drained.timed_out != 0
-        {
-            return Err("disposable manual drain failed".into());
-        }
+        tokio::time::timeout(Duration::from_secs(40), async {
+            loop {
+                observed_sweeps
+                    .changed()
+                    .await
+                    .map_err(|_| "disposable supervisor reports closed")?;
+                let drained = *observed_sweeps.borrow_and_update();
+                if drained.failed != 0 || drained.timed_out != 0 {
+                    return Err("disposable background drain failed");
+                }
+                if drained.stopped == 1 && drained.manual_stopped == 1 {
+                    return Ok(());
+                }
+            }
+        })
+        .await
+        .map_err(|_| "disposable background manual drain timed out")?
+        .map_err(str::to_owned)?;
         if commands.wake(owner, project, Duration::from_secs(3)).await
             != Err(CommandError::Local(ControlError::Disabled))
         {
@@ -765,6 +795,8 @@ pub async fn run(socket: &str) -> Result<(), String> {
         Ok::<(), String>(())
     }
     .await;
+    let _ = supervisor_shutdown.send(true);
+    let supervisor_result = tokio::time::timeout(Duration::from_secs(35), supervisor_task).await;
     let _ = shutdown.send(());
     tokio::time::timeout(Duration::from_secs(20), server)
         .await
@@ -773,7 +805,9 @@ pub async fn run(socket: &str) -> Result<(), String> {
         .map_err(|_| "disposable control server failed")?;
     drop(control_socket);
     exercise?;
-    drop(supervisor);
+    supervisor_result
+        .map_err(|_| "disposable supervisor shutdown unconfirmed")?
+        .map_err(|_| "disposable supervisor task failed")?;
     drop(commands);
     let _ = tokio::time::timeout(Duration::from_secs(3), pool.close()).await;
     Ok(())

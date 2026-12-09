@@ -259,3 +259,15 @@ Shared storage production update:6422a7c deployed after19/19CI jobs; existing
 static project migrated with content fingerprint preservation. New backend/UI
 use common account usage. Rust runtime writer remains disabled. See deployment
 2026-12-09 report; this is not a full-stack capacity or reboot acceptance test.
+
+## Background supervisor executable acceptance (2026-12-09)
+
+The disposable real PG/Bollard/Unix-peer exercise now owns `IdleSupervisor` as a
+background task, not manual sweep calls. A bounded watch channel retains just
+the latest sweep counters; observer slowness/disconnection cannot block scans.
+The fixture waits for two completed scans with active HTTP activity, completes
+the lease over the private API, then requires automatic manual drain, confirmed
+Docker stop and unchanged durable ManualStopped intent. It sends shutdown and
+awaits the owned task. Only the lab interval becomes1s; idle remains600s.
+This prepares long-lived composition acceptance; it is not the production daemon
+or HTTP wake gateway, nor a600second idle test. Real Docker CI is required.

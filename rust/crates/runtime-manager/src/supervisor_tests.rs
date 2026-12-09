@@ -697,3 +697,42 @@ async fn background_stop_admitted_before_command_fence_finishes_normally() {
         .await
         .unwrap();
 }
+
+#[tokio::test(start_paused = true)]
+async fn report_observer_is_optional_and_retains_only_the_latest_sweep() {
+    let (controller, fake, _directory, targets) = fixture(1).await;
+    let supervisor = IdleSupervisor::new(
+        controller,
+        targets,
+        SupervisorConfig {
+            interval: Duration::from_secs(1),
+            ..SupervisorConfig::default()
+        },
+    )
+    .unwrap();
+    let (shutdown, receive) = watch::channel(false);
+    let (reports, mut observed) = watch::channel(SweepReport::default());
+    let task = tokio::spawn(supervisor.run_reporting(receive, reports));
+    settle().await;
+    assert!(!observed.has_changed().unwrap());
+    for _ in 0..3 {
+        tokio::time::advance(Duration::from_secs(1)).await;
+        settle().await;
+    }
+    assert!(observed.has_changed().unwrap());
+    assert_eq!(
+        *observed.borrow_and_update(),
+        SweepReport {
+            examined: 1,
+            ..SweepReport::default()
+        }
+    );
+    assert!(!observed.has_changed().unwrap());
+    assert!(fake.stops.lock().unwrap().is_empty());
+    drop(observed);
+    tokio::time::advance(Duration::from_secs(1)).await;
+    settle().await;
+    assert!(!task.is_finished());
+    shutdown.send(true).unwrap();
+    task.await.unwrap();
+}

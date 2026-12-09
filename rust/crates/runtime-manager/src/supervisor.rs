@@ -190,10 +190,30 @@ impl<O: ContainerOperations, G: StartGuard> IdleSupervisor<O, G> {
         self.run_with_clock(shutdown, std::time::Instant::now).await
     }
 
+    /// Optional last-sweep telemetry. A watch channel retains one bounded report;
+    /// a slow/dropped observer never blocks the controller or queues reports.
+    pub async fn run_reporting(
+        self,
+        shutdown: watch::Receiver<bool>,
+        reports: watch::Sender<SweepReport>,
+    ) {
+        self.drive(shutdown, std::time::Instant::now, Some(reports))
+            .await
+    }
+
     async fn run_with_clock(
+        self,
+        shutdown: watch::Receiver<bool>,
+        clock: impl Fn() -> std::time::Instant,
+    ) {
+        self.drive(shutdown, clock, None).await
+    }
+
+    async fn drive(
         mut self,
         mut shutdown: watch::Receiver<bool>,
         clock: impl Fn() -> std::time::Instant,
+        reports: Option<watch::Sender<SweepReport>>,
     ) {
         let mut interval = tokio::time::interval_at(
             tokio::time::Instant::now() + self.config.interval,
@@ -214,6 +234,7 @@ impl<O: ContainerOperations, G: StartGuard> IdleSupervisor<O, G> {
                         biased;
                         _ = shutdown_requested(&mut shutdown) => return,
                         report = self.sweep_at(clock()) => {
+                            if let Some(reports) = &reports { reports.send_replace(report); }
                             tracing::debug!(examined=report.examined,eligible=report.eligible,
                                 stopped=report.stopped,manual_stopped=report.manual_stopped,deferred=report.deferred,failed=report.failed,timed_out=report.timed_out,
                                 "runtime idle sweep completed");

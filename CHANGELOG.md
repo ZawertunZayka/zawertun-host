@@ -1,3 +1,10 @@
+## Unreleased — Runtime supervisor acceptance
+
+- Run the idle supervisor as an owned background task in the real Docker fixture.
+- Bounded latest-sweep telemetry and automatic manual-drain acceptance.
+- Coalesce own-account disk reads within one project-list request, preserving
+  collaborator privacy and fresh reads on the next request.
+
 ## 2026-12-09 — deployed shared account pool
 
 - Preserved existing project/data while enabling one1200MiB pool for up to5projects.
