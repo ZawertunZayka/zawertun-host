@@ -10,6 +10,7 @@ import {verifyPassword} from './passwords.js';
 import {owned,ownedForManagement,admin,fail,authenticatedUser} from './auth.js';
 import {slug,packages,safePath,allowedOrigin,projectTerminalOptions} from './security.js';
 import {storage} from './storage.js';
+import {projectDiskReader} from './projectDiskUsage.js';
 import {reserveProject,readProjectCapacity} from './projectCapacity.js';
 import {config,net2FtpEnabled} from './config.js';
 import {docker,cname,inspect,exclusive,createRuntime,reloadProxy,runningSlot,setupSftp,stopSftp} from './runtime.js';
@@ -98,8 +99,9 @@ export async function routes(app:FastifyInstance){
   const ownedRows=await db.select().from(projects).where(eq(projects.user_id,req.user.id));
   const sharedRows=await db.select({project:projects,permissions:project_members.permissions}).from(project_members).innerJoin(projects,eq(project_members.project_id,projects.id)).where(eq(project_members.user_id,req.user.id));
   const visible=visibleProjectAccess(ownedRows,sharedRows,req.user.id,req.user.role);
+  const diskUsage=projectDiskReader({actorId:req.user.id,role:req.user.role,mode:config.STORAGE_MODE,request:storage});
   const snapshots=[];
-  for(const {project:p,isOwner,permissions} of visible)snapshots.push(({...p,is_owner:isOwner,permissions,status:await projectStatus(p,async()=>(await inspect(p.id))?.State.Status??null),hostname:`${p.slug}.${config.BASE_DOMAIN}`,disk:config.STORAGE_MODE==='account'&&!isOwner&&req.user.role!=='admin'?null:await storage({op:'usage',id:p.id}).catch(()=>null)}));
+  for(const {project:p,isOwner,permissions} of visible)snapshots.push(({...p,is_owner:isOwner,permissions,status:await projectStatus(p,async()=>(await inspect(p.id))?.State.Status??null),hostname:`${p.slug}.${config.BASE_DOMAIN}`,disk:await diskUsage(p)}));
   return snapshots;
  });
  app.delete('/api/me',{config:{rateLimit:{max:3,timeWindow:'1 hour',hook:'preHandler'}}},async(req:any,reply)=>exclusive(async()=>{
