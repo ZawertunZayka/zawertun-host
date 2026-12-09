@@ -19,7 +19,7 @@ const app=Fastify({logger:{level:'info',redact:['req.headers.cookie','req.header
 await app.register(cookie);await app.register(rateLimit,{max:300,timeWindow:'1 minute',hook:'preHandler',keyGenerator:(req:any)=>req.user?.id?`user:${req.user.id}`:`ip:${req.ip}`,errorResponseBuilder:(_req:any,context:any)=>({error:'RATE_LIMIT',retryAfter:context.ttlInSeconds})});await app.register(websocket,{options:{maxPayload:16384}});
 registerErrorHandler(app);
 registerRequestBudgets(app);
-{const hello=await storage({op:'health'});if((hello.storage_mode??'project')!==config.STORAGE_MODE||(config.STORAGE_MODE==='account'&&hello.account_quota_mb!==config.USER_STORAGE_MB))throw new Error('Storage broker policy mismatch');}
+{const hello=await storage({op:'health'});if(hello.maintenance===true||hello.ok!==true||(hello.storage_mode??'project')!==config.STORAGE_MODE||(config.STORAGE_MODE==='account'&&hello.account_quota_mb!==config.USER_STORAGE_MB))throw new Error('Storage broker policy mismatch');}
 await migrate();await ensureAdminMariaDb();await ensureAdminPostgres();await ensureSkarbnikEventTable();await auth(app);registerPublicApi(app);await routes(app);await registerBotApi(app);await app.listen({host:'0.0.0.0',port:3000});
 const recover=()=>recoverProvisioning(projectId=>app.log.warn({projectId},'Project provisioning cleanup pending'));
 async function reconcileInitialProxy(){

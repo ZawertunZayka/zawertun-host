@@ -5,6 +5,8 @@ After=local-fs.target
 RequiresMountsFor=/opt/zawertun-host/data
 
 [Service]
+# Nonsecret root policy only; never load the complete application .env.
+EnvironmentFile=-/etc/zawertun-storage-policy.env
 Type=notify
 NotifyAccess=main
 ExecStart=/usr/bin/python3 /opt/zawertun-host/scripts/storage.py

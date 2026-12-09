@@ -185,6 +185,15 @@ class SharedAccountStorage:
   a=source.lstat();b=target.lstat();pool=self.pool(owner).lstat()
   if not stat.S_ISDIR(a.st_mode) or not stat.S_ISDIR(b.st_mode) or a.st_uid!=binding['uid'] or (a.st_dev,a.st_ino)!=(b.st_dev,b.st_ino) or a.st_dev!=pool.st_dev or not os.path.ismount(target):raise PoolRecoveryRequired('Project binding changed')
   return target,binding['uid']
+ def ready_account_ids(self):
+  owners=[]
+  for path in sorted((self.base/'account-meta').glob('*.json')):
+   data=self.read(path.stem,allow_incomplete=True)
+   if data['state']=='ready':
+    if regular(self.image(data['owner'])).st_size!=data['quota_mib']*MIB:raise PoolRecoveryRequired('Pool capacity drift')
+    owners.append(data['owner'])
+   if len(owners)>10000:raise PoolRecoveryRequired('Account inventory limit exceeded')
+  return owners
  def ready_bindings(self):
   result={}
   for path in (self.base/'account-meta').glob('*.json'):

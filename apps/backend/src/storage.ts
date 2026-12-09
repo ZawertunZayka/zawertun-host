@@ -39,7 +39,7 @@ export async function storage(body:object,{socketPath='/run/zawertun-storage/sto
     try{
      const result=JSON.parse(raw);raw='';
      if(response.statusCode===200)resolve(result);
-     else reject(Object.assign(new Error(result.error),{statusCode:400}));
+     else reject(Object.assign(new Error(result.error),{statusCode:response.statusCode===507?507:400}));
     }catch{reject(new Error('Invalid storage response'));}
    });
   });

@@ -1,3 +1,10 @@
+## Unreleased — shared account storage
+
+- Account-level usage/admission and Polish shared quota UI, preserving legacy mode.
+- Offline single-project migration with durable journal and prepublication rollback.
+- Shared image/manifest/private archive backup validation and mount restore proof.
+- Broker singleton lease, pending migration fence and distinct disk-full response.
+
 # Historia zmian
 
 ## 2026-12-07 — shared account disk core (inactive)

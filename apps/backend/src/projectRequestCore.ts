@@ -8,14 +8,16 @@ export type RequestStatus=typeof requestStatuses[number];
 export const activeRequestStatuses=['pending','waiting','approved'] as const;
 export const approvedRequestLifetimeHours=24;
 export type CapacityConnection=Sql|TransactionSql;
-export type PhysicalCapacity={observedAt:number;diskFree:number;diskReserve:number;activeReserved:number;activeLimit:number};
+export type PhysicalCapacity={observedAt:number;diskFree:number;diskReserve:number;activeReserved:number;activeLimit:number;backedAccounts?:ReadonlySet<string>};
 
 export function physicalCapacitySnapshot(raw:unknown,now=Date.now()):PhysicalCapacity|null{
  if(!raw||typeof raw!=='object')return null;
  const input=raw as Record<string,unknown>;
  const names=['disk_free','disk_free_reserve','active_storage_reserved','active_storage_limit'] as const;
  if(names.some(k=>!Number.isSafeInteger(input[k])||Number(input[k])<0)||Number(input.active_storage_limit)<1)return null;
- return {observedAt:now,diskFree:Number(input.disk_free),diskReserve:Number(input.disk_free_reserve),activeReserved:Number(input.active_storage_reserved),activeLimit:Number(input.active_storage_limit)};
+ const accounts=input.account_pool_ids;
+ if(accounts!==undefined&&(!Array.isArray(accounts)||accounts.length>10000||accounts.some(x=>typeof x!=='string'||!/^([0-9a-f]{8}-)([0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(x))||new Set(accounts).size!==accounts.length))return null;
+ return {backedAccounts:new Set(accounts as string[]|undefined),observedAt:now,diskFree:Number(input.disk_free),diskReserve:Number(input.disk_free_reserve),activeReserved:Number(input.active_storage_reserved),activeLimit:Number(input.active_storage_limit)};
 }
 export function physicalReservationFits(snapshot:PhysicalCapacity|null,projectMb:number,reservedMb:number,candidateMb:number,now=Date.now()){
  if(!snapshot||now<snapshot.observedAt||now-snapshot.observedAt>5000)return false;

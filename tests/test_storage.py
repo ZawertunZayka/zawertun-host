@@ -12,6 +12,12 @@ class StorageTests(unittest.TestCase):
   # reject chown(1000) even when the test process has an effective root uid.
   self.euid_patch=patch('storage.os.geteuid',return_value=1000); self.euid_patch.start()
  def tearDown(self): self.euid_patch.stop(); self.t.cleanup()
+ def test_pending_migration_fences_admission(self):
+  with patch.object(storage,'BASE',self.root):
+   self.assertEqual(storage.dispatch({'op':'health'}),{'ok':True})
+   (self.root/'.account-migration.pending').write_text('{}')
+   self.assertEqual(storage.dispatch({'op':'health'}),{'ok':False,'maintenance':True})
+   with self.assertRaises(RuntimeError):storage.dispatch({'op':'host-usage'})
  def test_paths_and_symlinks(self):
   self.assertIsNotNone(fileop,'safe file operations must exist')
   for p in ['../','../../etc/passwd','/etc/passwd','a/../b','a\\b']:

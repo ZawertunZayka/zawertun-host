@@ -46,6 +46,7 @@ export async function routes(app:FastifyInstance){
  const projectCapacityLimits={total:config.MAX_TOTAL_PROJECTS,static:config.MAX_STATIC_PROJECTS,php:config.MAX_PHP_PROJECTS};
  registerProjectRequestsApi(app,sql,{limits:projectCapacityLimits,userStorageMb:config.USER_STORAGE_MB,projectStorageMb:config.PROJECT_STORAGE_MB});
  app.get('/api/capacity',async()=>readProjectCapacity(sql,projectCapacityLimits));
+ app.get('/api/account/storage',async(req:any)=>{if(config.STORAGE_MODE!=='account')throw fail(409,'ACCOUNT_STORAGE_DISABLED');return storage({op:'account-usage',account:req.user.id});});
  const memberStore:ProjectMemberStore={
   findProject:async id=>{const [p]=await db.select({id:projects.id,user_id:projects.user_id}).from(projects).where(eq(projects.id,id)).limit(1);return p??null;},
   listMembers:async projectId=>db.select({project_id:project_members.project_id,user_id:users.id,username:users.username,permissions:project_members.permissions,created_at:project_members.created_at}).from(project_members).innerJoin(users,eq(project_members.user_id,users.id)).where(eq(project_members.project_id,projectId)),
@@ -97,7 +98,9 @@ export async function routes(app:FastifyInstance){
   const ownedRows=await db.select().from(projects).where(eq(projects.user_id,req.user.id));
   const sharedRows=await db.select({project:projects,permissions:project_members.permissions}).from(project_members).innerJoin(projects,eq(project_members.project_id,projects.id)).where(eq(project_members.user_id,req.user.id));
   const visible=visibleProjectAccess(ownedRows,sharedRows,req.user.id,req.user.role);
-  return Promise.all(visible.map(async({project:p,isOwner,permissions})=>({...p,is_owner:isOwner,permissions,status:await projectStatus(p,async()=>(await inspect(p.id))?.State.Status??null),hostname:`${p.slug}.${config.BASE_DOMAIN}`,disk:await storage({op:'usage',id:p.id}).catch(()=>null)})));
+  const snapshots=[];
+  for(const {project:p,isOwner,permissions} of visible)snapshots.push(({...p,is_owner:isOwner,permissions,status:await projectStatus(p,async()=>(await inspect(p.id))?.State.Status??null),hostname:`${p.slug}.${config.BASE_DOMAIN}`,disk:config.STORAGE_MODE==='account'&&!isOwner&&req.user.role!=='admin'?null:await storage({op:'usage',id:p.id}).catch(()=>null)}));
+  return snapshots;
  });
  app.delete('/api/me',{config:{rateLimit:{max:3,timeWindow:'1 hour',hook:'preHandler'}}},async(req:any,reply)=>exclusive(async()=>{
   const body=z.object({password:z.string().min(12).max(128),confirmation:z.string().min(3).max(24)}).parse(req.body);
@@ -149,7 +152,7 @@ export async function routes(app:FastifyInstance){
   await audit(req.user.id,`project.create:${p.id}`).catch(()=>req.log.error({projectId:p.id},'Project creation audit could not be recorded'));
   reply.code(201);return p;
  }));
- app.get('/api/projects/:id',async(req:any)=>{const p=await owned(req);return {...p,...req.projectAccess,net2ftp_enabled:net2FtpEnabled,status:await projectStatus(p,async()=>(await inspect(p.id))?.State.Status??null),hostname:`${p.slug}.${config.BASE_DOMAIN}`,disk:await storage({op:'usage',id:p.id}).catch(()=>null)};});
+ app.get('/api/projects/:id',async(req:any)=>{const p=await owned(req);return {...p,...req.projectAccess,net2ftp_enabled:net2FtpEnabled,status:await projectStatus(p,async()=>(await inspect(p.id))?.State.Status??null),hostname:`${p.slug}.${config.BASE_DOMAIN}`,disk:config.STORAGE_MODE==='account'&&p.user_id!==req.user.id&&req.user.role!=='admin'?null:await storage({op:'usage',id:p.id}).catch(()=>null)};});
  for(const action of ['start','stop','restart'] as const)app.post(`/api/projects/:id/${action}`,async(req:any)=>exclusive(async()=>{
   const p=await owned(req,'project_control');
   if(await applyStaticProjectAction(p,action,{updateStatus:async status=>{await db.update(projects).set({status}).where(eq(projects.id,p.id));},reloadProxy})){await audit(req.user.id,`project.${action}:${p.id}`);return {ok:true};}

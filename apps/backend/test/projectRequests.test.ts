@@ -29,3 +29,10 @@ test('request payload validation is bounded, trimmed and has no implicit capacit
  assert.equal(reviewInput.safeParse({status:'approved',expires_at:'2099-01-01'}).success,false);
  assert.deepEqual(['pending','waiting','approved','rejected','cancelled','expired','fulfilled'].map(s=>isActiveRequest(s as any)),[true,true,true,false,false,false,false]);
 });
+
+test('physical inventory accepts only bounded unique canonical account identities',()=>{
+ const raw={disk_free:1000,disk_free_reserve:1,active_storage_reserved:100,active_storage_limit:2000};
+ const owner='11111111-1111-4111-8111-111111111111';
+ assert.equal(physicalCapacitySnapshot({...raw,account_pool_ids:[owner]})?.backedAccounts?.has(owner),true);
+ for(const ids of [[owner,owner],['../bad'],[null],Array(10001).fill(owner)])assert.equal(physicalCapacitySnapshot({...raw,account_pool_ids:ids}),null);
+});

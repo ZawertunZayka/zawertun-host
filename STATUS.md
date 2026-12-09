@@ -1,3 +1,12 @@
+## 2026-12-09 — wspólny dysk: integracja i migracja przed aktywacją
+
+CI2475ccb (47785701084) zakończył się success. Dodano wspólne statystyki konta,
+bez ujawniania agregatu współpracownikom, oraz UI bez dzielenia1200MiB na projekty.
+Przygotowano offline migrator zachowujący obraz/inody, pending fence i rollback
+przed publikacją; backup/restore ma jawny format account. Nowe mount/restore
+proofy muszą przejść CI przed migracją publicznego konta. Serwer nadal używa
+legacy storage i release8027c49; nie potwierdzono jeszcze aktywacji account mode.
+
 # Bieżący stan ZSTI Host
 
 ## Подключение общего пула — 7 декабря 2026

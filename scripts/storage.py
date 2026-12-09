@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Narrow root-owned UNIX service: bounded filesystems; fd-relative file operations."""
+import fcntl
 import os, pathlib, json, uuid, stat, base64, subprocess, socketserver, socket, http.server, sys, shutil, zipfile, urllib.parse, tempfile, time, errno, threading, contextlib
 BASE=pathlib.Path('/opt/zawertun-host/data')
 MAX=20*1024*1024
@@ -14,6 +15,21 @@ MAX_WORKERS=4
 LIFECYCLE_LOCK=threading.RLock()
 SHARED_ENGINE=None
 SHARED_BINDINGS={}
+
+def migration_pending():
+ path=BASE/'.account-migration.pending'
+ return path.exists() or path.is_symlink()
+
+def acquire_service_lock():
+ # The offline migrator takes the same lock before unmounting any project.
+ path=BASE/'.storage-service.lock'
+ fd=os.open(path,os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
+ try:
+  info=os.fstat(fd)
+  if not stat.S_ISREG(info.st_mode) or info.st_uid!=0 or info.st_nlink!=1 or stat.S_IMODE(info.st_mode)!=0o600:raise RuntimeError('Unsafe storage service lock')
+  fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+ except BaseException:os.close(fd);raise
+ return fd
 
 def storage_mode():
  mode=os.environ.get('STORAGE_MODE','project')
@@ -372,11 +388,12 @@ def reserve_owner_archive(directory,owner,required,limit):
  if used+required>limit: raise ValueError('Account archive storage budget reached')
 
 def dispatch(b):
- if b.get('op')=='health': return {'ok':True,**({'storage_mode':'account','account_quota_mb':account_engine().max_quota} if storage_mode()=='account' else {})}
+ if b.get('op')=='health': return {'ok':not migration_pending(),**({'maintenance':True} if migration_pending() else {}),**({'storage_mode':'account','account_quota_mb':account_engine().max_quota} if storage_mode()=='account' else {})}
  with LIFECYCLE_LOCK:
   return dispatch_locked(b)
 
 def dispatch_locked(b):
+ if migration_pending():raise RuntimeError('Storage migration requires recovery')
  op=b.get('op')
  if op=='health': return dispatch({'op':'health'})
  if op=='expire-archives': return {'removed':expire_archives()+expire_archives(directory=BASE/'account-archives')}
@@ -386,6 +403,7 @@ def dispatch_locked(b):
    k,v=line.split(':',1);m[k]=int(v.strip().split()[0])*1024
   return {'disk_used':d.used,'disk_total':d.total,'disk_free':d.free,
           'active_storage_reserved':image_bytes(BASE/'images')+image_bytes(BASE/'account-images'),'active_storage_limit':ACTIVE_LIMIT,
+          'account_pool_ids':sorted(account_engine().ready_account_ids()) if storage_mode()=='account' else [],
           'archive_storage_reserved':image_bytes(BASE/'archived')+image_bytes(BASE/'account-archives'),'disk_free_reserve':FREE_RESERVE,
           'memory_used':m['MemTotal']-m['MemAvailable'],'memory_total':m['MemTotal'],'load':os.getloadavg()[0]}
  if storage_mode()=='account':return dispatch_account(b)
@@ -490,6 +508,7 @@ class StorageHandler(http.server.BaseHTTPRequestHandler):
  def _empty(self,status):
   self.send_response(status);self.send_header('Content-Length','0');self.send_header('Cache-Control','no-store');self.end_headers()
  def _static(self,send_body):
+  if migration_pending():return self._empty(503)
   path=urllib.parse.urlsplit(self.path).path;pieces=path.split('/',3)
   if len(pieces)<3 or pieces[1]!='public': return self._empty(404)
   try:
@@ -527,7 +546,7 @@ class StorageHandler(http.server.BaseHTTPRequestHandler):
   guard=contextlib.nullcontext() if isinstance(body,dict) and body.get('op')=='health' else LIFECYCLE_LOCK
   with guard:
    try: result=dispatch(body);code=200
-   except Exception as error: result={'error':str(error)[:200]};code=400
+   except Exception as error: result={'error':str(error)[:200]};code=503 if migration_pending() else (507 if isinstance(error,OSError) and error.errno in (errno.ENOSPC,errno.EDQUOT) else 400)
    self._json_response(code,result)
  def _json_response(self,code,result):
   data=json.dumps(result).encode()
@@ -542,6 +561,8 @@ class StorageHandler(http.server.BaseHTTPRequestHandler):
  def do_OPTIONS(self): self._empty(405)
 if __name__=='__main__':
  BASE.mkdir(exist_ok=True)
+ service_lock=acquire_service_lock()
+ if migration_pending():raise RuntimeError('Storage migration requires recovery before startup')
  mode=storage_mode()
  if mode=='account' and any((BASE/'images').glob('*.img')):raise RuntimeError('Legacy storage migration incomplete')
  if mode=='project' and any((BASE/'account-meta').glob('*.json')):raise RuntimeError('Shared storage requires compatible broker')
