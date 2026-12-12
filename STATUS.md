@@ -1,3 +1,11 @@
+## 2026-12-12 — agreed disk policy: 512 MiB / 160 GiB
+
+Latest user decision sets new account pools to 512 MiB and the default global
+active-storage ceiling to 163840 MiB (160 GiB). Three hundred new pools reserve
+150 GiB. Keep 5-GiB minimum host reserve and actual disk allocation checks;
+this is a storage budget, not proof of whole-platform 300-site throughput.
+Explicit existing installation policies/images are not silently migrated.
+
 ## 2026-12-12 — account quota target 512 MiB
 
 Per latest user decision, new backend/root/account-pool defaults agree on

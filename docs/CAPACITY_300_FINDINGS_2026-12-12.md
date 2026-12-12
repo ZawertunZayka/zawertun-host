@@ -4,8 +4,10 @@
 
 The later user instruction replaces the 1200-MiB target with **512 MiB shared
 across up to five projects**. Three hundred account pools require 153600 MiB
-= 150 GiB. The unchanged 122880-MiB global budget admits 240 complete pools,
-so production expansion still requires an explicit physically checked budget.
+= 150 GiB. The latest user decision sets the default global budget to **163840 MiB =
+160 GiB**, leaving 10 GiB inside that logical budget after 300 new pools.
+Existing explicit 120-GiB policies remain unchanged until operator update;
+physical disk free-space and backup budgets still require independent checks.
 The calculations below involving 1200 MiB describe the previous policy and
 explain the original bottleneck; they are not the new quota target.
 

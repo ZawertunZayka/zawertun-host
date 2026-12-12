@@ -10,10 +10,10 @@ Poniższe sekcje 1200 MiB opisują wcześniejszą politykę i jej odbiór.
 
 ## Root disk budget — 2026-12-12
 
-`PLATFORM_STORAGE_MB=122880` and `HOST_DISK_RESERVE_MB=5120` preserve the
-existing binary-MiB defaults. The root policy generator copies only allowlisted
+`PLATFORM_STORAGE_MB=163840` (160 GiB) and `HOST_DISK_RESERVE_MB=5120`
+(5 GiB) are the current binary-MiB defaults. Existing explicit values remain valid. The root policy generator copies only allowlisted
 nonsecret settings to `/etc/zawertun-storage-policy.env`; the broker never sources
-the application .env. Missing new keys in older policies retain these defaults.
+the application .env. Missing keys use current defaults; back up the existing root policy before regenerating it.
 Values must be canonical decimal integers; platform budget is 64..1048576 MiB,
 host reserve 5120..1048576 MiB. The generated user quota must fit the budget.
 Budget is an admission ceiling, not provisioned capacity: actual free-space,

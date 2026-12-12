@@ -1,7 +1,7 @@
 """Shared strict nonsecret physical disk policy, in binary MiB."""
 import re
 
-DISK_DEFAULTS = {'PLATFORM_STORAGE_MB': '122880', 'HOST_DISK_RESERVE_MB': '5120'}
+DISK_DEFAULTS = {'PLATFORM_STORAGE_MB': '163840', 'HOST_DISK_RESERVE_MB': '5120'}
 MAX_DISK_MIB = 1048576  # 1 TiB; explicit review required above single-host support.
 
 

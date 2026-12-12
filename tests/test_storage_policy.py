@@ -26,11 +26,11 @@ USER_STORAGE_MB="1200"
 MAX_PROJECTS=5
 ''')
         self.assertEqual(policy.render_policy(settings),
-                         b'STORAGE_MODE=account\nUSER_STORAGE_MB=1200\nMAX_PROJECTS=5\nPLATFORM_STORAGE_MB=122880\nHOST_DISK_RESERVE_MB=5120\n')
+                         b'STORAGE_MODE=account\nUSER_STORAGE_MB=1200\nMAX_PROJECTS=5\nPLATFORM_STORAGE_MB=163840\nHOST_DISK_RESERVE_MB=5120\n')
 
     def test_missing_values_have_explicit_defaults(self):
         self.assertEqual(policy.parse_policy('SMTP_PASSWORD=ignored\n'),
-                         {'STORAGE_MODE': 'project', 'USER_STORAGE_MB': '512', 'MAX_PROJECTS': '1', 'PLATFORM_STORAGE_MB': '122880', 'HOST_DISK_RESERVE_MB': '5120'})
+                         {'STORAGE_MODE': 'project', 'USER_STORAGE_MB': '512', 'MAX_PROJECTS': '1', 'PLATFORM_STORAGE_MB': '163840', 'HOST_DISK_RESERVE_MB': '5120'})
 
     def test_duplicate_empty_malformed_or_executable_settings_are_rejected(self):
         samples = ['STORAGE_MODE=account\nSTORAGE_MODE=project', 'USER_STORAGE_MB=',
@@ -92,6 +92,9 @@ MAX_PROJECTS=5
         from unittest.mock import patch
         from shared_account_storage import SharedAccountStorage, PoolRecoveryRequired
         self.assertEqual(policy.parse_policy('')['USER_STORAGE_MB'], '512')
+        self.assertEqual(policy.parse_policy('')['PLATFORM_STORAGE_MB'], '163840')
+        self.assertLessEqual(300 * 512, int(policy.parse_policy('')['PLATFORM_STORAGE_MB']))
+        self.assertEqual(policy.parse_policy('PLATFORM_STORAGE_MB=122880')['PLATFORM_STORAGE_MB'], '122880')
         self.assertEqual(policy.parse_policy('USER_STORAGE_MB=1200')['USER_STORAGE_MB'], '1200')
         with tempfile.TemporaryDirectory() as temporary:
             engine = SharedAccountStorage(temporary)
