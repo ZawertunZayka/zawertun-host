@@ -1,3 +1,13 @@
+## 2026-12-12 — account quota target 512 MiB
+
+Per latest user decision, new backend/root/account-pool defaults agree on
+512 MiB total per account, shared rather than split between projects. Existing
+explicit configuration, project-count limits and real 1200-MiB images are
+preserved. Regression verifies reading legacy metadata and refusing implicit
+quota changes; 33 storage/policy and 10 migration tests passed. Existing pools
+require verified offline migration before the new physical quota applies.
+300 new pools need 150 GiB; unchanged 120-GiB platform budget admits 240.
+
 ## 2026-12-12 — static systemd shutdown
 
 Experimental static executable now handles systemd SIGTERM through its owned

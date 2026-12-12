@@ -1,5 +1,22 @@
 # Capacity 300: code-backed findings, 12 December 2026
 
+## Updated user decision: 512 MiB per account
+
+The later user instruction replaces the 1200-MiB target with **512 MiB shared
+across up to five projects**. Three hundred account pools require 153600 MiB
+= 150 GiB. The unchanged 122880-MiB global budget admits 240 complete pools,
+so production expansion still requires an explicit physically checked budget.
+The calculations below involving 1200 MiB describe the previous policy and
+explain the original bottleneck; they are not the new quota target.
+
+Changing defaults does not resize existing ext4 images or override explicit
+installation settings. Existing manifests retain their real quota. Never edit
+quota_mib or truncate live images: quota mismatch remains a migration error.
+Existing accounts need backup, verified offline recreation/migration, restore
+verification and rollback before their physical quota can become 512 MiB.
+Do not advertise a new hard limit on an unchanged 1200-MiB filesystem.
+
+
 Scope: read-only local review of `rust-core` at `d0a41b2`, existing code and recorded experiments. No SSH, production mutations, new benchmark, or capacity certification. Target: 300 accounts, 200 static and 100 hosted PHP sites, up to 30 active PHP environments, i5-4440 / 13 GiB / HDD 500 GB. Later user policy permits five projects sharing 1200 MiB per account; this differs from the earlier one-project/500-MiB proposal.
 
 ## P0: physical storage and backup before admission expansion

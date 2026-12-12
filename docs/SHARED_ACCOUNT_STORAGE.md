@@ -1,3 +1,13 @@
+## Aktualny cel konta — 2026-12-12
+
+Nowa polityka: **512 MiB łącznie dla maksymalnie pięciu projektów**, bez równych
+podziałów. Jawne ustawienia istniejącej instalacji i rzeczywiste obrazy nie są
+automatycznie zmniejszane. Zmiana USER_STORAGE_MB nie jest migracją ext4;
+niezgodność przydziału nadal blokuje operację zamiast modyfikować dane.
+Migracja istniejących kont wymaga kopii, sprawdzenia zajętości i odtworzenia
+na nowej pojemności w kontrolowanym trybie offline z weryfikacją i rollback.
+Poniższe sekcje 1200 MiB opisują wcześniejszą politykę i jej odbiór.
+
 ## Root disk budget — 2026-12-12
 
 `PLATFORM_STORAGE_MB=122880` and `HOST_DISK_RESERVE_MB=5120` preserve the

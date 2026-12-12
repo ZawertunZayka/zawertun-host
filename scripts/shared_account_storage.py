@@ -29,7 +29,7 @@ def regular(path):
  return info
 
 class SharedAccountStorage:
- def __init__(self,base,*,global_limit_mib=122880,free_reserve_mib=5120,max_quota_mib=1200,max_projects=5):
+ def __init__(self,base,*,global_limit_mib=122880,free_reserve_mib=5120,max_quota_mib=512,max_projects=5):
   self.base=pathlib.Path(base)
   if not self.base.is_absolute() or self.base.resolve()!=self.base:raise ValueError('Canonical storage root required')
   if not all(type(v) is int for v in (global_limit_mib,free_reserve_mib,max_quota_mib,max_projects)) or not 64<=max_quota_mib<=122880 or not 1<=max_projects<=100 or global_limit_mib<max_quota_mib or free_reserve_mib<1:raise ValueError('Invalid shared pool policy')

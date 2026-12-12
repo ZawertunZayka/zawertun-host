@@ -45,7 +45,7 @@ def account_engine():
   # service/module copy through the shared filesystem helper import.
   if __name__=='__main__':sys.modules.setdefault('storage',sys.modules[__name__])
   from shared_account_storage import SharedAccountStorage
-  SHARED_ENGINE=SharedAccountStorage(BASE,global_limit_mib=ACTIVE_LIMIT//MIB,free_reserve_mib=FREE_RESERVE//MIB,max_quota_mib=int(os.environ.get('USER_STORAGE_MB','1200')),max_projects=int(os.environ.get('MAX_PROJECTS','5')))
+  SHARED_ENGINE=SharedAccountStorage(BASE,global_limit_mib=ACTIVE_LIMIT//MIB,free_reserve_mib=FREE_RESERVE//MIB,max_quota_mib=int(os.environ.get('USER_STORAGE_MB','512')),max_projects=int(os.environ.get('MAX_PROJECTS','5')))
  return SHARED_ENGINE
 
 def refresh_account_bindings():

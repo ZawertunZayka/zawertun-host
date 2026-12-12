@@ -30,7 +30,7 @@ MAX_PROJECTS=5
 
     def test_missing_values_have_explicit_defaults(self):
         self.assertEqual(policy.parse_policy('SMTP_PASSWORD=ignored\n'),
-                         {'STORAGE_MODE': 'project', 'USER_STORAGE_MB': '1200', 'MAX_PROJECTS': '1', 'PLATFORM_STORAGE_MB': '122880', 'HOST_DISK_RESERVE_MB': '5120'})
+                         {'STORAGE_MODE': 'project', 'USER_STORAGE_MB': '512', 'MAX_PROJECTS': '1', 'PLATFORM_STORAGE_MB': '122880', 'HOST_DISK_RESERVE_MB': '5120'})
 
     def test_duplicate_empty_malformed_or_executable_settings_are_rejected(self):
         samples = ['STORAGE_MODE=account\nSTORAGE_MODE=project', 'USER_STORAGE_MB=',
@@ -82,6 +82,38 @@ MAX_PROJECTS=5
                                 capture_output=True, text=True, timeout=10)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('Host disk reserve is outside its supported range', result.stderr)
+
+    def test_new_account_default_preserves_explicit_legacy_quota_and_metadata(self):
+        import contextlib
+        import json
+        import os
+        import tempfile
+        import uuid
+        from unittest.mock import patch
+        from shared_account_storage import SharedAccountStorage, PoolRecoveryRequired
+        self.assertEqual(policy.parse_policy('')['USER_STORAGE_MB'], '512')
+        self.assertEqual(policy.parse_policy('USER_STORAGE_MB=1200')['USER_STORAGE_MB'], '1200')
+        with tempfile.TemporaryDirectory() as temporary:
+            engine = SharedAccountStorage(temporary)
+            self.assertEqual(engine.max_quota, 512)
+            self.assertEqual(SharedAccountStorage(temporary, max_quota_mib=1200).max_quota, 1200)
+            owner = str(uuid.uuid4())
+            metadata = {'owner': owner, 'generation': str(uuid.uuid4()), 'quota_mib': 1200,
+                        'state': 'ready', 'projects': {}}
+            path = engine.metadata_path(owner)
+            path.parent.mkdir()
+            path.write_text(json.dumps(metadata))
+            path.chmod(0o600)
+            real_fstat = os.fstat
+            def root_metadata(descriptor):
+                value = real_fstat(descriptor)
+                return SimpleNamespace(st_mode=value.st_mode, st_uid=0, st_nlink=value.st_nlink, st_size=value.st_size)
+            with patch('shared_account_storage.os.fstat', side_effect=root_metadata):
+                self.assertEqual(engine.read(owner)['quota_mib'], 1200)
+                with patch.object(engine, 'locked', return_value=contextlib.nullcontext()):
+                    with self.assertRaisesRegex(PoolRecoveryRequired, 'Quota change requires migration'):
+                        engine.allocate_account(owner, 512)
+            self.assertEqual(json.loads(path.read_text())['quota_mib'], 1200)
 
     def test_invalid_values_do_not_appear_in_diagnostics_or_output(self):
         sensitive = 'synthetic-private-value-do-not-echo'

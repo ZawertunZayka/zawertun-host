@@ -11,7 +11,7 @@ from storage_policy import DISK_DEFAULTS, disk_policy
 
 MAX_ENV_BYTES = 1024 * 1024
 KEYS = ('STORAGE_MODE', 'USER_STORAGE_MB', 'MAX_PROJECTS', *DISK_DEFAULTS)
-DEFAULTS = {'STORAGE_MODE': 'project', 'USER_STORAGE_MB': '1200', 'MAX_PROJECTS': '1', **DISK_DEFAULTS}
+DEFAULTS = {'STORAGE_MODE': 'project', 'USER_STORAGE_MB': '512', 'MAX_PROJECTS': '1', **DISK_DEFAULTS}
 
 
 def parse_policy(text):
