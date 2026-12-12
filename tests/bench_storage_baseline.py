@@ -26,6 +26,8 @@ REPO = pathlib.Path(__file__).resolve().parents[1]
 
 
 def python_server(socket_path, base):
+    import sys
+    sys.path.insert(0, str(REPO / 'scripts'))
     spec = importlib.util.spec_from_file_location('zawertun_storage', REPO / 'scripts/storage.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

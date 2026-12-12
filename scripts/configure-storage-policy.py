@@ -7,10 +7,11 @@ import re
 import shlex
 import stat
 import tempfile
+from storage_policy import DISK_DEFAULTS, disk_policy
 
 MAX_ENV_BYTES = 1024 * 1024
-KEYS = ('STORAGE_MODE', 'USER_STORAGE_MB', 'MAX_PROJECTS')
-DEFAULTS = {'STORAGE_MODE': 'project', 'USER_STORAGE_MB': '1200', 'MAX_PROJECTS': '1'}
+KEYS = ('STORAGE_MODE', 'USER_STORAGE_MB', 'MAX_PROJECTS', *DISK_DEFAULTS)
+DEFAULTS = {'STORAGE_MODE': 'project', 'USER_STORAGE_MB': '1200', 'MAX_PROJECTS': '1', **DISK_DEFAULTS}
 
 
 def parse_policy(text):
@@ -20,7 +21,7 @@ def parse_policy(text):
     settings = dict(DEFAULTS)
     seen = set()
     for line in text.splitlines():
-        match = re.match(r'^\s*(?:export\s+)?(STORAGE_MODE|USER_STORAGE_MB|MAX_PROJECTS)\b(.*)$', line)
+        match = re.match(r'^\s*(?:export\s+)?(STORAGE_MODE|USER_STORAGE_MB|MAX_PROJECTS|PLATFORM_STORAGE_MB|HOST_DISK_RESERVE_MB)\b(.*)$', line)
         if not match:
             continue
         key, remainder = match.groups()
@@ -44,6 +45,9 @@ def parse_policy(text):
     quota_maximum, projects_minimum = (4096, 1) if mode == 'account' else (122880, 0)
     if not 64 <= quota <= quota_maximum or not projects_minimum <= projects <= 100:
         raise ValueError('Storage policy limits are outside their supported range')
+    physical = disk_policy(settings)
+    if quota > physical['PLATFORM_STORAGE_MB']:
+        raise ValueError('Account quota exceeds platform disk budget')
     return {key: settings[key] for key in KEYS}
 
 

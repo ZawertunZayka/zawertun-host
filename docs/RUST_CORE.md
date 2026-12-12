@@ -345,4 +345,3 @@ Default manual SIGHUP mode and production backend gate remain unchanged.
 Local static tests, fmt and strict Clippy checked; real mounted automatic
 adoption is added to the existing hosted CI lab and awaits its result.
 This does not establish 300-site capacity or activate the production reader.
-

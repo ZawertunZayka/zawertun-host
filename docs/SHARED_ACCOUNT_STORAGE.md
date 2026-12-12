@@ -1,3 +1,18 @@
+## Root disk budget — 2026-12-12
+
+`PLATFORM_STORAGE_MB=122880` and `HOST_DISK_RESERVE_MB=5120` preserve the
+existing binary-MiB defaults. The root policy generator copies only allowlisted
+nonsecret settings to `/etc/zawertun-storage-policy.env`; the broker never sources
+the application .env. Missing new keys in older policies retain these defaults.
+Values must be canonical decimal integers; platform budget is 64..1048576 MiB,
+host reserve 5120..1048576 MiB. The generated user quota must fit the budget.
+Budget is an admission ceiling, not provisioned capacity: actual free-space,
+preallocation and filesystem quota checks remain in force. Install/update the
+complete scripts directory, including `storage_policy.py`, before restarting the
+broker through the normal maintenance procedure. Restore the previous policy
+and script revision together for rollback. This change has not raised production
+limits or certified 300-site capacity. See `CAPACITY_300_FINDINGS_2026-12-12.md`.
+
 # Stan aktualny — 2026-12-09
 
 Tryb account wdrożono na obsługiwanej jednoprojektowej instalacji po zielonym

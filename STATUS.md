@@ -1,3 +1,11 @@
+## 2026-12-12 — explicit physical storage budget
+
+Root policy and broker share strict validation for PLATFORM_STORAGE_MB and
+HOST_DISK_RESERVE_MB. Defaults remain 120 GiB and 5 GiB; real free-space and
+preallocation checks are unchanged. Nine policy and 23 broker unit tests pass.
+Code-backed capacity review identifies the 102-account default disk ceiling,
+backup capacity and aggregate CPU constraints; no production limits raised.
+
 ## 2026-12-12 — automatic shared metadata notifications (experimental)
 
 Root-pinned account metadata now supports opt-in inotify refresh with
