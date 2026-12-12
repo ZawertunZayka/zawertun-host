@@ -6,6 +6,8 @@ Na żądanie operatora usunięto czat użytkowników i połączenia audio. Pomoc
 
 Gałąź `rust-core` kontynuuje prace na bazie `production-ready`: eksperymentalne biblioteki Rust, conditional/Range Static Service i atomowe limity200/100. Docelowy profil to300 kont,200 statycznych i100 PHP z dynamicznym budżetem; nie został jeszcze potwierdzony pełnym testem. Nowa architektura i jej granice są w [ARCHITECTURE.md](ARCHITECTURE.md). Wyniki odbioru i ograniczenia są opisane w [STATUS.md](STATUS.md), a priorytety w [ROADMAP.md](ROADMAP.md).
 
+Interfejs i zasady ponownego użycia komponentów: [DESIGN.md](DESIGN.md).
+
 ## Konfiguracja i operacje
 
 - [Instalacja AlmaLinux 9 i Rocky Linux 9](docs/RHEL9.md)

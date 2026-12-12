@@ -1,3 +1,21 @@
+## 2026-12-12 — eksperymentalna atestacja shared static
+
+Dodano root-only Rust account reader ze świeżym manifest/ready/generation oraz
+kontrolą UID i inode source/target przed i po open. Lokalnie26tests/Clippy/fmt/check
+passed. CI real mountlab oczekuje uruchomienia. Backend rust+account pozostaje
+zablokowany; nowe projekty wymagają restart reader i nie ma niezależnego audytu
+loop BACK-FILE. Produkcja pozostaje Python; tej zmiany nie wdrażano.
+
+## 2026-12-12 — nowy interfejs wdrożony
+
+Wdrożono app15d4f15 po CI48982589765:19/19success. Zachowano .env,
+autoryzację Microsoft, wspólny dysk i bazy. Public JS/CSS sprawdzone SHA256
+względem obrazu;2istniejące strony statyczne HTTP200. Po uruchomieniu serwera
+przez operatora zaobserwowano automatyczny start storage/Docker/platformy.
+Backup kodu/ustawień i stare obrazy pozostają root-private. Rust writer oraz
+Rust static reader w production nie są aktywowane. Szczegóły:
+`docs/test-results/deployment-2026-12-12-design.md`.
+
 ## 2026-12-12 — serwer celowo wyłączony przez operatora
 
 CI48982219070 (37659a3) zakończył się success19/19.

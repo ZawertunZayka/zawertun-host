@@ -246,3 +246,10 @@ Każde pole wymaga wyniku sprawdzenia. Odbiór nowego hosta i przełączenie ist
 - [x] Green mounted migration/backup CI and matching root policy installer.
 - [x] Authorized production account migration; postmigration backup verification recorded separately.
 - [ ] Full-stack empty-target shared restore and Enforcing SELinux PHP/SFTP proof.
+
+### 2026-12-12 product design milestone
+- [x] Canonical DESIGN.md, shared AuthBrand, graphite/blue themes and live capacity.
+- [x] Mobile/light/dark/contrast/request regressions and19/19CI.
+- [x] Authorized app-only deployment and preservation of two existing static sites.
+- [ ] Rust shared-binding attestation real-mount acceptance; backend gate remains.
+- [ ] Production runtime handoff/gateway activity consumers and full300site load.
