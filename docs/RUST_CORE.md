@@ -446,3 +446,17 @@ fence under writer lock. No production changes. This proves intent durability
 within process/crash fixture scope, not power-loss recovery or image publication.
 Next gates: versioned full metadata inventory, actual image/config/DB publication,
 interrupted-state recovery, trusted quiescence/global backup lock and finalizer.
+
+## 2026-12-12 — fenced image publication (CI pending)
+
+Added offline publication library owning backup→broker→writer locks. It checks
+known consumers stopped, no loop mappings, private files, exact sizes/hashes and
+ready owner/generation/bindings. Image renames cannot overwrite destinations;
+old source image and raw manifest are retained. Resume classifies prepared,
+old_retained, candidate_active and manifest_published, refusing ambiguity.
+Observed files/directories are fsynced again on resume before journal advancement,
+including the crash gap after metadata rename before directory fsync. Fence is
+never cleared; no DB/config updates, rollback, service start or production CLI.
+Local26quota tests pass (9publication). Hosted ext4 lab now kills child writers
+after each image rename and metadata replacement, then resumes/verifies both
+new and retained filesystems. Real CI result pending. No production changes.

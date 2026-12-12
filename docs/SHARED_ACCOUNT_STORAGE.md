@@ -1,3 +1,42 @@
+## Fenced image publication — experimental library
+
+`scripts/account_quota_publication.py` provides `Publication(base)` as an offline
+library, not an operator command. It takes the existing private global backup
+lock before the journal's service/writer locks, then checks broker, Docker and
+native reader inactivity. It refuses any associated loop mapping for source,
+candidate or retained images and never unmounts/detaches anything. Known-service
+checks do not prove all possible process/namespace quiescence.
+
+Names derive from validated owner/transaction UUIDs inside protected
+`account-images` and `account-meta` directories. Source/candidate size and full
+SHA256 are checked against intent; the original raw manifest hash, ready binding
+UIDs and generation/quota are validated. The new manifest preserves all bindings
+and changes only quota/generation. Hash checks are not independent ext4/content
+attestation: the caller must already have verified the shrunk filesystem.
+
+Publication durably sets publishing intent, retains the original raw manifest,
+renames the old image to a retained path with RENAME_NOREPLACE, installs the
+candidate without overwrite and atomically replaces the manifest. Each rename
+has a directory durability barrier. Resume recognizes only unambiguous exact
+file/hash states and re-fsyncs observed files/directories before advancing the
+journal, covering process exit between a rename and its fsync. Published intent
+is accepted only with the complete expected inventory; a repeated call verifies
+and leaves the fence in place.
+
+There is no resize, rollback, deletion, finalizer, service startup or DB/config
+migration here. Database quota rows and explicit installation policy still need
+coordinated maintenance and recovery before consumers can restart. There is no
+public endpoint/production CLI and no automatic use by the installed broker.
+The original image/manifest are always retained; no space is freed automatically.
+
+The hosted fixture extends the real copy/shrink lab. It creates only private
+images and a missing root-private coordination lock on the disposable runner,
+never overwriting/unlinking an existing global lock. Three child exits test old
+image rename, candidate rename and manifest replacement; new and retained ext4
+images are verified read-only. Actual results await CI. Local9publication unit
+tests cover crash-state resume, no-overwrite, inconsistent hash/size/bindings,
+attached loops, guard failures and directory barriers before published intent.
+
 ## Durable quota intent — experimental library
 
 `scripts/account_quota_journal.py` stores a distinct `account-quota-copy-v1`

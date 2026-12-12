@@ -251,3 +251,14 @@ this library. It has no clear API and does not attest supplied fingerprints.
 Backup capture rechecks the existing migration marker under the writer lock,
 closing a reproduced check-before-lock race. Complete backup-service lifecycle
 serialization and all consumer quiescence remain future migrator requirements.
+
+## Fenced publication boundary
+
+Publication takes global backup before journal service/writer locks and checks
+known-service quiescence only after locking. It refuses attached image mappings,
+symlink/hardlink/permissive files, unknown bindings/generations and ambiguous
+inventories. Streaming hashes and metadata reads are bounded by observed sizes;
+new images never overwrite an unexpected retained/active destination. Re-fsync
+on resume precedes published intent. No fence removal or consumer activation is
+implemented; complete filesystem, DB/config coherence and actual operational
+rollback remain required before production use.

@@ -221,6 +221,8 @@ def main():
         verify_projects(mount, records)
         command('umount', str(mount))
         assert digest(source) == original_hash
+        from account_quota_publish_lab import run_publication_trial
+        run_publication_trial(root, source, staged, records)
         print('journal_abrupt_exit_fenced=true journal_verified_reopen=true journal_interruption_refused=true offline_copy_shrink_1200_to_512=true two_project_uids=true content_attributes_hardlinks=true original_sha256_unchanged=true readonly_rollback=true oversized_refused=true oversized_content_preserved=true inode_numbers_guaranteed=false production_ready=false')
     finally:
         targets = [line.split()[4] for line in pathlib.Path('/proc/self/mountinfo').read_text().splitlines() if line.split()[4].startswith(str(root) + '/')]
@@ -232,7 +234,8 @@ def main():
                 failed = True
         if failed:
             raise RuntimeError('Lab mount remains; refusing recursive cleanup')
-        for image in (source, staged, nofit):
+        publication_images = list((root / 'publication' / 'account-images').glob('*.img'))
+        for image in [source, staged, nofit, *publication_images]:
             if image.exists() and run('losetup', '-j', str(image)).stdout.strip():
                 raise RuntimeError('Lab loop remains; refusing image cleanup')
         shutil.rmtree(root)
