@@ -1,3 +1,36 @@
+## Durable quota intent — experimental library
+
+`scripts/account_quota_journal.py` stores a distinct `account-quota-copy-v1`
+intent behind the existing `.account-migration.pending` broker fence. It owns
+existing private service/writer locks and a protected root directory FD. Begin
+cannot overwrite an existing legacy/new intent. Records contain no caller paths:
+transaction, owner, old/new generations, source/target quotas and SHA256 hashes
+of source image, source manifest and verified candidate. The hashes are supplied
+by trusted callers; this library does not independently attest image contents.
+
+Transitions require matching transaction/old generation/phase and proceed only
+copying→verified→publishing→published. Each write fsyncs file and directory;
+replacement is atomic. An interrupted temporary file blocks further access and
+is never removed automatically. Abort is allowed only before publishing and
+retains the fence. Even published intent remains fenced: there is no finalizer
+or clear API. The old legacy migrator rejects this new format without changes.
+
+Phase names describe caller intent, not proof of actual mount/image replacement.
+There is no production resizer, image publication or recovery command here.
+A future caller must establish complete offline quiescence, serialize with the
+existing `/run/zawertun-backup.lock`, verify hashes/inventory and handle all
+interrupted filesystem/configuration states before removing a fence. Existing
+service/writer locks alone do not prove consumer or namespace quiescence.
+
+Backup capture now repeats its migration-fence check under the writer lock;
+this closes check/wait/lock capture races. It does not by itself serialize all
+backup shell service stop/resume actions against a future migrator.
+
+The hosted ext4 lab now creates intent in a process that exits abruptly,
+reopens it in another process, verifies candidate-state persistence, and requires
+partial replacement inspection to fail while retaining the fence. CI pending.
+Local11journal unit tests plus1capture-race and3geometry tests passed.
+
 ## Copy-only shrink lab — CI experiment
 
 `tests/account_pool_shrink_lab.py` operates only in an explicitly opted-in

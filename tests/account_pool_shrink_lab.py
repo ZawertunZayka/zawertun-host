@@ -7,6 +7,7 @@ https://man7.org/linux/man-pages/man8/resize2fs.8.html
 https://man7.org/linux/man-pages/man8/e2fsck.8.html
 """
 import hashlib
+import json
 import os
 import pathlib
 import re
@@ -19,6 +20,8 @@ from shared_account_pool import require_lab, command, digest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'scripts'))
 from shared_account_storage import tree_sha, sync_directory, MIB
 from storage import create_image, mount_image
+from account_quota_journal import QuotaJournal
+import storage
 
 
 def run(*args, accepted=(0,)):
@@ -117,6 +120,38 @@ def main():
         sync_directory(mount)
         command('umount', str(mount))
         original_hash = digest(source)
+        # Exercise the durable intent on real root-owned files. An abrupt writer
+        # exit must leave a broker fence and release kernel locks for inspection.
+        meta = root / 'account-meta'
+        meta.mkdir(mode=0o700)
+        for lock in (root / '.storage-service.lock', meta / '.writer.lock'):
+            lock.write_bytes(b'')
+            lock.chmod(0o600)
+        owner, old_generation = str(uuid.uuid4()), str(uuid.uuid4())
+        manifest = meta / (owner + '.json')
+        manifest.write_text(json.dumps({'owner': owner, 'generation': old_generation,
+            'quota_mib': 1200, 'state': 'ready',
+            'projects': {name: {'uid': value['attributes'][0], 'state': 'ready'} for name, value in records.items()}}))
+        manifest.chmod(0o600)
+        intent = {'format': 'account-quota-copy-v1', 'transaction': str(uuid.uuid4()),
+                  'owner': owner, 'old_generation': old_generation, 'new_generation': str(uuid.uuid4()),
+                  'source_mib': 1200, 'target_mib': 512, 'source_sha256': original_hash,
+                  'source_manifest_sha256': digest(manifest), 'candidate_sha256': None,
+                  'phase': 'copying', 'aborted': False}
+        child = "import json,os,sys;from account_quota_journal import QuotaJournal\nwith QuotaJournal(sys.argv[1]) as j:\n j.begin(json.load(sys.stdin));os._exit(23)"
+        journal_env = {**os.environ, 'PYTHONPATH': str(pathlib.Path(__file__).resolve().parents[1] / 'scripts')}
+        interrupted = subprocess.run([sys.executable, '-c', child, str(root)],
+            input=json.dumps(intent).encode(), env=journal_env, capture_output=True, timeout=15)
+        if interrupted.returncode != 23:
+            raise RuntimeError('Abrupt journal writer fixture failed')
+        with QuotaJournal(root) as journal:
+            assert journal.read() == intent
+        previous_base = storage.BASE
+        try:
+            storage.BASE = root
+            assert storage.migration_pending()
+        finally:
+            storage.BASE = previous_base
         clone(source, staged)
         fsck(staged)
         run('resize2fs', str(staged), '512M')  # No -f override of safety checks.
@@ -134,6 +169,28 @@ def main():
         verify_projects(mount, records)
         command('umount', str(mount))
         assert digest(source) == original_hash
+        with QuotaJournal(root) as journal:
+            verified = journal.transition(intent['transaction'], 'copying', old_generation,
+                                          'verified', candidate_sha256=digest(staged))
+        child = "import json,sys;from account_quota_journal import QuotaJournal\nwith QuotaJournal(sys.argv[1]) as j:\n assert j.read()==json.load(sys.stdin)"
+        subprocess.run([sys.executable, '-c', child, str(root)], input=json.dumps(verified).encode(),
+                       env=journal_env, check=True, timeout=15)
+        # Emulate an interrupted atomic journal replacement. Inspection refuses
+        # uncertain state, retaining both pending and partial temporary files.
+        temporary = root / '.account-quota.next'
+        with temporary.open('xb') as stream:
+            stream.write(b'{')
+            stream.flush()
+            os.fsync(stream.fileno())
+        sync_directory(root)
+        with QuotaJournal(root) as journal:
+            try:
+                journal.read()
+            except ValueError:
+                pass
+            else:
+                raise RuntimeError('Interrupted journal unexpectedly accepted')
+        assert (root / '.account-migration.pending').is_file() and temporary.read_bytes() == b'{'
         # A separate copied fixture has real allocated data exceeding target.
         clone(source, nofit)
         mount_image(nofit, mount, noatime=True)
@@ -142,6 +199,9 @@ def main():
                 stream.write(b'x' * MIB)
             stream.flush()
             os.fsync(stream.fileno())
+        oversized_size = (mount / 'too-large').stat().st_size
+        oversized_hash = digest(mount / 'too-large')
+        assert oversized_size == 600 * MIB
         usage = os.statvfs(mount)
         assert (usage.f_blocks - usage.f_bfree) * usage.f_frsize > 512 * MIB
         command('umount', str(mount))
@@ -150,13 +210,18 @@ def main():
         assert refused.returncode != 0, 'Oversized fixture unexpectedly shrank'
         assert nofit.stat().st_size == 1200 * MIB
         fsck(nofit)
+        command('mount', '-o', 'loop,ro,noload,nodev,nosuid,noexec,noatime', str(nofit), str(mount))
+        verify_projects(mount, records)
+        assert (mount / 'too-large').stat().st_size == oversized_size
+        assert digest(mount / 'too-large') == oversized_hash
+        command('umount', str(mount))
         assert digest(source) == original_hash
         # Read-only/no-journal-replay restore proof leaves original byte-identical.
         command('mount', '-o', 'loop,ro,noload,nodev,nosuid,noexec,noatime', str(source), str(mount))
         verify_projects(mount, records)
         command('umount', str(mount))
         assert digest(source) == original_hash
-        print('offline_copy_shrink_1200_to_512=true two_project_uids=true content_attributes_hardlinks=true original_sha256_unchanged=true readonly_rollback=true oversized_refused=true inode_numbers_guaranteed=false production_ready=false')
+        print('journal_abrupt_exit_fenced=true journal_verified_reopen=true journal_interruption_refused=true offline_copy_shrink_1200_to_512=true two_project_uids=true content_attributes_hardlinks=true original_sha256_unchanged=true readonly_rollback=true oversized_refused=true oversized_content_preserved=true inode_numbers_guaranteed=false production_ready=false')
     finally:
         targets = [line.split()[4] for line in pathlib.Path('/proc/self/mountinfo').read_text().splitlines() if line.split()[4].startswith(str(root) + '/')]
         failed = False

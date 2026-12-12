@@ -419,3 +419,17 @@ backup roundtrip and lost-watch shutdown tests remain green. This is not a
 production migrator or full-stack restore/300-site benchmark. No live images,
 services, configuration, DNS or secrets changed. Next: durable publication
 journal, interrupted-state recovery and operational migration/rollback acceptance.
+
+## 2026-12-12 — durable quota intent and backup fence (CI pending)
+
+Added root-only account-quota-copy-v1 journal using existing service/writer
+locks and .account-migration.pending. Strict bounded duplicate-free JSON,
+source+manifest+candidate hashes, transaction/generation CAS, monotonic phases,
+exclusive create, file/directory fsync and atomic replacement. Interrupted
+publication preserves pending+temporary and refuses inspection; abort retains
+fence. No image operations, quiescence verifier, clear/finalizer or public CLI.
+Backup now rechecks migration fence after acquiring writer lock; race reproduced
+against previous code and regression passes with fix. Local11journal+1capture
++3geometry tests passed; real abrupt-process/reopen/partial-temp root test added.
+Shrink failure also verifies600MiB payload digest and project metadata intact.
+No production changes; full actual migration/rollback remains a separate gate.

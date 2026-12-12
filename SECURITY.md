@@ -241,3 +241,13 @@ new copy-only shrink lab therefore explicitly checks file/directory xattrs,
 symlink targets and hardlink equivalence, retaining the old fingerprint format.
 A production migrator will need versioned complete inventory, strict quiescence
 and durable publication/recovery; the lab is not that migrator.
+
+## Quota journal boundary and backup capture race
+
+The new journal is root-only and refuses symlink/hardlink/permissive/oversized
+records, duplicate JSON fields and stale transitions. File/directory durability
+and interrupted-temp refusal are tested; the source image is not modified by
+this library. It has no clear API and does not attest supplied fingerprints.
+Backup capture rechecks the existing migration marker under the writer lock,
+closing a reproduced check-before-lock race. Complete backup-service lifecycle
+serialization and all consumer quiescence remain future migrator requirements.
