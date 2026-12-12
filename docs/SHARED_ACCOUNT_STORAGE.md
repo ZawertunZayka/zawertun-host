@@ -1,3 +1,33 @@
+## Offline ocena zmniejszenia kwoty
+
+`scripts/assess_account_quota.py` sprawdza wyłącznie warunki wstępne. Nie tworzy
+plików blokad, dziennika migracji ani obrazu; nie zmienia konfiguracji i nie
+uruchamia fsck/resize2fs. Wymaga roota, istniejących prywatnych blokad brokera
+oraz account writer, odtworzonych i poprawnych mountów, zatrzymanego brokera,
+kontenerów i native Rust reader. Nie zatrzymuje ich samodzielnie.
+
+Po przygotowaniu kontrolowanego okna maintenance operator może wykonać:
+
+```bash
+python3 scripts/assess_account_quota.py \
+  --base /opt/zawertun-host/data --owner <UUID_KONTA> \
+  --target-mib 512 --host-reserve-mib 5120 --offline-maintenance-approved
+```
+
+`--host-reserve-mib` musi odpowiadać zainstalowanej polityce root (minimum 5120).
+Narzędzie nie wczytuje sekretów ani całego `.env`. Wynik nie zawiera nazw plików
+użytkownika. Wymaga wolnego miejsca na dwie dodatkowe kopie pełnego źródłowego
+obrazu i rezerwę, lecz nie potwierdza istnienia ani integralności backupu.
+Kopia na tym samym dysku nie jest niezależnym zabezpieczeniem awaryjnym.
+
+Wynik zawsze ma `ready_for_migration: false`. Użyte bloki mniejsze od 512 MiB
+nie dowodzą możliwości shrink: pozostają layout ext4, inode, headroom i inne
+procesy lub mount namespaces. Nie gwarantujemy zachowania numerów inode przy
+resize2fs. Następny etap musi pracować na kopii, zweryfikować drzewa wszystkich
+projektów, UID/GID, xattrs i relacje hardlink, opublikować nową generację oraz
+mieć trwały journal i sprawdzony rollback. Istniejący migrator legacy nie służy
+do zmniejszania współdzielonych pul. Nie uruchomiono tej procedury w produkcji.
+
 ## Aktualny cel konta — 2026-12-12
 
 Nowa polityka: **512 MiB łącznie dla maksymalnie pięciu projektów**, bez równych

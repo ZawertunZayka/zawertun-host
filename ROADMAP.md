@@ -1,3 +1,14 @@
+## Aktualne priorytety — 12 grudnia 2026
+
+- [x] Nowe defaults: 512 MiB na konto i 160 GiB globalnego budżetu; jawna konfiguracja istniejących instalacji zachowana.
+- [x] Automatyczne root metadata notifications i SIGTERM dla eksperymentalnego Rust reader; produkcyjny gate bez zmian.
+- [ ] Offline preflight oraz osobno bezpieczna migracja istniejących pul 1200→512 MiB z kopią, weryfikacją i rollback.
+- [ ] Pełny systemd/SELinux/AppArmor odbiór reader i niezależny backing-image audit przed produkcyjnym przełączeniem.
+- [ ] Runtime single-writer handoff, rzeczywiste leases HTTP/SFTP/terminal/background i recovery.
+- [ ] Pełny stos 200 static + 100 PHP, testy HDD/60min/soak oraz odtworzenie i offsite backup.
+
+Starsze sekcje poniżej dokumentują etapy; wyniki i ograniczenia bieżącego HEAD są w STATUS.md.
+
 # Plan wydania ZSTI Host v1.0
 
 ## Wspólna kwota konta — kolejność integracji
@@ -154,7 +165,7 @@ To nie jest pełny security inventory ani aktywny writer. Nadal wymagane są spr
 - [x] HTTP Range/validators i przekazywanie przez backend, test rzeczywistego Unix socket; nowe static bez kontenera.
 - [ ] SPA/error pages i cache/invalidation Static Engine; powtórzyć pomiary kolejek i keep-alive.
 - [x] Atomowe limity 300/200/100 i domyślnie jeden projekt nowego konta, zgodna konfiguracja i testy konkurencyjnego tworzenia.
-- [ ] Odebrać fizyczny budżet: 300×500MiB przekracza obecne120GiB; nie zwiększać bez testów dysku/backup/restore.
+- [ ] Odebrać fizyczny budżet 160 GiB dla 300×512 MiB (150 GiB), osobno miejsca na system, bazy i backup/restore.
 - [ ] Wnioski, rezerwacje zatwierdzonych miejsc, ich wygasanie i pełny panel pojemności.
 - [ ] Porównać Docker ondemand z OCI oraz loop/ext4 z project quotas w VM, bez zmian filesystemu hosta.
 - [ ] Odbiór 200+100 z HDD / ograniczonym storage, 60 min i soak; kompletne restore/rollback przed release.
@@ -168,7 +179,7 @@ To nie jest pełny security inventory ani aktywny writer. Nadal wymagane są spr
 - [x] Opcjonalny magazyn desired state w PostgreSQL, transakcyjny CAS i stronicowy odczyt 300 syntetycznych rekordów w jednorazowej bazie; bez przełączenia produkcji.
 - [x] Kooperacyjna blokada procesu, ograniczona kolejka round-robin per właściciel jako biblioteka oraz liczniki przyczyn 503 w Static Service.
 - [ ] Podłączyć kolejkę per właściciel, ledger i desired state do jednego rzeczywistego procesu wykonującego operacje Bollard; odłączyć wszystkie wcześniejsze ścieżki zapisu i uzgodnić Docker restart policy.
-- [ ] Bezpiecznie przełożyć istniejącą kwotę projektu, gdy obraz 1200 MiB blokuje dodatkowe strony w ramach pięciu projektów i 1200 MiB konta; wymaga kopii, offline resize ext4, testu rollbacku i zachowania danych.
+- [ ] Bezpiecznie zmigrować istniejące wspólne pule kont 1200→512 MiB; wymaga kopii, kontrolowanej migracji offline, testu rollbacku i zachowania danych wszystkich projektów.
 - [ ] Porównanie całych stosów na osobnej maszynie klasy docelowej: 300 kont, statycznych i PHP, mieszany ruch, CPU/RAM/HDD, RPS, p95/p99 i błędy.
 - [ ] Weryfikacja kompatybilności pełnego brokera plików, zapisów, archiwów, remountu, SELinux i odtwarzania.
 - [ ] Gateway PHP z kontrolą desired state, autoryzacją, pojedynczym cold startem i bezpiecznym idle stop; testy terminala, SFTP, długich żądań i awarii.

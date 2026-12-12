@@ -1,3 +1,15 @@
+## 2026-12-12 — quota assessment and CI regression
+
+Added a read-only offline assessment CLI for existing account pools: protected
+existing locks, real mount/binding checks, pending-state fences, block/inode
+usage and conservative backup/staging space. It never resizes or publishes and
+always reports ready_for_migration=false. Six new unit tests pass; actual shrink
+and rollback remain unimplemented/unaccepted. No production changes.
+CI48987448132 and48987511210 ended18/19: legacy 1200-MiB fixture assumed the old
+default. Fixed fixture with an explicit legacy limit, retaining ENOSPC/remount
+assertions and restore under the new512default. Hosted reader lab also requires
+controlled nonzero exit/socket cleanup after watch loss. New CI result pending.
+
 ## 2026-12-12 — agreed disk policy: 512 MiB / 160 GiB
 
 Latest user decision sets new account pools to 512 MiB and the default global
