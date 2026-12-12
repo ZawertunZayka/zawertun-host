@@ -118,9 +118,19 @@ def main():
   metadata['projects'][projects[3]]['state']='ready';metadata['generation']=str(uuid.uuid4());engine.save(metadata)
   reload_until(3,notify=False);check(0);assert process.pid==auto_pid
   stop(signal.SIGTERM)
-  print('sigterm_shutdown=true automatic_reload=true rust_shared_static_binding=true wrong_sibling_denied=true whole_pool_denied=true fresh_state=true generation_fenced=true trusted_reload=true new_project_requires_restart=false production_ready=false')
+  start()
+  watched=data/'account-meta';moved=data/'account-meta.watch-lost'
+  try:
+   watched.rename(moved)
+   process.wait(timeout=10)
+   # A controlled error exit, rather than a signal/crash or a silently live reader.
+   assert process.returncode>0 and not socket_path.exists()
+   process=None
+  finally:
+   if moved.exists():moved.rename(watched)
+  print('lost_watch_shutdown=true sigterm_shutdown=true automatic_reload=true rust_shared_static_binding=true wrong_sibling_denied=true whole_pool_denied=true fresh_state=true generation_fenced=true trusted_reload=true new_project_requires_restart=false production_ready=false')
  finally:
-  if process is not None:
+  if process is not None and process.poll() is None:
    process.send_signal(signal.SIGINT)
    try:process.wait(timeout=10)
    except subprocess.TimeoutExpired:process.kill();process.wait(timeout=5)
