@@ -231,3 +231,13 @@ Experimental Rust account reader now performs ready-binding/source inode checks.
 The backend safety gate is intentionally retained until real mount acceptance,
 dynamic invalidation and independent pool audit are resolved. Neither production
 reader nor runtime writer was switched by this experiment.
+
+## Fingerprint scope for quota migration — 12 December 2026
+
+Legacy tree_sha is a quiesced content/ownership fingerprint, not a complete
+metadata attestation. It omits xattrs/ACL and hardlink relationships; changing
+that hash in place could invalidate existing pending rollback journals. The
+new copy-only shrink lab therefore explicitly checks file/directory xattrs,
+symlink targets and hardlink equivalence, retaining the old fingerprint format.
+A production migrator will need versioned complete inventory, strict quiescence
+and durable publication/recovery; the lab is not that migrator.

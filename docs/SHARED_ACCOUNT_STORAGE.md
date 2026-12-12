@@ -1,3 +1,22 @@
+## Copy-only shrink lab — CI experiment
+
+`tests/account_pool_shrink_lab.py` operates only in an explicitly opted-in
+GitHub-hosted disposable root lab, never on a workstation or production path.
+It streams a full1200MiB image copy, fsyncs and hashes it, checks the unmounted
+copy with e2fsck, runs resize2fs512M without forcing safety checks, validates
+actual geometry, then truncates only the copy. A second fsck and read-only
+mount validate files and metadata; the unchanged original provides a read-only
+rollback check. A separate oversized fixture must refuse shrink.
+
+This follows the upstream [resize2fs manual](https://kernel.googlesource.com/pub/scm/fs/ext2/e2fsprogs/+/refs/heads/master/resize/resize2fs.8.in): shrink the unmounted filesystem before its backing storage.
+Minimum-size estimates are not proof, and an undo file is not crash recovery.
+The original image SHA256 must remain unchanged after read-only/no-replay checks.
+Project UUID paths are preserved; individual inode numbers are not guaranteed.
+
+Three local geometry parser tests pass. Real mounted lab results are pending.
+This adds no production resize command, commit/publication protocol or automatic
+quota change. Existing1200MiB accounts remain untouched.
+
 ## Offline ocena zmniejszenia kwoty
 
 `scripts/assess_account_quota.py` sprawdza wyłącznie warunki wstępne. Nie tworzy

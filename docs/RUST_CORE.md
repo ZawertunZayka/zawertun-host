@@ -396,3 +396,15 @@ unit tests pass locally, including subsequent competing/hardlinked lock checks.
 No existing pool was shrunk and no production services/configuration changed.
 Next storage gate is copy-only shrink experiment plus durable publication and
 verified rollback, not metadata editing or live image truncation.
+
+## 2026-12-12 — copy-only ext4 shrink experiment (CI pending)
+
+Added hosted-only disposable lab for original1200MiB → verified512MiB copy.
+The original is retained, read-only/no-journal-replay mounted for rollback
+verification and SHA256 checked unchanged. Two project UIDs, content, modes,
+file/directory xattrs, symlink targets and hardlink relationships are checked
+independently; old tree_sha alone does not cover xattrs/hardlink topology.
+A separate600MiB payload must refuse shrink, without truncation. Geometry is
+bounded/strictly parsed after resize and before clone-only truncation, even
+under Python optimization. Three local parser tests passed. Real ext4 results
+await CI; no production migrator, journal publication or server changes.
