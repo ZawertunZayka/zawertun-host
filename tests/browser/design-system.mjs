@@ -43,16 +43,22 @@ try{
   });assert.ok(contrast>=4.5,'primary action text contrast');
   await page.screenshot({path:`${output}/login-${theme}-desktop.png`,fullPage:true});
   await page.setViewportSize({width:390,height:844});await fits();await page.screenshot({path:`${output}/login-${theme}-mobile.png`,fullPage:true});
+  await page.goto(origin+'/privacy');await page.getByRole('heading',{name:/Polityka prywatności/}).waitFor();
+  const brandContrast=await page.locator('.terms-shell .brand').evaluate(element=>{
+   const luminance=value=>value.match(/[\d.]+/g).slice(0,3).map(Number).map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4}).reduce((n,v,i)=>n+v*[.2126,.7152,.0722][i],0);
+   const bg=luminance(getComputedStyle(element.closest('.terms-shell')).backgroundColor);
+   return [element,element.querySelector('b')].map(node=>{const fg=luminance(getComputedStyle(node).color);return (Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05)});
+  });assert.ok(brandContrast.every(value=>value>=4.5),'public header identity contrast');
   authenticated=true;await page.setViewportSize({width:1440,height:1000});await page.goto(origin+'/dashboard');
   const capacity=page.getByRole('region',{name:'Miejsca na hosting'});await capacity.getByText('Wolne miejsca: 0 · limit 200').waitFor();
   await capacity.getByText('Wolne miejsca: 1 · limit 100').waitFor();await fits();
   const updates=page.locator('details.updates-panel');assert.equal(await updates.getAttribute('open'),null);
   await updates.locator('summary').focus();await page.keyboard.press('Enter');assert.notEqual(await updates.getAttribute('open'),null);await page.keyboard.press('Enter');
   await page.screenshot({path:`${output}/dashboard-${theme}-desktop.png`,fullPage:true});
-  await capacity.getByRole('link',{name:'Utwórz projekt'}).click();const dialog=page.getByRole('dialog',{name:'Nowy projekt'});await dialog.waitFor();
+  await capacity.getByRole('link',{name:'Utwórz projekt PHP'}).click();const dialog=page.getByRole('dialog',{name:'Nowy projekt'});await dialog.waitFor();
   assert.equal(await dialog.getByLabel('Typ strony').inputValue(),'php');await dialog.getByRole('button',{name:'Anuluj',exact:true}).click();
   full=true;await page.goto(origin+'/dashboard');await capacity.getByText('Wolne miejsca: 0 · limit 100').waitFor();
-  await capacity.getByRole('link',{name:'Złóż wniosek'}).first().click();await page.waitForURL(/\/requests\?create=1&type=static/);
+  await capacity.getByRole('link',{name:'Złóż wniosek HTML/CSS/JS'}).click();await page.waitForURL(/\/requests\?create=1&type=static/);
   await page.getByRole('dialog',{name:'Wniosek o miejsce na projekt'}).waitFor();
   capacityFail=true;await page.goto(origin+'/dashboard');await capacity.getByText('Nie udało się sprawdzić dostępności.',{exact:false}).waitFor();
   capacityFail=false;full=false;await capacity.getByRole('button',{name:'Spróbuj ponownie'}).click();await capacity.getByText('Wolne miejsca: 1 · limit 100').waitFor();

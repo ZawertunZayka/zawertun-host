@@ -61,3 +61,13 @@ That observation alone does not establish its cause; deployment is not claimed.
 SSH connection to100.82.103.36 timed out before authentication. No design code,
 images, network settings or service configuration was deployed to that host in
 this turn. Previously authorized deployment can resume when access is restored.
+
+Follow-up review found pre-existing white brand text on light public pages and
+ambiguous capacity link names. Scoped header colors and runtime-specific aria
+labels fix them; browser checks cover both themes' public header contrast.
+Operator confirmed the server is intentionally off and will be powered on later.
+No further connection or deployment attempts are made while it remains off.
+
+CI48982219070 for37659a3 completed19/19jobs successfully, including browser
+fixtures, production Monaco browser workers, dependency scans and Rust checks.
+Follow-up accessibility cases also passed locally in both themes.

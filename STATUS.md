@@ -1,3 +1,11 @@
+## 2026-12-12 — serwer celowo wyłączony przez operatora
+
+CI48982219070 (37659a3) zakończył się success19/19.
+Operator potwierdził wyłączenie serwera do późniejszego uruchomienia. Dalsze
+prace i CI są lokalne/GitHub; redesign nie został wdrożony. Review dodało
+kontrast publicznego logo w jasnym motywie i jednoznaczne linki HTML/PHP dla
+czytników ekranu. Nie zmieniano konfiguracji sieci ani danych serwera.
+
 ## 2026-12-12 — redesign według DESIGN.md i Ponytail
 
 Opracowano kanoniczny DESIGN.md: grafit/niebieski, dwie czytelne palety,

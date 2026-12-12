@@ -16,7 +16,7 @@ export function HostingCapacity({go}:{go:(path:string)=>void}){
     const slot=capacity[type],available=Math.min(slot.available,capacity.total.available),href=available>0?`/projects?create=1&type=${type}`:`/requests?create=1&type=${type}`,Icon=type==='static'?Code2:Server;
     return <article className="capacity-slot" key={type}>
      <Icon size={20} aria-hidden="true"/><div><strong>{TYPE_LABELS[type]}</strong><small>Wolne miejsca: {available} · limit {slot.limit}</small></div>
-     <a className="button" href={href} onClick={event=>{event.preventDefault();go(href)}}>{available>0?'Utwórz projekt':'Złóż wniosek'}</a>
+     <a className="button" aria-label={`${available>0?'Utwórz projekt':'Złóż wniosek'} ${TYPE_LABELS[type]}`} href={href} onClick={event=>{event.preventDefault();go(href)}}>{available>0?'Utwórz projekt':'Złóż wniosek'}</a>
     </article>;
    })}
   </div>}
