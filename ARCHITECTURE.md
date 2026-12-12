@@ -153,7 +153,7 @@ Raporty z tmpfs i innego procesora są pomiarami komponentów. Nie stanowią pot
 
 ## Wykonane limity logiczne
 
-Nowy projekt rezerwuje miejsce przez PostgreSQL advisory lock i transakcję tworzącą rekord creating. Domyślne 300/200/100 są niezależne od kwoty właściciela. Wszystkie statusy są liczone. Runtime broker respektuje MAX_TOTAL_PROJECTS, a bez tej zmiennej zachowuje zgodność z dawnym iloczynem MAX_USERS×MAX_PROJECTS. Nowy szablon używa300 kont,1 projekt,30 aktywnych i500MiB; jawnych istniejących wartości nie zmieniamy. Bramka tworzenia nie zastępuje fizycznej alokacji: budżet120GiB nie pokrywa146,5GiB dla300×500MiB i jest nadal warunkiem odbioru. Wnioski oraz bezpieczne zmiany globalnych limitów w UI wymagają kolejnego etapu.
+Nowy projekt rezerwuje miejsce przez PostgreSQL advisory lock i transakcję tworzącą rekord creating. Domyślne 300/200/100 są niezależne od kwoty właściciela. Wszystkie statusy są liczone. Runtime broker respektuje MAX_TOTAL_PROJECTS, a bez tej zmiennej zachowuje zgodność z dawnym iloczynem MAX_USERS×MAX_PROJECTS. Aktualne defaults obejmują 300 kont, 30 aktywnych PHP, 512 MiB dysku konta i 160 GiB globalnego budżetu; jawnych istniejących wartości nie zmieniamy. Limit liczby projektów jest osobny: obecna instalacja ma maksymalnie pięć współdzielących jeden pool, a generic template zachowuje jeden. 300 nowych pul wymaga 150 GiB. Budżet logiczny nie zastępuje faktycznej wolnej przestrzeni, rezerwy hosta ani miejsca na backup. Wnioski i ich transakcyjne rezerwacje są zaimplementowane; pełny odbiór operacyjny pozostaje osobnym etapem. Istniejące pule 1200 MiB wymagają kontrolowanej migracji, nie zmiany samego env lub metadanych.
 
 ## Static Engine — wykonany protokół
 

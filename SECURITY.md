@@ -1,5 +1,17 @@
 # Bezpieczeństwo ZSTI Host
 
+## Ocena kwoty i powiadomienia reader — 12 grudnia 2026
+
+Offline assessment nie jest migratorem ani pozwoleniem na shrink. Otwiera tylko
+istniejące root-owned single-link0600 locks przez chronione katalogi i NOFOLLOW,
+nie tworzy journal ani obrazów i nie zmienia kwot. Wymaga osobnego sprawdzenia
+backup, kopii, quiescence wszystkich namespaces oraz rollback przed publikacją.
+Aktualizacja defaults512MiB/160GiB nie zmienia istniejących obrazów lub sekretów.
+Experimental Rust reader kończy pracę po utracie metadata watch; hosted test
+wymaga dodatniego kodu błędu i usunięcia socketa. Świeże per-file kontrole stanu,
+generacji i bind identity oraz production gate pozostają obowiązkowe.
+
+
 ## Crash fence — 7 grudnia 2026
 
 Zwolnienie flock nie dowodzi zakończenia operacji Docker ani sesji użytkowników. Nowy marker pozostaje po crash i zwykłym exit; istniejący marker nigdy nie jest nadpisywany ani automatycznie usuwany. Clear wymaga niezależnej kontroli wszystkich operacji i zachowanej wyłączności writera. Marker nie jest host attestation ani trwałym rejestrem aktywnych sesji. Legacy broker nie jest jeszcze zintegrowany z tym mechanizmem; rollback do starszego executable nie może omijać recovery.
