@@ -508,6 +508,11 @@ def capture_account_storage(root, installation):
     engine = SharedAccountStorage(data)
     frozen = []
     with engine.locked():
+        # A migration may have published its fence while capture waited for
+        # this same writer lock. Never freeze/archive that intermediate state.
+        pending = data / '.account-migration.pending'
+        if pending.exists() or pending.is_symlink():
+            raise ValueError('Finish storage migration before creating a backup')
         if any((data / 'images').iterdir()):
             raise ValueError('Mixed legacy and shared active images require review')
         for path in (data / 'account-meta').iterdir():
