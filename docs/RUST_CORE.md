@@ -472,3 +472,19 @@ Local26quota tests include9publication cases and metadata-directory durability
 before published intent. Remaining gates: actual rollback protocol, complete
 versioned inventory, DB/config coherence, full operational quiescence/recovery
 and a verified finalizer. No CLI, service activation or fence removal added.
+
+## 2026-12-12 — rollback and PostgreSQL reconciliation (CI pending)
+
+Filesystem rollback now has durable rolling_back/rolled_back intent, inverse
+no-overwrite renames, exact raw-manifest restoration and resume barriers. Both
+images/fence remain. Root lab adds three reverse abrupt-exit boundaries and
+read-only verification of restored source and retained candidate. Local34quota
+unit tests passed. No service activation, config/DB mutation by rollback library.
+Separate pure PostgreSQL library builds bounded narrow owner/project/request
+CAS plans and updates only quota values. Apply/rollback use capacity advisory
+lock and append-only transaction/hash audit markers for lost-ack replay. Auth
+secrets and request prose are excluded. Dedicated disposable PG fixture added;
+local TypeScript check passed, real PG results await CI. Actual orchestration
+still must keep backend stopped, phase PG separately from all-Docker-off FS
+operations, and coordinate uniform global config and unallocated reservations.
+No production changes.

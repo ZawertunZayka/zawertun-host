@@ -1,0 +1,110 @@
+/** Offline PostgreSQL reconciliation only. Caller protects the external plan,
+ * establishes quiescence and attests filesystem/configuration separately.
+ * This module never clears the storage fence or imports application config. */
+import {createHash} from 'node:crypto';
+import type {Sql,TransactionSql} from 'postgres';
+
+const capacityLock=1539869220;
+const maxBytes=8*1024*1024;
+const stableStatuses=new Set(['ready','running','sleeping','stopped','suspended']);
+type Row=Record<string,unknown>;
+type Snapshot={user:Row;projects:Row[];requests:Row[]};
+export type OwnerQuotaInput={transaction:string;rollbackTransaction:string;owner:string;sourceGeneration:string;targetGeneration:string;sourceQuotaMb:number;targetQuotaMb:number;sourceManifestSha256:string;sourceManifestRaw:string};
+export type OwnerQuotaPlan={version:1;input:OwnerQuotaInput;before:Snapshot;after:Snapshot;hash:string};
+function refuse():never{throw new Error('ACCOUNT_QUOTA_RECONCILE_REFUSED');}
+function uuid(value:unknown):value is string{return typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value)&&value!=='00000000-0000-0000-0000-000000000000';}
+function keys(value:unknown,names:string[]):value is Row{return !!value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).sort().join(',')===names.sort().join(',');}
+function canonical(value:unknown):string{
+ if(value===null||typeof value==='string'||typeof value==='boolean')return JSON.stringify(value);
+ if(typeof value==='number'&&Number.isSafeInteger(value))return String(value);
+ if(Array.isArray(value))return '['+value.map(canonical).join(',')+']';
+ if(value&&typeof value==='object'&&Object.getPrototypeOf(value)===Object.prototype)return '{'+Object.keys(value).sort().map(key=>JSON.stringify(key)+':'+canonical((value as Row)[key])).join(',')+'}';
+ return refuse();
+}
+function hash(value:string){return createHash('sha256').update(value).digest('hex');}
+function bounded(value:unknown){const text=canonical(value);if(Buffer.byteLength(text)>maxBytes)refuse();return text;}
+function equal(left:unknown,right:unknown){return bounded(left)===bounded(right);}
+function parseManifest(input:OwnerQuotaInput):Row{
+ if(!keys(input,['transaction','rollbackTransaction','owner','sourceGeneration','targetGeneration','sourceQuotaMb','targetQuotaMb','sourceManifestSha256','sourceManifestRaw'])||![input.transaction,input.rollbackTransaction,input.owner,input.sourceGeneration,input.targetGeneration].every(uuid)||input.transaction===input.rollbackTransaction||input.sourceGeneration===input.targetGeneration)refuse();
+ if(!Number.isSafeInteger(input.sourceQuotaMb)||!Number.isSafeInteger(input.targetQuotaMb)||input.targetQuotaMb<64||input.sourceQuotaMb>122880||input.targetQuotaMb>=input.sourceQuotaMb)refuse();
+ if(typeof input.sourceManifestRaw!=='string'||Buffer.byteLength(input.sourceManifestRaw)>65536||!/^[a-f0-9]{64}$/.test(input.sourceManifestSha256)||hash(input.sourceManifestRaw)!==input.sourceManifestSha256)refuse();
+ let value:unknown;try{value=JSON.parse(input.sourceManifestRaw);}catch{return refuse();}
+ // Root storage emits compact JSON. Requiring that representation also rejects
+ // duplicate fields/escaped aliases without accepting an ambiguous source.
+ if(JSON.stringify(value)!==input.sourceManifestRaw||!keys(value,['owner','generation','quota_mib','state','projects']))refuse();
+ if(value.owner!==input.owner||value.generation!==input.sourceGeneration||value.quota_mib!==input.sourceQuotaMb||value.state!=='ready'||!value.projects||typeof value.projects!=='object'||Array.isArray(value.projects))refuse();
+ const bindings=value.projects as Row;
+ if(Object.keys(bindings).length>100)refuse();
+ for(const [id,binding] of Object.entries(bindings))if(!uuid(id)||!keys(binding,['uid','state'])||binding.state!=='ready'||!Number.isSafeInteger(binding.uid)||!(binding.uid===1000||Number(binding.uid)>=20000&&Number(binding.uid)<=89999))refuse();
+ return bindings;
+}
+function expected(input:OwnerQuotaInput,before:Snapshot):Snapshot{
+ const bindings=parseManifest(input);
+ if(!keys(before,['user','projects','requests'])||!keys(before.user,['id','max_projects','role','disabled','banned','banned_until'])||before.user.id!==input.owner||!Array.isArray(before.projects)||!Array.isArray(before.requests)||before.projects.length>100||before.requests.length>1000)refuse();
+ if(!equal(before.projects.map(p=>p.id),Object.keys(bindings).sort()))refuse();
+ for(const project of before.projects){
+  const binding=bindings[String(project.id)] as Row;
+  if(!keys(project,['id','user_id','runtime_uid','status','storage_mb','runtime','execution_mode'])||project.user_id!==input.owner||project.storage_mb!==input.sourceQuotaMb||!stableStatuses.has(String(project.status))||(project.runtime_uid??1000)!==binding.uid)refuse();
+ }
+ const requestIds=new Set();
+ for(const request of before.requests){
+  if(!keys(request,['id','user_id','type','status','reserved_storage_mb','expires_at','updated_at','project_id','fulfilled_project_id'])||!uuid(request.id)||requestIds.has(request.id)||request.user_id!==input.owner)refuse();requestIds.add(request.id);
+  if(!['pending','waiting','approved','rejected','cancelled','expired','fulfilled'].includes(String(request.status)))refuse();
+  if(!Number.isSafeInteger(request.reserved_storage_mb)||Number(request.reserved_storage_mb)<0||Number(request.reserved_storage_mb)>4096)refuse();
+  if(request.status==='approved'&&(request.reserved_storage_mb!==input.sourceQuotaMb||!request.expires_at||input.targetQuotaMb>4096))refuse();
+  if(['pending','waiting'].includes(String(request.status))&&request.reserved_storage_mb!==0)refuse();
+ }
+ return {user:before.user,projects:before.projects.map(p=>({...p,storage_mb:input.targetQuotaMb})),requests:before.requests.map(r=>r.status==='approved'?{...r,reserved_storage_mb:input.targetQuotaMb}:r)};
+}
+function validate(plan:OwnerQuotaPlan){
+ if(!keys(plan,['version','input','before','after','hash'])||plan.version!==1||typeof plan.hash!=='string')refuse();
+ const after=expected(plan.input,plan.before);
+ if(!equal(after,plan.after)||hash(bounded({version:plan.version,input:plan.input,before:plan.before,after:plan.after}))!==plan.hash)refuse();
+}
+async function locked(tx:TransactionSql,owner:string):Promise<Snapshot>{
+ await tx`set local lock_timeout='3s'`;await tx`set local statement_timeout='5s'`;
+ await tx`select pg_advisory_xact_lock(${capacityLock})`;
+ const users=await tx`select id,max_projects,role,disabled,banned,banned_until from users where id=${owner} for update`;
+ if(users.length!==1)refuse();
+ // JSONB keeps timestamps as exact PostgreSQL strings, rather than truncating
+ // microseconds through JavaScript Date conversions.
+ const projects=await tx`select jsonb_build_object('id',id,'user_id',user_id,'runtime_uid',runtime_uid,'status',status,'storage_mb',storage_mb,'runtime',runtime,'execution_mode',execution_mode) as row from projects p where user_id=${owner} order by id limit 101 for update`;
+ const requests=await tx`select jsonb_build_object('id',id,'user_id',user_id,'type',type,'status',status,'reserved_storage_mb',reserved_storage_mb,'expires_at',expires_at,'updated_at',updated_at,'project_id',project_id,'fulfilled_project_id',fulfilled_project_id) as row from project_requests r where user_id=${owner} order by id limit 1001 for update`;
+ if(projects.length>100||requests.length>1000)refuse();
+ const [user]=await tx`select jsonb_build_object('id',id,'max_projects',max_projects,'role',role,'disabled',disabled,'banned',banned,'banned_until',banned_until) as row from users where id=${owner}`;
+ return {user:user.row as Row,projects:projects.map(p=>p.row as Row),requests:requests.map(r=>r.row as Row)};
+}
+export async function planOwnerQuota(connection:Sql,input:OwnerQuotaInput):Promise<OwnerQuotaPlan>{
+ parseManifest(input);
+ return connection.begin(async tx=>{
+  const before=await locked(tx,input.owner),after=expected(input,before);
+  const body={version:1 as const,input,before,after};
+  return {...body,hash:hash(bounded(body))};
+ });
+}
+async function marker(tx:TransactionSql,id:string,owner:string,action:string){
+ const rows=await tx`select user_id,action from audit_logs where id=${id}`;
+ if(rows.length&& (rows[0].user_id!==owner||rows[0].action!==action))refuse();
+ return rows.length===1;
+}
+async function reconcile(connection:Sql,plan:OwnerQuotaPlan,rollback:boolean){
+ validate(plan);
+ return connection.begin(async tx=>{
+  const current=await locked(tx,plan.input.owner);
+  const applyAction='account_quota_apply_v1:'+plan.hash,rollbackAction='account_quota_rollback_v1:'+plan.hash;
+  const applied=await marker(tx,plan.input.transaction,plan.input.owner,applyAction);
+  const reverted=await marker(tx,plan.input.rollbackTransaction,plan.input.owner,rollbackAction);
+  if(!rollback&&reverted||rollback&&!applied)refuse();
+  const replay=rollback?reverted:applied;
+  const from=rollback?plan.after:plan.before,to=rollback?plan.before:plan.after;
+  if(!equal(current,replay?to:from))refuse();
+  if(replay)return {replayed:true};
+  for(const project of to.projects)await tx`update projects set storage_mb=${Number(project.storage_mb)} where id=${String(project.id)} and user_id=${plan.input.owner}`;
+  for(const request of to.requests)if(request.status==='approved')await tx`update project_requests set reserved_storage_mb=${Number(request.reserved_storage_mb)} where id=${String(request.id)} and user_id=${plan.input.owner}`;
+  await tx`insert into audit_logs(id,user_id,action) values(${rollback?plan.input.rollbackTransaction:plan.input.transaction},${plan.input.owner},${rollback?rollbackAction:applyAction})`;
+  if(!equal(await locked(tx,plan.input.owner),to))refuse();
+  return {replayed:false};
+ });
+}
+export function applyOwnerQuota(connection:Sql,plan:OwnerQuotaPlan){return reconcile(connection,plan,false);}
+export function rollbackOwnerQuota(connection:Sql,plan:OwnerQuotaPlan){return reconcile(connection,plan,true);}

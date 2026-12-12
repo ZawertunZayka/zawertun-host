@@ -1,3 +1,38 @@
+## Filesystem rollback and database phase — pending acceptance
+
+`Publication.rollback()` records rolling_back intent before reverse mutations.
+It retains the candidate, restores the old image with no-overwrite rename and
+restores the original manifest bytes through a fsynced temporary. Resume handles
+candidate_active→candidate_retained→source_active→original_manifest_restored;
+rolled_back intent requires the complete original inventory. Repeated rollback
+is idempotent and fenced. Forward publish rejects reverse phases. Unknown or
+partially written artifacts are not deleted/repaired automatically.
+
+The hosted fixture now abruptly exits after each reverse image rename and old
+manifest replacement, resumes from fresh processes and verifies both real ext4
+copies. Local34quota tests pass; real results pending CI. This rollback changes
+no PostgreSQL rows or application/root policy settings and starts no services.
+
+`apps/backend/src/accountQuotaReconcile.ts` is an offline pure SQL library. It
+plans exact UUID/binding/generation/quota state from a supplied compact root
+manifest, captures only necessary owner/project/request CAS fields, and hashes
+its bounded plan. No auth secrets, emails, request prose or keys enter the plan.
+Caller must protect/fsync the external plan and independently attest root state.
+Apply and rollback use advisory lock1539869220 directly, without expiring other
+requests. Only project storage_mb and approved reservation amounts change;
+terminal history, roles, domains, SFTP metadata, project UUIDs and statuses stay.
+Append-only apply/rollback audit UUID/hash markers provide lost-commit replay.
+Any stale inventory, status, quota, timestamp or marker collision refuses changes.
+
+The current root offline guard forbids every Docker container, including PG.
+Therefore orchestration must phase all-Docker-off filesystem work separately
+from PostgreSQL-only maintenance, never weakening root publication guards.
+Backend/runtime/tunnel must remain stopped and the fence stays throughout.
+Global USER_STORAGE_MB cutover must be uniform or use a separately verified
+per-owner resolver. Owners without an allocated root pool but with approved
+reservations also need explicit coordination before finalization; do not invent
+root manifests. Config CAS/finalizer/operational full rollback remain incomplete.
+
 ## Fenced image publication — experimental library
 
 `scripts/account_quota_publication.py` provides `Publication(base)` as an offline
