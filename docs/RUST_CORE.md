@@ -301,3 +301,8 @@ provide dynamic route invalidation. This relies on the root broker to attest loo
 BACK-FILE/capacity; it is not independent host attestation. Backend rust+account
 gate remains present and production remains Python. No public compatibility or
 performance claim follows from these local tests.
+
+Real acceptance result: CI48983826083 for5b23b99 passed19/19jobs, including
+`rust_shared_static_binding=true`, wrong sibling/whole pool refusal, fresh state
+and generation fences. New project restart restriction and production_ready=false
+were preserved. Root lab remains separate from real-user production traffic.

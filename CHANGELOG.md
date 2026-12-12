@@ -1,3 +1,10 @@
+## 2026-12-12 — deployed and verified
+
+- Graphite/blue panel and capacity overview deployed; two existing sites retained.
+- Daily backup timer enabled; fresh account-format backup independently verified.
+- Safe disk-full frontend messages deployed. Experimental shared Rust reads passed
+  real mount CI; production Python reader and runtime writer policy unchanged.
+
 ## Unreleased — shared static attestation
 
 - Experimental root-ready binding validation for Rust reads; default legacy mode

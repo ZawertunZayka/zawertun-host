@@ -1,3 +1,14 @@
+## 2026-12-12 — odbiór końcowy bieżącego etapu
+
+Frontend followup5b23b99 wdrożony Caddy-only po CI48983826083:19/19success;
+backend15d4f15 i root storage zachowano. Publiczne assety sprawdzone SHA256,
+komunikaty pełnego dysku dostępne w JS. Daily backup20261212T140929Z przeszedł
+niezależną weryfikację, timer enabled/active. Offsite nadal nie skonfigurowany.
+Realny CI potwierdził eksperymentalną Rust shared binding attestation; produkcja
+nadal Python, backend gate aktywny. Wymagane dalej: dynamic adoption/independent
+pool audit, production runtime handoff/gateway oraz300site/full restore tests.
+Nie oznacza to ukończenia całej modernizacji ani potwierdzenia300sites.
+
 ## 2026-12-12 — eksperymentalna atestacja shared static
 
 Dodano root-only Rust account reader ze świeżym manifest/ready/generation oraz

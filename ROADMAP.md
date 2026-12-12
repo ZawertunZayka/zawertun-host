@@ -251,5 +251,5 @@ Każde pole wymaga wyniku sprawdzenia. Odbiór nowego hosta i przełączenie ist
 - [x] Canonical DESIGN.md, shared AuthBrand, graphite/blue themes and live capacity.
 - [x] Mobile/light/dark/contrast/request regressions and19/19CI.
 - [x] Authorized app-only deployment and preservation of two existing static sites.
-- [ ] Rust shared-binding attestation real-mount acceptance; backend gate remains.
+- [x] Experimental Rust shared-binding real-mount acceptance; backend gate remains.
 - [ ] Production runtime handoff/gateway activity consumers and full300site load.

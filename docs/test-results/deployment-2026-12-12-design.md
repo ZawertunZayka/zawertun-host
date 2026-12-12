@@ -45,3 +45,16 @@ and started the existing service. Schedule03:00UTC, Persistent=true; previous
 unit text/state retained privately alongside the deployment backup. This is a
 separate authorized operational fix, not an OS/network change. A successful new
 backup still requires completion and strict verification before being claimed.
+
+## Completed follow-ups
+
+- Daily shared backup20261212T140929Z completed through the installed service;
+  separate strict migration-verify passed. Timer is enabled/active. External
+  backup storage is still not configured; no offsite durability claim.
+- Frontend follow-up5b23b99 (CI48983826083:19/19success) deployed Caddy-only with
+  source/image rollback retained in /root/zsti-frontend-followup-5b23b99. Backend
+  remains15d4f15. Public JS/CSS hashes match the image; safe disk-full guidance
+  is present in served JS. .env, runtime, storage and databases unchanged.
+- Experimental Rust shared reader's real mounted lab passed in the same CI,
+  including sibling/foreign-account/whole-pool refusal, fresh state and generation
+  fencing. It was not installed/enabled on production; backend gate remains.
