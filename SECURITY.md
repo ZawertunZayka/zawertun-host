@@ -214,3 +214,8 @@ identity validation and wrong-bind regression tests exist. Existing production
 uses the Python broker, which resolves ready owner/project bindings and compares
 source/target dev+inode. This gate preserves the current integration without
 claiming Rust shared-storage compatibility.
+
+Experimental Rust account reader now performs ready-binding/source inode checks.
+The backend safety gate is intentionally retained until real mount acceptance,
+dynamic invalidation and independent pool audit are resolved. Neither production
+reader nor runtime writer was switched by this experiment.

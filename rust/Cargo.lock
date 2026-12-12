@@ -2043,6 +2043,7 @@ dependencies = [
  "hyper-util",
  "libc",
  "percent-encoding",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",

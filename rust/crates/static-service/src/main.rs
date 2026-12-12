@@ -39,10 +39,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         return Err("socket directory must be owned by the current user and mode 0700".into());
     }
-    let root: File = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open(&args[1])?;
     let limits = ReaderLimits {
         workers: env_integer("ZAWERTUN_STATIC_WORKERS", 4)?,
         queued: env_integer("ZAWERTUN_STATIC_QUEUE", 32)?,
@@ -56,10 +52,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Ok("1") => true,
         _ => return Err("invalid ZAWERTUN_STATIC_KEEP_ALIVE".into()),
     };
-    let root = match env::var("ZAWERTUN_STATIC_ALLOW_UNMOUNTED").as_deref() {
-        Err(env::VarError::NotPresent) => StaticRoot::with_limits(root, true, limits)?,
-        Ok("1") => StaticRoot::with_limits(root, false, limits)?,
-        _ => return Err("invalid ZAWERTUN_STATIC_ALLOW_UNMOUNTED".into()),
+    let mode = match env::var("ZAWERTUN_STATIC_STORAGE_MODE") {
+        Err(env::VarError::NotPresent) => "project".to_owned(),
+        Ok(value) => value,
+        Err(_) => return Err("invalid ZAWERTUN_STATIC_STORAGE_MODE".into()),
+    };
+    if mode != "project" && mode != "account" {
+        return Err("invalid ZAWERTUN_STATIC_STORAGE_MODE".into());
+    }
+    let root = if mode == "account" {
+        if env::var_os("ZAWERTUN_STATIC_ALLOW_UNMOUNTED").is_some() {
+            return Err("account mode cannot bypass mount validation".into());
+        }
+        StaticRoot::from_shared_accounts_path(std::path::Path::new(&args[1]), limits)?
+    } else {
+        let root: File = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(&args[1])?;
+        match env::var("ZAWERTUN_STATIC_ALLOW_UNMOUNTED").as_deref() {
+            Err(env::VarError::NotPresent) => StaticRoot::with_limits(root, true, limits)?,
+            Ok("1") => StaticRoot::with_limits(root, false, limits)?,
+            _ => return Err("invalid ZAWERTUN_STATIC_ALLOW_UNMOUNTED".into()),
+        }
     };
     let listener = UnixListener::bind(&socket)?; // refuses to replace an existing socket or file
     std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))?;

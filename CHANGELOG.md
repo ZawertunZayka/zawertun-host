@@ -1,3 +1,10 @@
+## Unreleased — shared static attestation
+
+- Experimental root-ready binding validation for Rust reads; default legacy mode
+  and backend incompatibility gate preserved. No production activation.
+- Real mounted wrong-bind lab added to CI; new project adoption still needs restart.
+- Polish disk-full guidance distinguishes507and account pool quota exhaustion.
+
 ## Unreleased — product design (2026-12-12)
 
 - Canonical DESIGN.md with graphite/blue light and dark themes, no new dependencies.

@@ -2,6 +2,7 @@
 //! It does not implement the storage broker's write, mount or lifecycle API.
 pub mod listener;
 mod representation;
+mod shared_binding;
 
 use axum::{
     body::Body,
@@ -38,6 +39,7 @@ pub struct StaticRoot(
     Arc<tokio::sync::Semaphore>,
     Duration,
     Arc<AdmissionStats>,
+    Option<Arc<shared_binding::SharedBindings>>,
 );
 
 #[derive(Default)]
@@ -102,7 +104,25 @@ impl StaticRoot {
             Arc::new(tokio::sync::Semaphore::new(limits.workers + limits.queued)),
             limits.queue_timeout,
             Arc::new(AdmissionStats::default()),
+            None,
         ))
+    }
+
+    /// Root-only account constructor for a trusted absolute operator path.
+    pub fn from_shared_accounts_path(
+        path: &std::path::Path,
+        limits: ReaderLimits,
+    ) -> io::Result<Self> {
+        Self::from_shared_accounts(shared_binding::open_projects_path(path)?, limits)
+    }
+
+    /// Root-only experimental account mode. Unknown projects require reader
+    /// restart; every admitted project still receives fresh binding validation.
+    pub fn from_shared_accounts(directory: File, limits: ReaderLimits) -> io::Result<Self> {
+        let bindings = shared_binding::SharedBindings::new(&directory)?;
+        let mut root = Self::with_limits(directory, true, limits)?;
+        root.6 = Some(Arc::new(bindings));
+        Ok(root)
     }
 
     /// Require every project directory to be a distinct mounted ext4 image.
@@ -175,6 +195,8 @@ async fn serve(
     if path == "/_health" {
         let body = if method == Method::HEAD {
             Body::empty()
+        } else if root.6.is_some() {
+            Body::from("{\"status\":\"ok\",\"storage_mode\":\"account\",\"binding_attestation\":1}")
         } else {
             Body::from("{\"status\":\"ok\"}")
         };
@@ -238,7 +260,7 @@ async fn serve(
     let opened = tokio::task::spawn_blocking(move || {
         // Keep both slots until openat has finished even when the caller disconnects.
         let opened = (|| -> io::Result<_> {
-            let name = CString::new(project).map_err(|_| io::ErrorKind::InvalidInput)?;
+            let name = CString::new(project.as_str()).map_err(|_| io::ErrorKind::InvalidInput)?;
             // SAFETY: name is NUL terminated, root is open, and ownership of a successful fd transfers to File.
             let fd = unsafe {
                 libc::openat(
@@ -267,7 +289,13 @@ async fn serve(
                     return Err(io::Error::other("project filesystem is not ext4"));
                 }
             }
+            if let Some(bindings) = &root.6 {
+                bindings.attest(&project, &directory)?;
+            }
             let file = open_static(directory.as_fd(), &relative)?;
+            if let Some(bindings) = &root.6 {
+                bindings.attest(&project, &directory)?;
+            }
             let metadata = file.file.metadata()?;
             if metadata.len() != file.size || metadata.nlink() != 1 {
                 return Err(io::Error::other("static file changed during open"));

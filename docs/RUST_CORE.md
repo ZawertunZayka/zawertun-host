@@ -281,3 +281,23 @@ mount but does not attest owner/project/generation and dev+inode against root
 ready metadata. The Python broker does. Explicit rust+account configuration is
 therefore refused until attestation/invalidation and wrong-bind mount tests exist.
 Path confinement alone cannot prove the correct leaf was mounted by the operator.
+
+## Experimental shared static attestation — 2026-12-12
+
+`ZAWERTUN_STATIC_STORAGE_MODE=account` is an explicit root-only standalone reader
+experiment. It validates protected ancestor FDs, bounded0600single-link typed
+root manifests, canonical nonnil UUIDs/unique bindings and a startup owner/generation
+index. Each file open receives fresh ready-state/source UID and dev+inode checks
+before and after opening. Migration journals, source swaps, wrong sibling/pool
+mounts and stale generations fail closed. Legacy mode remains default.
+
+Local static package26tests, fmt/check and Clippy all-targets passed. A hosted
+root lab exercises real ext4/binds, foreign-account/sibling/whole-pool negatives,
+HEAD, deleting/generation drift, source/ancestor symlinks, migration fence and
+reader restart. Its first real CI result must be recorded before acceptance.
+
+Limitations: newly added projects require reader restart; startup index does not
+provide dynamic route invalidation. This relies on the root broker to attest loop
+BACK-FILE/capacity; it is not independent host attestation. Backend rust+account
+gate remains present and production remains Python. No public compatibility or
+performance claim follows from these local tests.
