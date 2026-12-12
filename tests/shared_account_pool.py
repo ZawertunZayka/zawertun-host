@@ -63,7 +63,9 @@ def main():
     from shared_account_storage import SharedAccountStorage,PoolRecoveryRequired
     os.umask(0o077)
     root=pathlib.Path(tempfile.mkdtemp(prefix='zh-shared-account-lab-'))
-    engine=SharedAccountStorage(root,global_limit_mib=1300,free_reserve_mib=1)
+    # Explicit legacy capacity: preserve the 1 GiB + 10 MiB shared-pool scenario
+    # independently of the smaller default for newly provisioned accounts.
+    engine=SharedAccountStorage(root,global_limit_mib=1300,free_reserve_mib=1,max_quota_mib=1200)
     owners=[str(uuid.uuid4()),str(uuid.uuid4())]
     projects=[str(uuid.uuid4()) for _ in range(3)]
     try:
