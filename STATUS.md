@@ -1,3 +1,13 @@
+## 2026-12-12 — redesign według DESIGN.md i Ponytail
+
+Opracowano kanoniczny DESIGN.md: grafit/niebieski, dwie czytelne palety,
+bez nowych zależności. Wspólny AuthBrand zastępuje trzy powtórzenia. Overview
+pobiera real capacity i kieruje pełne typy do istniejących wniosków; PHP link
+wybiera PHP. Aktualizacje zwijają się natywnym details. Typecheck/build/Monaco
+passed;14smoke+4wnioski+2theme design scenarios w Chromium passed.
+Nie wdrożono jeszcze nowego designu. Public health przed wdrożeniem zwrócił530;
+przyczyna niepotwierdzona. Szczegóły: docs/FRONTEND_REDESIGN_2026-12-12.md.
+
 ## 2026-12-09 — background supervisor przeszedł real CI
 
 CI48260674986 (de1c288) zakończył się success19/19, w tym rzeczywisty

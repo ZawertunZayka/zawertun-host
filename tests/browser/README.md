@@ -43,3 +43,11 @@ Sam skrypt nie uruchamia VM ani przekierowania portów. Wynik należy zapisać o
 ## Odtworzenie blokady cookie w sandboxie
 
 `npm run test:sandbox-cookie` uruchamia jednorazowy lokalny serwer HTTPS i Chromium. Pokazuje, że początkowe wejście do ramki ma cookie Strict, a formularz z opaque origin nie przesyła tego cookie i wysyła `Origin: null`. Test korzysta wyłącznie z własnego, przykładowego cookie. Wymaga programu `openssl`, tworzy tymczasowy certyfikat, zatrzymuje serwer i usuwa klucz po zakończeniu. Wynik trafia do `test-results/sandbox-cookie.json`. To uzasadnienie obecnej bramki wydania, a nie odbiór logowania net2ftp.
+
+## Design system regression
+
+`design-system.mjs` runs after existing scenarios in npm test. It uses only local
+API fixtures and produces test-results/design screenshots. It verifies both
+themes at1440px/390px, primary contrast, live-shaped shared quota/capacity, PHP
+selection, global total limits, request routing, retries and native keyboard
+disclosure. It neither contacts Microsoft nor proves real hosting capacity.

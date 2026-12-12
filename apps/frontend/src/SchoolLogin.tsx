@@ -1,5 +1,6 @@
 import {useEffect,useState,type FormEvent,type ReactNode} from 'react';
 import {api} from './api';
+import {AuthBrand} from './AuthBrand';
 
 export type AuthOptions={mode:'legacy'|'microsoft'|'school_email';registrationOpen:boolean;schoolDomain:string};
 type LoginProps={themeButton:ReactNode;describeError:(cause:unknown)=>string;go:(path:string)=>void};
@@ -13,7 +14,7 @@ const statusMessages:Record<string,string>={
 
 function LoginLayout({themeButton,children}:{themeButton:ReactNode;children:ReactNode}){
  return <div className="auth">
-  <div className="auth-brand"><span className="mark">Z</span><h1>ZSTI Host</h1><p>Hosting dla uczniów ZSTI Gliwice</p></div>
+  <AuthBrand/>
   <section className="auth-card">{themeButton}{children}</section>
  </div>;
 }

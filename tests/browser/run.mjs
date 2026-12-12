@@ -28,6 +28,7 @@ try{
  });
  await import('./smoke.mjs');
  await import('./project-requests.mjs');
+ await import('./design-system.mjs');
 }finally{
  if(server.exitCode===null){
   const exited=new Promise(resolve=>server.once('exit',resolve));

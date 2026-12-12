@@ -1,3 +1,10 @@
+## Unreleased — product design (2026-12-12)
+
+- Canonical DESIGN.md with graphite/blue light and dark themes, no new dependencies.
+- Shared school identity on all three authentication entry screens.
+- Live overview capacity, full-limit requests, PHP selection and retry states.
+- Native collapsible update feed and responsive/contrast browser regression checks.
+
 ## Unreleased — Runtime supervisor acceptance
 
 - Run the idle supervisor as an owned background task in the real Docker fixture.

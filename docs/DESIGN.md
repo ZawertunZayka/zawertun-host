@@ -1,3 +1,6 @@
+> Historical architecture note. Current product visuals: [DESIGN.md](../DESIGN.md).
+> Current architecture/capacity: [ARCHITECTURE.md](../ARCHITECTURE.md); the original limits below are not current production defaults.
+
 # Zawertun Host — implementation design
 Target: 30 registered learners, two CPU cores and 5.2 GiB RAM. Initial global cap: 12 running projects, 3/user; 128 MiB, 0.25 CPU, 64 PIDs/project, 500 MiB filesystem/project. 30 accounts do not imply 90 simultaneously running projects.
 React/Vite static bundle served by Caddy, Fastify/TypeScript API, PostgreSQL with Drizzle, shared MariaDB and phpMyAdmin. Cookie sessions, Argon2id, exact Origin checks on mutations and websockets; owner checks for every project capability. Admin has no host shell.

@@ -32,6 +32,7 @@ await context.route('**/api/**',async route=>{
  else if(path==='/api/projects')body=project?[project]:[];
  else if(project&&path==='/api/projects/'+project.id)body=project;
  else if(project&&path==='/api/projects/'+project.id+'/net2ftp')body={path:net2ftpPath};
+ else if(path==='/api/capacity')body={total:{used:1,limit:300,available:299},static:{used:1,limit:200,available:199},php:{used:0,limit:100,available:100}};
  else if(path==='/api/support/messages')body={messages:[]};
  else if(path==='/api/me/activity')body={activity:[]};
  else if(path==='/api/me/sessions')body=sessionRows;
