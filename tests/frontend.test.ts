@@ -1,6 +1,7 @@
 import '../apps/frontend/test/accountStorage.test.js';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {humanError} from '../apps/frontend/src/api.js';
 import {resolveTheme,nextThemePreference} from '../apps/frontend/src/theme.js';
 import {allocateProjectStorage} from '../apps/backend/src/storageQuota.js';
 import {highlightCode} from '../apps/frontend/src/highlight.js';
@@ -128,4 +129,20 @@ test('project owner sees every action and is the only member manager',()=>{
  assert.equal(canShowProjectAction(access,'databases'),true);
  assert.equal(canShowProjectAction(access,'terminal'),true);
  assert.equal(canManageProjectMembers(access),true);
+});
+
+
+test('disk-full responses give safe guidance without exposing broker paths or retrying blindly',()=>{
+ const raw="[Errno 28] No space left on device: '/opt/zawertun-host/data/accounts/private-owner/.upload-private'";
+ const guidance=humanError({status:507,code:raw});
+ assert.match(guidance,/Brakuje miejsca na zapis danych/);
+ assert.match(guidance,/administratorem/);
+ assert.doesNotMatch(guidance,/private-owner|zawertun-host|Errno|Spróbuj ponownie/);
+ assert.equal(humanError({status:507}),guidance);
+ assert.equal(humanError({status:500,code:raw}),'Nie udało się wykonać operacji. Spróbuj ponownie.');
+});
+
+test('shared disk quota and legacy storage allocation retain distinct guidance',()=>{
+ assert.equal(humanError({code:'Account disk quota reached'}),'Wspólny dysk konta jest pełny. Zwolnij miejsce lub skontaktuj się z administratorem.');
+ assert.equal(humanError({code:'Account storage quota reached'}),'Cała przestrzeń konta jest już przydzielona istniejącym projektom. Skontaktuj się z administratorem, aby bezpiecznie zmienić ich przydział.');
 });

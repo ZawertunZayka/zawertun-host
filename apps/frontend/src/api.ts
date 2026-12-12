@@ -50,6 +50,7 @@ const messages:Record<string,string>={
  'UPLOAD_BUSY': 'Trwa duże przesyłanie plików. Spróbuj ponownie za chwilę.',
  'Platform is busy': 'Platforma jest zajęta. Spróbuj ponownie za chwilę.',
  'Project quota reached': 'Osiągnięto limit projektów.',
+ 'Account disk quota reached': 'Wspólny dysk konta jest pełny. Zwolnij miejsce lub skontaktuj się z administratorem.',
  'Account storage quota reached': 'Cała przestrzeń konta jest już przydzielona istniejącym projektom. Skontaktuj się z administratorem, aby bezpiecznie zmienić ich przydział.',
  'Global running project limit reached': 'Osiągnięto limit uruchomionych projektów.',
  'Database quota reached': 'Osiągnięto limit baz danych.',
@@ -87,6 +88,7 @@ const messages:Record<string,string>={
 };
 
 export function humanError(error:any):string{
+ if(error?.status===507)return 'Brakuje miejsca na zapis danych. Sprawdź wykorzystanie dysku konta lub skontaktuj się z administratorem.';
  const code=String(error?.code||error?.message||'');
  if(code==='PROJECT_REQUEST_DAILY_LIMIT')return messages[code];
  if(error?.status===429||/rate.?limit|too many requests/i.test(code))return messages.RATE_LIMIT;
