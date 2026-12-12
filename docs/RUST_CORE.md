@@ -345,3 +345,11 @@ Default manual SIGHUP mode and production backend gate remain unchanged.
 Local static tests, fmt and strict Clippy checked; real mounted automatic
 adoption is added to the existing hosted CI lab and awaits its result.
 This does not establish 300-site capacity or activate the production reader.
+
+## 2026-12-12 — static systemd shutdown
+
+Experimental static executable now handles systemd SIGTERM through its owned
+shutdown path. The mounted CI lab requires successful exit and socket removal;
+local binary SIGTERM fixture and Clippy passed. Experimental configuration,
+sandbox assumptions and manual/automatic reload rollback are documented in
+infra/experimental/README.md. Full systemd/SELinux acceptance remains separate.

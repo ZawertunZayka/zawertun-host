@@ -58,9 +58,10 @@ def main():
      return
     except (OSError,http.client.HTTPException):time.sleep(.05)
    raise RuntimeError('Rust account reader startup timeout')
-  def stop():
+  def stop(shutdown_signal=signal.SIGINT):
    nonlocal process
-   process.send_signal(signal.SIGINT);process.wait(timeout=10);assert process.returncode==0;process=None
+   process.send_signal(shutdown_signal);process.wait(timeout=10);assert process.returncode==0;process=None
+   assert not socket_path.exists()
   def check(index,status=200):
    response,body,_=request(socket_path,f'/public/{projects[index]}/');assert response==status
    if status==200:assert body==('project-'+str(index)).encode()
@@ -116,7 +117,8 @@ def main():
   manifest.write_bytes(valid)
   metadata['projects'][projects[3]]['state']='ready';metadata['generation']=str(uuid.uuid4());engine.save(metadata)
   reload_until(3,notify=False);check(0);assert process.pid==auto_pid
-  print('automatic_reload=true rust_shared_static_binding=true wrong_sibling_denied=true whole_pool_denied=true fresh_state=true generation_fenced=true trusted_reload=true new_project_requires_restart=false production_ready=false')
+  stop(signal.SIGTERM)
+  print('sigterm_shutdown=true automatic_reload=true rust_shared_static_binding=true wrong_sibling_denied=true whole_pool_denied=true fresh_state=true generation_fenced=true trusted_reload=true new_project_requires_restart=false production_ready=false')
  finally:
   if process is not None:
    process.send_signal(signal.SIGINT)

@@ -1,3 +1,11 @@
+## 2026-12-12 — static systemd shutdown
+
+Experimental static executable now handles systemd SIGTERM through its owned
+shutdown path. The mounted CI lab requires successful exit and socket removal;
+local binary SIGTERM fixture and Clippy passed. Experimental configuration,
+sandbox assumptions and manual/automatic reload rollback are documented in
+infra/experimental/README.md. Full systemd/SELinux acceptance remains separate.
+
 ## 2026-12-12 — explicit physical storage budget
 
 Root policy and broker share strict validation for PLATFORM_STORAGE_MB and

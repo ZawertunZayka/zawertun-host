@@ -82,6 +82,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
     let mut reload_signal = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
+    // systemd uses SIGTERM for stop/restart; register before exposing the socket.
+    let mut terminate_signal =
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     // Arm before the forced refresh, so no mutation can fall between scan and watch.
     let mut watcher = if auto_reload {
         Some(root.watch_shared_accounts()?)
@@ -148,6 +151,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         async {
             tokio::select! {
                 _ = tokio::signal::ctrl_c() => {},
+                _ = terminate_signal.recv() => {},
                 _ = control_ended => {},
             }
         },
