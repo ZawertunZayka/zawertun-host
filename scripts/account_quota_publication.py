@@ -1,7 +1,8 @@
 """Fenced offline publication of an independently verified account image copy.
 
-Not a migration CLI: no resize, unmount, service/config/DB changes, rollback or
-fence clearing. Owns backup→journal locks; verified hashes are checked
+Not a migration CLI: no resize, unmount, service/config/DB changes or fence
+clearing. Explicit rollback restores files only; DB/config reconciliation is
+still required before any future finalizer. Owns backup→journal locks; verified hashes are checked
 again against files. Published still means fenced, not safe to start consumers.
 """
 import ctypes
@@ -138,7 +139,8 @@ class Publication:
         return {'active': owner + '.img', 'candidate': '.quota-' + transaction + '.img',
                 'old': '.quota-old-' + transaction + '.img', 'manifest': owner + '.json',
                 'old_manifest': '.quota-old-' + transaction + '.json',
-                'new_manifest': '.quota-new-' + transaction + '.json'}
+                'new_manifest': '.quota-new-' + transaction + '.json',
+                'restore_manifest': '.quota-restore-' + transaction + '.json'}
 
     def inspect(self):
         self._held()
@@ -191,6 +193,8 @@ class Publication:
             if state != 'candidate_active' or manifest(current[1], record) != new_data or retained is None:
                 raise ValueError('Unexpected active manifest')
             state = 'manifest_published'
+        if self._file(self.meta, names['restore_manifest'], raw=True) is not None:
+            raise ValueError('Rollback temporary conflicts with forward publication')
         temporary = self._file(self.meta, names['new_manifest'], raw=True)
         if temporary is not None and (state != 'candidate_active' or manifest(temporary[1], record) != new_data):
             raise ValueError('Unrelated manifest staging file')
@@ -215,7 +219,7 @@ class Publication:
         # fsync. Seal observed files and names again before advancing intent.
         names = view['names']
         for parent, keys in ((self.images, ('active', 'candidate', 'old')),
-                             (self.meta, ('manifest', 'old_manifest', 'new_manifest'))):
+                             (self.meta, ('manifest', 'old_manifest', 'new_manifest', 'restore_manifest'))):
             for key in keys:
                 try:
                     descriptor = os.open(names[key], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=parent)
@@ -257,3 +261,95 @@ class Publication:
         self.inspect()
         self.journal.transition(record['transaction'], 'publishing', record['old_generation'], 'published')
         return 'published_fenced'
+
+    def inspect_rollback(self):
+        self._held()
+        record = self.journal.read()
+        if record['phase'] not in ('rolling_back', 'rolled_back') or record['aborted']:
+            raise ValueError('Journal does not permit rollback')
+        names = self._names(record)
+        for key in ('active', 'candidate', 'old'):
+            path = self.journal.base / 'account-images' / names[key]
+            result = subprocess.run(['losetup', '-j', str(path)], check=True, capture_output=True, timeout=10)
+            if result.stdout.strip():
+                raise ValueError('Rollback image remains attached')
+        try:
+            os.stat('.freeze-' + record['owner'], dir_fd=self.meta, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        else:
+            raise ValueError('Freeze recovery required')
+        active = self._file(self.images, names['active'], (record['source_mib'] * MIB, record['target_mib'] * MIB))
+        candidate = self._file(self.images, names['candidate'], record['target_mib'] * MIB)
+        old = self._file(self.images, names['old'], record['source_mib'] * MIB)
+        if active == record['candidate_sha256'] and old == record['source_sha256'] and candidate is None:
+            state = 'candidate_active'
+        elif active is None and old == record['source_sha256'] and candidate == record['candidate_sha256']:
+            state = 'candidate_retained'
+        elif active == record['source_sha256'] and old is None and candidate == record['candidate_sha256']:
+            state = 'source_active'
+        else:
+            raise ValueError('Ambiguous rollback image state')
+        current = self._file(self.meta, names['manifest'], raw=True)
+        retained = self._file(self.meta, names['old_manifest'], raw=True)
+        if current is None or retained is not None and retained[0] != record['source_manifest_sha256']:
+            raise ValueError('Missing or unrelated rollback manifest')
+        original = retained if retained is not None else current
+        if original[0] != record['source_manifest_sha256']:
+            raise ValueError('Original manifest required for rollback')
+        old_data = manifest(original[1], record)
+        if old_data['generation'] != record['old_generation'] or old_data['quota_mib'] != record['source_mib']:
+            raise ValueError('Original rollback generation mismatch')
+        new_data = {**old_data, 'generation': record['new_generation'], 'quota_mib': record['target_mib']}
+        original_current = current[0] == record['source_manifest_sha256']
+        if not original_current and (retained is None or manifest(current[1], record) != new_data):
+            raise ValueError('Unrelated active rollback manifest')
+        if state != 'source_active' and retained is None:
+            raise ValueError('Retained rollback manifest missing')
+        forward_temp = self._file(self.meta, names['new_manifest'], raw=True)
+        if forward_temp is not None and manifest(forward_temp[1], record) != new_data:
+            raise ValueError('Unrelated retained publication temporary')
+        restore_temp = self._file(self.meta, names['restore_manifest'], raw=True)
+        if restore_temp is not None and (restore_temp[0] != record['source_manifest_sha256'] or state != 'source_active' or original_current):
+            raise ValueError('Ambiguous rollback manifest temporary')
+        if state == 'source_active' and original_current:
+            state = 'original_manifest_restored'
+        if record['phase'] == 'rolled_back' and state != 'original_manifest_restored':
+            raise ValueError('Completed rollback inventory disagrees')
+        return {'state': state, 'record': record, 'names': names, 'old_raw': original[1],
+                'restore_temporary': restore_temp is not None}
+
+    def rollback(self):
+        self._held()
+        record = self.journal.read()
+        if record['phase'] in ('publishing', 'published'):
+            # Independently validate forward inventory before recording reverse
+            # intent. No image or manifest mutation precedes durable intent.
+            view = self.inspect()
+            self._sync_inventory(view)
+            self.inspect()
+            self.journal.begin_rollback(record['transaction'], record['phase'], record['old_generation'])
+        view = self.inspect_rollback()
+        self._sync_inventory(view)
+        view = self.inspect_rollback()
+        record, names = view['record'], view['names']
+        if record['phase'] == 'rolled_back':
+            return 'rolled_back_fenced'
+        if view['state'] == 'candidate_active':
+            rename_noreplace(self.images, names['active'], names['candidate'])
+            view = self.inspect_rollback()
+        if view['state'] == 'candidate_retained':
+            rename_noreplace(self.images, names['old'], names['active'])
+            view = self.inspect_rollback()
+        if view['state'] == 'source_active':
+            if not view['restore_temporary']:
+                self._create(self.meta, names['restore_manifest'], view['old_raw'])
+            os.replace(names['restore_manifest'], names['manifest'], src_dir_fd=self.meta, dst_dir_fd=self.meta)
+            os.fsync(self.meta)
+            view = self.inspect_rollback()
+        if view['state'] != 'original_manifest_restored':
+            raise ValueError('Rollback remains incomplete')
+        self._sync_inventory(view)
+        self.inspect_rollback()
+        self.journal.finish_rollback(record['transaction'], record['old_generation'])
+        return 'rolled_back_fenced'

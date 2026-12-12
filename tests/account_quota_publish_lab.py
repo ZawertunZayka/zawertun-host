@@ -122,4 +122,42 @@ with publication.Publication(sys.argv[1]) as p:p.publish()
         command('umount', str(mounted))
         assert digest(image) == expected_hash
     assert digest(source) == original_hash and digest(staged) == candidate_hash
+    reverse_child = rename_child.replace('p.publish()', 'p.rollback()')
+    for expected in ('candidate_retained', 'source_active'):
+        result = subprocess.run([sys.executable, '-c', reverse_child, str(base)], env=environment,
+                                capture_output=True, timeout=120)
+        if result.returncode != 23:
+            raise RuntimeError('Rollback image crash fixture failed')
+        with Publication(base) as publisher:
+            view = publisher.inspect_rollback()
+            assert view['state'] == expected and view['record']['phase'] == 'rolling_back'
+        assert digest(candidate) == candidate_hash
+        assert (base / '.account-migration.pending').is_file()
+    reverse_metadata = metadata_child.replace('p.publish()', 'p.rollback()')
+    result = subprocess.run([sys.executable, '-c', reverse_metadata, str(base), metadata.name],
+                            env=environment, capture_output=True, timeout=120)
+    if result.returncode != 23:
+        raise RuntimeError('Rollback manifest crash fixture failed')
+    with Publication(base) as publisher:
+        view = publisher.inspect_rollback()
+        assert view['state'] == 'original_manifest_restored' and view['record']['phase'] == 'rolling_back'
+        assert publisher.rollback() == 'rolled_back_fenced'
+        assert publisher.rollback() == 'rolled_back_fenced'
+        assert publisher.inspect_rollback()['record']['phase'] == 'rolled_back'
+        try:
+            publisher.publish()
+        except ValueError:
+            pass
+        else:
+            raise RuntimeError('Rolled-back transaction allowed forward publication')
+    assert digest(active) == original_hash and digest(candidate) == candidate_hash
+    assert not retained.exists() and metadata.read_bytes() == old_raw
+    assert (base / '.account-migration.pending').is_file()
+    for image, expected_hash in ((active, original_hash), (candidate, candidate_hash)):
+        command('mount', '-o', 'loop,ro,noload,nodev,nosuid,noexec,noatime', str(image), str(mounted))
+        verify_projects(mounted, records)
+        command('umount', str(mounted))
+        assert digest(image) == expected_hash
+    assert digest(source) == original_hash and digest(staged) == candidate_hash
+    print('rollback_image_crash_resume=true rollback_manifest_crash_resume=true rollback_idempotent=true original_manifest_exact=true both_ext4_copies_preserved=true rollback_fence_retained=true')
     print('publication_image_crash_resume=true publication_manifest_crash_resume=true publication_idempotent=true retained_source_manifest=true published_ext4_verified=true publication_fence_retained=true production_ready=false')

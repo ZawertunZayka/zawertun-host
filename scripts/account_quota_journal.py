@@ -16,6 +16,7 @@ PENDING = '.account-migration.pending'
 TEMPORARY = '.account-quota.next'
 MAX_BYTES = 8192
 PHASES = ('copying', 'verified', 'publishing', 'published')
+ROLLBACK_PHASES = ('rolling_back', 'rolled_back')
 KEYS = {'format', 'transaction', 'owner', 'old_generation', 'new_generation',
         'source_mib', 'target_mib', 'source_sha256', 'source_manifest_sha256', 'candidate_sha256', 'phase', 'aborted'}
 
@@ -34,7 +35,7 @@ def validate(data):
         raise ValueError('Replacement generation must change')
     if any(type(data[key]) is not int for key in ('source_mib', 'target_mib')) or not 64 <= data['target_mib'] < data['source_mib'] <= 122880:
         raise ValueError('Invalid shrinking quota')
-    if data['phase'] not in PHASES or type(data['aborted']) is not bool or data['aborted'] and data['phase'] not in PHASES[:2]:
+    if data['phase'] not in PHASES + ROLLBACK_PHASES or type(data['aborted']) is not bool or data['aborted'] and data['phase'] not in PHASES[:2]:
         raise ValueError('Invalid journal phase')
     for key in ('source_sha256', 'source_manifest_sha256', 'candidate_sha256'):
         value = data[key]
@@ -194,6 +195,26 @@ class QuotaJournal:
                 data['candidate_sha256'] = candidate_sha256
             elif candidate_sha256 is not None:
                 raise ValueError('Verified fingerprint is immutable')
+        self._write(TEMPORARY, data)
+        os.replace(TEMPORARY, PENDING, src_dir_fd=self.fd, dst_dir_fd=self.fd)
+        os.fsync(self.fd)
+        return data
+
+    def begin_rollback(self, transaction, expected_phase, expected_generation):
+        data = self.read()
+        if data['transaction'] != transaction or data['phase'] != expected_phase or data['old_generation'] != expected_generation or data['aborted'] or expected_phase not in ('publishing', 'published'):
+            raise ValueError('Stale or forbidden rollback intent')
+        data['phase'] = 'rolling_back'
+        self._write(TEMPORARY, data)
+        os.replace(TEMPORARY, PENDING, src_dir_fd=self.fd, dst_dir_fd=self.fd)
+        os.fsync(self.fd)
+        return data
+
+    def finish_rollback(self, transaction, expected_generation):
+        data = self.read()
+        if data['transaction'] != transaction or data['old_generation'] != expected_generation or data['phase'] != 'rolling_back' or data['aborted']:
+            raise ValueError('Stale rollback completion')
+        data['phase'] = 'rolled_back'
         self._write(TEMPORARY, data)
         os.replace(TEMPORARY, PENDING, src_dir_fd=self.fd, dst_dir_fd=self.fd)
         os.fsync(self.fd)

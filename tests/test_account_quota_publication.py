@@ -159,6 +159,105 @@ class QuotaPublicationTest(unittest.TestCase):
             self.assertEqual(self.source.read_bytes(), b'o'*128)
             self.assertFalse(self.old.exists())
 
+    def assert_rolled_back(self):
+        self.assertEqual(self.source.read_bytes(), b'o'*128)
+        self.assertEqual(self.candidate.read_bytes(), b'n'*64)
+        self.assertFalse(self.old.exists())
+        self.assertEqual(self.metadata.read_bytes(), self.old_raw)
+        self.assertTrue((self.base / journal.PENDING).exists())
+
+    def test_explicit_rollback_idempotent_and_forward_restart_forbidden(self):
+        with publication.Publication(self.base) as publisher:
+            publisher.publish()
+            self.assertEqual(publisher.rollback(), 'rolled_back_fenced')
+            self.assertEqual(publisher.inspect_rollback()['state'], 'original_manifest_restored')
+            self.assertEqual(publisher.rollback(), 'rolled_back_fenced')
+            with self.assertRaises(ValueError):
+                publisher.publish()
+        self.assert_rolled_back()
+
+    def test_inverse_crashes_after_both_image_moves(self):
+        real_rename = publication.rename_noreplace
+        with publication.Publication(self.base) as publisher:
+            publisher.publish()
+            for desired, state in ((self.candidate.name, 'candidate_retained'), (self.source.name, 'source_active')):
+                def crash(parent, source, destination):
+                    real_rename(parent, source, destination)
+                    if destination == desired:
+                        raise RuntimeError('simulated inverse process loss')
+                with patch.object(publication, 'rename_noreplace', side_effect=crash):
+                    with self.assertRaises(RuntimeError):
+                        publisher.rollback()
+                self.assertEqual(publisher.inspect_rollback()['state'], state)
+            publisher.rollback()
+        self.assert_rolled_back()
+
+    def test_inverse_crash_after_manifest_replace_and_barrier_refusal(self):
+        real_replace = os.replace
+        with publication.Publication(self.base) as publisher:
+            publisher.publish()
+            def crash(source, destination, **kwargs):
+                real_replace(source, destination, **kwargs)
+                if destination == self.metadata.name:
+                    raise RuntimeError('simulated inverse metadata process loss')
+            with patch.object(publication.os, 'replace', side_effect=crash):
+                with self.assertRaises(RuntimeError):
+                    publisher.rollback()
+            self.assertEqual(publisher.inspect_rollback()['state'], 'original_manifest_restored')
+            with patch.object(publisher, '_sync_inventory', side_effect=OSError('barrier failed')):
+                with self.assertRaises(OSError):
+                    publisher.rollback()
+            self.assertEqual(publisher.journal.read()['phase'], 'rolling_back')
+            publisher.rollback()
+        self.assert_rolled_back()
+
+    def test_inverse_directory_fsync_failure_reseals_before_completion(self):
+        real_fsync = os.fsync
+        with publication.Publication(self.base) as publisher:
+            publisher.publish()
+            def fail_after_reverse_move(descriptor):
+                if descriptor == publisher.images and not self.source.exists() and self.candidate.exists():
+                    raise OSError('injected inverse directory barrier')
+                real_fsync(descriptor)
+            with patch.object(publication.os, 'fsync', side_effect=fail_after_reverse_move):
+                with self.assertRaises(OSError):
+                    publisher.rollback()
+            self.assertEqual(publisher.inspect_rollback()['state'], 'candidate_retained')
+            self.assertEqual(publisher.journal.read()['phase'], 'rolling_back')
+            publisher.rollback()
+        self.assert_rolled_back()
+
+    def test_verified_cannot_rollback_and_unrelated_candidate_not_overwritten(self):
+        with publication.Publication(self.base) as publisher:
+            with self.assertRaises(ValueError):
+                publisher.rollback()
+            publisher.publish()
+            self.candidate.write_bytes(b'foreign')
+            self.candidate.chmod(0o600)
+            with self.assertRaises(ValueError):
+                publisher.rollback()
+            self.assertEqual(self.candidate.read_bytes(), b'foreign')
+            self.assertEqual(publisher.journal.read()['phase'], 'published')
+
+    def test_rollback_of_publishing_before_any_image_mutation(self):
+        with publication.Publication(self.base) as publisher:
+            publisher.journal.transition(self.transaction, 'verified', self.old_generation, 'publishing')
+            self.assertEqual(publisher.rollback(), 'rolled_back_fenced')
+        self.assert_rolled_back()
+
+    def test_rollback_after_forward_old_retention_before_candidate_active(self):
+        real_rename = publication.rename_noreplace
+        def crash(parent, source, destination):
+            real_rename(parent, source, destination)
+            if destination == self.old.name:
+                raise RuntimeError('injected forward stop')
+        with publication.Publication(self.base) as publisher:
+            with patch.object(publication, 'rename_noreplace', side_effect=crash):
+                with self.assertRaises(RuntimeError):
+                    publisher.publish()
+            publisher.rollback()
+        self.assert_rolled_back()
+
     def test_noreplace_helper_refuses_existing_destination(self):
         descriptor = os.open(self.images, os.O_RDONLY | os.O_DIRECTORY)
         try:

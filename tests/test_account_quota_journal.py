@@ -179,6 +179,30 @@ class QuotaJournalTest(unittest.TestCase):
                     legacy.read_journal(SimpleNamespace(base=self.base, max_quota=512))
             self.assertEqual(path.read_bytes(), original)
 
+    def test_explicit_rollback_cas_only_after_publication_intent(self):
+        with journal.QuotaJournal(self.base) as store:
+            store.begin(self.record)
+            with self.assertRaises(ValueError):
+                store.begin_rollback(self.record['transaction'], 'copying', self.record['old_generation'])
+            self.move(store, 'copying', 'verified', candidate_sha256='b'*64)
+            with self.assertRaises(ValueError):
+                store.begin_rollback(self.record['transaction'], 'verified', self.record['old_generation'])
+            self.move(store, 'verified', 'publishing')
+            for transaction, generation in ((str(uuid.uuid4()), self.record['old_generation']), (self.record['transaction'], str(uuid.uuid4()))):
+                with self.assertRaises(ValueError):
+                    store.begin_rollback(transaction, 'publishing', generation)
+            store.begin_rollback(self.record['transaction'], 'publishing', self.record['old_generation'])
+            self.assertEqual(store.read()['phase'], 'rolling_back')
+            with self.assertRaises(ValueError):
+                self.move(store, 'rolling_back', 'published')
+            with self.assertRaises(ValueError):
+                store.finish_rollback(str(uuid.uuid4()), self.record['old_generation'])
+            store.finish_rollback(self.record['transaction'], self.record['old_generation'])
+            self.assertEqual(store.read()['phase'], 'rolled_back')
+            with self.assertRaises(ValueError):
+                store.finish_rollback(self.record['transaction'], self.record['old_generation'])
+        self.assertTrue((self.base / journal.PENDING).exists())
+
     def test_failed_publication_retains_old_fence_and_new_temporary(self):
         with journal.QuotaJournal(self.base) as store:
             store.begin(self.record)
