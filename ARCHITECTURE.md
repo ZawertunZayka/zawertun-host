@@ -184,3 +184,14 @@ collaborators. Root nonsecret policy and backend mode must match before listen.
 Legacy mode remains supported; a flag change alone cannot migrate data. Offline
 single-image migration uses durable fence, singleton lease, content fingerprint
 and prepublication rollback. See docs/SHARED_ACCOUNT_STORAGE.md for exact limits.
+
+## Offline quota publication — 12 December 2026
+
+QuotaJournal and Publication are root-only libraries outside the public API.
+Publication owns backup→service→writer locks, refuses attached loops/unknown
+service state and classifies exact image+manifest inventories. Publishing intent
+precedes no-overwrite image renames; raw source manifest and source image remain.
+Resume fsyncs observed names/files before published intent, covering rename/fsync
+crash gaps. Published is still fenced: there is no consumer activation, DB/config
+migration, rollback or clear/finalizer API. Known-service checks are not complete
+namespace quiescence. Root ext4 acceptance is CI48990428728, not production use.

@@ -33,9 +33,28 @@ The hosted fixture extends the real copy/shrink lab. It creates only private
 images and a missing root-private coordination lock on the disposable runner,
 never overwriting/unlinking an existing global lock. Three child exits test old
 image rename, candidate rename and manifest replacement; new and retained ext4
-images are verified read-only. Actual results await CI. Local9publication unit
+images are verified read-only. CI48990428728 atcbc18c1 passed19/19; report:
+`test-results/quota-publication-2026-12-12.md`. Local9publication unit
 tests cover crash-state resume, no-overwrite, inconsistent hash/size/bindings,
 attached loops, guard failures and directory barriers before published intent.
+
+### Publication recovery matrix
+
+| Observed state | Active image | Candidate | Retained image | Active manifest |
+| --- | --- | --- | --- | --- |
+| prepared | source hash | candidate hash | absent | original raw hash |
+| old_retained | absent | candidate hash | source hash | original raw hash |
+| candidate_active | candidate hash | absent | source hash | original raw hash |
+| manifest_published | candidate hash | absent | source hash | derived generation/quota |
+
+Only publishing intent may resume all four states; verified requires prepared,
+and published requires the complete final inventory. Each non-prepared state
+also requires a valid retained original manifest. Other combinations fail closed.
+A partial retained-manifest or staging-file write is not automatically discarded
+or repaired: preserve the fence and investigate independently. Process-crash
+fixtures are not power-loss recovery tests or proof of arbitrary namespace
+quiescence. Even the final row remains fenced until DB/config and an operational
+rollback/finalizer have been verified separately.
 
 ## Durable quota intent — experimental library
 

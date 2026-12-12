@@ -460,3 +460,15 @@ never cleared; no DB/config updates, rollback, service start or production CLI.
 Local26quota tests pass (9publication). Hosted ext4 lab now kills child writers
 after each image rename and metadata replacement, then resumes/verifies both
 new and retained filesystems. Real CI result pending. No production changes.
+
+## 2026-12-12 — real fenced publication accepted
+
+CI48990428728 atcbc18c1:19/19success. Real ext4 fixture confirms fresh-process
+resume after old/candidate image renames and metadata replacement, idempotent
+publication, retained source/raw manifest and read-only new+retained filesystem
+verification. The final state remains fenced. Journal/shrink/oversized-content,
+backup roundtrip and reader shutdown fixtures remain green. No production changes.
+Local26quota tests include9publication cases and metadata-directory durability
+before published intent. Remaining gates: actual rollback protocol, complete
+versioned inventory, DB/config coherence, full operational quiescence/recovery
+and a verified finalizer. No CLI, service activation or fence removal added.

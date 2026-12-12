@@ -6,7 +6,8 @@
 - [x] Copy-only shrink1200→512MiB w hosted CI48988424910; originalSHA/readonlyrollback/oversizedrefusal.
 - [x] Root-only trwały journal intent, abrupt exit/reopen/partial-temp refusal; CI48989261712.
 - [x] Backup capture ponownie sprawdza fence pod writer lock; odtworzona regresja naprawiona.
-- [ ] Publikacja obrazów/metadanych/DB, recovery przerwanego przełączenia i finalizer, potem operacyjna migracja kont z weryfikacją oraz rollback.
+- [x] Fenced publikacja obrazu/manifestu i resume po rename; real ext4 CI48990428728, bez aktywacji konsumentów.
+- [ ] Rollback publikacji, DB/config coherence, pełny recovery/finalizer, potem operacyjna migracja kont z weryfikacją.
 - [ ] Pełny systemd/SELinux/AppArmor odbiór reader i niezależny backing-image audit przed produkcyjnym przełączeniem.
 - [ ] Runtime single-writer handoff, rzeczywiste leases HTTP/SFTP/terminal/background i recovery.
 - [ ] Pełny stos 200 static + 100 PHP, testy HDD/60min/soak oraz odtworzenie i offsite backup.
