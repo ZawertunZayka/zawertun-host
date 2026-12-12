@@ -1,3 +1,9 @@
+## 2026-12-12 — trusted reload accepted
+
+- CI48985673919 passed19/19; real ext4/bind fixture adopts projects/generations
+  through SIGHUP without reader restart and keeps prior isolation checks.
+- Production reader/runtime flags remain unchanged.
+
 ## Unreleased — bounded static index reload
 
 - Atomic trusted SIGHUP refresh for experimental shared account reads.

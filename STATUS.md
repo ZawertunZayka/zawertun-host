@@ -1,3 +1,13 @@
+## 2026-12-12 — trusted reload potwierdzony real CI
+
+8c73ece i CI48985673919:19/19success. Realny ext4/bind lab potwierdził
+SIGHUP adoption nowych projektów i generation bez zmianyPID; wrong-bind,
+foreign account, whole pool i migration fences nadal passed. Local32tests,
+fmt i Clippy passed. To eksperyment: publiczny frontend/backend pozostają
+w poprzednio zweryfikowanej wersji, Python reader i backend gate zachowane.
+Dalej wymagane automatyczne powiadomienia root storage, niezależny pool audit,
+production Runtime Manager/gateway oraz pełne300site/restore tests.
+
 ## 2026-12-12 — trusted reload shared index (przed real CI)
 
 Rust static reader ma atomowy refresh owner/generation index przez zaufany SIGHUP,

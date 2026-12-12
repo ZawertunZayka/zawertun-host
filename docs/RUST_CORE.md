@@ -329,3 +329,8 @@ new-project/generation adoption via SIGHUP in the same process, pending CI.
 This removes the reader restart requirement after a successful trusted reload.
 It does not wire automatic root-storage notifications, add independent loop image
 audit or remove the backend rust+account gate. Production remains Python.
+
+Trusted reload acceptance:8c73ece / CI48985673919 passed19/19jobs. Mounted lab
+reported trusted_reload=true and new_project_requires_restart=false, with
+unchanged PID and all prior wrong-bind/foreign-account/generation protections.
+No production reader/runtime activation or300site claim follows from this result.
