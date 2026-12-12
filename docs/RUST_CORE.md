@@ -334,3 +334,15 @@ Trusted reload acceptance:8c73ece / CI48985673919 passed19/19jobs. Mounted lab
 reported trusted_reload=true and new_project_requires_restart=false, with
 unchanged PID and all prior wrong-bind/foreign-account/generation protections.
 No production reader/runtime activation or300site claim follows from this result.
+
+## 2026-12-12 — automatic shared metadata notifications (experimental)
+
+Root-pinned account metadata now supports opt-in inotify refresh with
+`ZAWERTUN_STATIC_AUTO_RELOAD=1`. One owned loop coalesces events, retries bounded
+worker contention, and stops serving if the watch is lost. Malformed manifests
+cannot replace the verified index; fresh per-file fences remain mandatory.
+Default manual SIGHUP mode and production backend gate remain unchanged.
+Local static tests, fmt and strict Clippy checked; real mounted automatic
+adoption is added to the existing hosted CI lab and awaits its result.
+This does not establish 300-site capacity or activate the production reader.
+

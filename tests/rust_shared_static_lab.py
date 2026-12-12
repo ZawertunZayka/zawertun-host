@@ -34,7 +34,7 @@ def main():
  try:
   data=root/'data';data.mkdir(mode=0o700);(data/'images').mkdir(mode=0o700)
   engine=SharedAccountStorage(data,global_limit_mib=256,free_reserve_mib=1,max_quota_mib=64)
-  owner=str(uuid.uuid4());projects=[str(uuid.uuid4()) for _ in range(3)]
+  owner=str(uuid.uuid4());projects=[str(uuid.uuid4()) for _ in range(4)]
   generation=engine.allocate_account(owner,64)
   for index,project in enumerate(projects[:2]):
    engine.attach_project(owner,project,1000,generation=generation)
@@ -44,7 +44,7 @@ def main():
   engine.attach_project(other_owner,other_project,1000,generation=other_generation)
   other_file=data/'projects'/other_project/'index.html';other_file.write_text('other-account');os.chown(other_file,1000,1000)
   socket_path=root/'static.sock';log=(root/'server.private.log').open('w')
-  environment={**os.environ,'ZAWERTUN_EXPERIMENTAL_STATIC':'1','ZAWERTUN_STATIC_STORAGE_MODE':'account'}
+  environment={**os.environ,'ZAWERTUN_EXPERIMENTAL_STATIC':'1','ZAWERTUN_STATIC_STORAGE_MODE':'account','ZAWERTUN_STATIC_AUTO_RELOAD':'0'}
   environment.pop('ZAWERTUN_STATIC_ALLOW_UNMOUNTED',None)
   def start():
    nonlocal process
@@ -64,8 +64,9 @@ def main():
   def check(index,status=200):
    response,body,_=request(socket_path,f'/public/{projects[index]}/');assert response==status
    if status==200:assert body==('project-'+str(index)).encode()
-  def reload_until(index):
-   original_pid=process.pid;process.send_signal(signal.SIGHUP)
+  def reload_until(index,notify=True):
+   original_pid=process.pid
+   if notify:process.send_signal(signal.SIGHUP)
    deadline=time.monotonic()+10
    while time.monotonic()<deadline:
     assert process.poll() is None and process.pid==original_pid
@@ -101,7 +102,21 @@ def main():
   file=data/'projects'/projects[2]/'index.html';file.write_text('project-2');os.chown(file,1000,1000)
   check(2,404);reload_until(2);check(0);check(1)
   (data/'.account-migration.pending').write_text('pending');check(0,404)
-  print('rust_shared_static_binding=true wrong_sibling_denied=true whole_pool_denied=true fresh_state=true generation_fenced=true trusted_reload=true new_project_requires_restart=false production_ready=false')
+  (data/'.account-migration.pending').unlink()
+  stop();environment['ZAWERTUN_STATIC_AUTO_RELOAD']='1';start()
+  auto_pid=process.pid
+  engine.attach_project(owner,projects[3],1000,generation=metadata['generation'])
+  file=data/'projects'/projects[3]/'index.html';file.write_text('project-3');os.chown(file,1000,1000)
+  reload_until(3,notify=False)
+  metadata=engine.read(owner);metadata['projects'][projects[3]]['state']='deleting';engine.save(metadata);check(3,404)
+  # The old index must remain safe while invalid metadata prevents publication.
+  manifest=data/'account-meta'/(owner+'.json');valid=manifest.read_bytes();manifest.write_bytes(b'{')
+  time.sleep(.15);assert process.poll() is None
+  check(3,404);assert request(socket_path,f'/public/{other_project}/')[0]==200
+  manifest.write_bytes(valid)
+  metadata['projects'][projects[3]]['state']='ready';metadata['generation']=str(uuid.uuid4());engine.save(metadata)
+  reload_until(3,notify=False);check(0);assert process.pid==auto_pid
+  print('automatic_reload=true rust_shared_static_binding=true wrong_sibling_denied=true whole_pool_denied=true fresh_state=true generation_fenced=true trusted_reload=true new_project_requires_restart=false production_ready=false')
  finally:
   if process is not None:
    process.send_signal(signal.SIGINT)

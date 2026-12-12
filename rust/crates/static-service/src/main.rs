@@ -60,6 +60,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if mode != "project" && mode != "account" {
         return Err("invalid ZAWERTUN_STATIC_STORAGE_MODE".into());
     }
+    let auto_reload = match env::var("ZAWERTUN_STATIC_AUTO_RELOAD").as_deref() {
+        Err(env::VarError::NotPresent) | Ok("0") => false,
+        Ok("1") if mode == "account" => true,
+        _ => return Err("invalid ZAWERTUN_STATIC_AUTO_RELOAD (requires account mode)".into()),
+    };
     let root = if mode == "account" {
         if env::var_os("ZAWERTUN_STATIC_ALLOW_UNMOUNTED").is_some() {
             return Err("account mode cannot bypass mount validation".into());
@@ -77,27 +82,61 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
     let mut reload_signal = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
+    // Arm before the forced refresh, so no mutation can fall between scan and watch.
+    let mut watcher = if auto_reload {
+        Some(root.watch_shared_accounts()?)
+    } else {
+        None
+    };
+    if auto_reload {
+        root.reload_shared_accounts().await?;
+    }
     let listener = UnixListener::bind(&socket)?; // refuses to replace an existing socket or file
     std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))?;
     let original = std::fs::symlink_metadata(&socket)?;
     let reload_root = root.clone();
     let (reload_shutdown, mut stop_reload) = tokio::sync::watch::channel(false);
-    // One owned loop coalesces OS signals; no public request can cause a scan.
+    let (control_alive, control_ended) = tokio::sync::oneshot::channel::<()>();
+    // One owned loop coalesces signals and metadata notifications; no public scan API.
     let reload_task = tokio::spawn(async move {
+        let _alive = control_alive;
+        let mut pending = None;
         loop {
             tokio::select! {
-                biased;
                 _ = stop_reload.changed() => break,
                 signal = reload_signal.recv() => {
-                    if signal.is_none() { break; }
-                    if mode != "account" { continue; }
+                    if signal.is_none() { return Err(std::io::Error::other("reload signal ended")); }
+                    if mode == "account" { pending = Some(tokio::time::Instant::now()); }
+                }
+                event = async {
+                    match &mut watcher {
+                        Some(watcher) => watcher.changed().await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    event?; // A lost watch stops the server rather than silently serving stale routes.
+                    pending.get_or_insert(tokio::time::Instant::now() + std::time::Duration::from_millis(50));
+                }
+                _ = async {
+                    match pending {
+                        Some(deadline) => tokio::time::sleep_until(deadline).await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    pending = None;
                     match reload_root.reload_shared_accounts().await {
                         Ok(projects) => tracing::info!(projects, "shared static index reloaded"),
-                        Err(error) => tracing::warn!(kind=?error.kind(), "shared static reload refused"),
+                        Err(error) => {
+                            if error.kind() == std::io::ErrorKind::WouldBlock {
+                                pending = Some(tokio::time::Instant::now() + std::time::Duration::from_secs(1));
+                            }
+                            tracing::warn!(kind=?error.kind(), "shared static reload refused");
+                        }
                     }
                 }
             }
         }
+        Ok::<(), std::io::Error>(())
     });
     tracing::info!("experimental static server started");
     let result = serve_bounded_with_keepalive(
@@ -107,7 +146,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::time::Duration::from_secs(15),
         keep_alive,
         async {
-            let _ = tokio::signal::ctrl_c().await;
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {},
+                _ = control_ended => {},
+            }
         },
     )
     .await;
@@ -120,6 +162,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     result?;
-    reload_result?;
+    reload_result??;
     Ok(())
 }

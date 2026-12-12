@@ -3,6 +3,8 @@
 pub mod listener;
 mod representation;
 mod shared_binding;
+mod watcher;
+pub use watcher::MetadataWatcher;
 
 use axum::{
     body::Body,
@@ -116,13 +118,23 @@ impl StaticRoot {
         Self::from_shared_accounts(shared_binding::open_projects_path(path)?, limits)
     }
 
-    /// Root-only experimental account mode. Unknown projects require reader
-    /// restart; every admitted project still receives fresh binding validation.
+    /// Root-only experimental account mode. Unknown projects require a trusted
+    /// index refresh; every admitted project still receives fresh binding validation.
     pub fn from_shared_accounts(directory: File, limits: ReaderLimits) -> io::Result<Self> {
         let bindings = shared_binding::SharedBindings::new(&directory)?;
         let mut root = Self::with_limits(directory, true, limits)?;
         root.6 = Some(Arc::new(bindings));
         Ok(root)
+    }
+
+    /// Arm notifications on the already validated, pinned metadata directory.
+    pub fn watch_shared_accounts(&self) -> io::Result<MetadataWatcher> {
+        self.6
+            .as_ref()
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::Unsupported, "reader is not in account mode")
+            })?
+            .watch()
     }
 
     /// Trusted reload only; public cache misses never trigger fleet scans.

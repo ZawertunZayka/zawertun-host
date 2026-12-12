@@ -170,6 +170,10 @@ pub(crate) struct SharedBindings {
     authority: u32,
 }
 impl SharedBindings {
+    pub(crate) fn watch(&self) -> io::Result<crate::MetadataWatcher> {
+        self.no_migration()?;
+        crate::MetadataWatcher::new(self.metadata.try_clone()?)
+    }
     pub(crate) fn new(projects: &File) -> io::Result<Self> {
         if unsafe { libc::geteuid() } != 0 {
             return Err(denied());
