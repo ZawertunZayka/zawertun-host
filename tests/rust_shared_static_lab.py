@@ -64,6 +64,16 @@ def main():
   def check(index,status=200):
    response,body,_=request(socket_path,f'/public/{projects[index]}/');assert response==status
    if status==200:assert body==('project-'+str(index)).encode()
+  def reload_until(index):
+   original_pid=process.pid;process.send_signal(signal.SIGHUP)
+   deadline=time.monotonic()+10
+   while time.monotonic()<deadline:
+    assert process.poll() is None and process.pid==original_pid
+    status,body,_=request(socket_path,f'/public/{projects[index]}/')
+    if status==200:
+     assert body==('project-'+str(index)).encode();return
+    assert status==404;time.sleep(.05)
+   raise RuntimeError('Trusted reader reload did not adopt ready metadata')
   def bind(source,target):
    command('mount','--bind',str(source),str(target));command('mount','-o','remount,bind,nodev,nosuid,noexec,noatime',str(target))
   alternate=root/'symlink-data';alternate.symlink_to(data,target_is_directory=True)
@@ -86,12 +96,12 @@ def main():
   # Fresh generation cannot reuse the startup authorization index.
   metadata['generation']=str(uuid.uuid4());engine.save(metadata);check(0,404);check(1,404)
   assert request(socket_path,f'/public/{other_project}/')[0]==200
-  stop();start();check(0);check(1)
+  reload_until(0);check(1)
   engine.attach_project(owner,projects[2],1000,generation=metadata['generation'])
   file=data/'projects'/projects[2]/'index.html';file.write_text('project-2');os.chown(file,1000,1000)
-  check(2,404);stop();start();check(2)
+  check(2,404);reload_until(2);check(0);check(1)
   (data/'.account-migration.pending').write_text('pending');check(0,404)
-  print('rust_shared_static_binding=true wrong_sibling_denied=true whole_pool_denied=true fresh_state=true generation_fenced=true new_project_requires_restart=true production_ready=false')
+  print('rust_shared_static_binding=true wrong_sibling_denied=true whole_pool_denied=true fresh_state=true generation_fenced=true trusted_reload=true new_project_requires_restart=false production_ready=false')
  finally:
   if process is not None:
    process.send_signal(signal.SIGINT)

@@ -1,3 +1,10 @@
+## Unreleased — bounded static index reload
+
+- Atomic trusted SIGHUP refresh for experimental shared account reads.
+- Preserve verified index on refresh errors; enforce global metadata bounds.
+- Fix repeated directory enumeration sharing a dupFD cursor.
+- Keep production gate and fresh per-file binding checks.
+
 ## 2026-12-12 — deployed and verified
 
 - Graphite/blue panel and capacity overview deployed; two existing sites retained.

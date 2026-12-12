@@ -1,3 +1,14 @@
+## 2026-12-12 — trusted reload shared index (przed real CI)
+
+Rust static reader ma atomowy refresh owner/generation index przez zaufany SIGHUP,
+bez restartu i bez skanowania po publicznych cache misses. Błędne metadane nie
+zastępują poprzedniego indeksu, a fresh-state/inode validation nadal obowiązuje.
+Naprawiono readdir cursor współdzielony przez dupFD; regresja najpierw odtworzona.
+Dodano globalny bound10000bindings i serializację reload. Local32tests, fmt,
+Clippy all-targets oraz Pythoncompile passed. Real mounted lab ma dowieść
+adoption/generation reload w tym samym PID. Production Python/gate bez zmian.
+Automatyczne powiadomienia storage i niezależny pool audit nadal niegotowe.
+
 ## 2026-12-12 — odbiór końcowy bieżącego etapu
 
 Frontend followup5b23b99 wdrożony Caddy-only po CI48983826083:19/19success;

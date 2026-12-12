@@ -9,6 +9,7 @@ Type=simple
 User=root
 ExecStartPre=/usr/bin/python3 /opt/zawertun-host/scripts/prepare-rust-static-socket.py
 ExecStart=/opt/zawertun-host/bin/zawertun-static-service /opt/zawertun-host/data/projects /run/zawertun-static/static.sock
+ExecReload=/bin/kill -HUP $MAINPID
 Environment=ZAWERTUN_EXPERIMENTAL_STATIC=1
 RuntimeDirectory=zawertun-static
 RuntimeDirectoryMode=0700

@@ -306,3 +306,26 @@ Real acceptance result: CI48983826083 for5b23b99 passed19/19jobs, including
 `rust_shared_static_binding=true`, wrong sibling/whole pool refusal, fresh state
 and generation fences. New project restart restriction and production_ready=false
 were preserved. Root lab remains separate from real-user production traffic.
+
+## Trusted index reload — 2026-12-12
+
+The standalone experimental account reader accepts SIGHUP from the trusted OS
+operator. The experimental unit supplies ExecReload; no public HTTP control API
+or scan-on-miss exists. One owned signal task calls bounded blocking refresh,
+using existing queue/worker permits. Busy overload returns a refusal; the operator
+must retry. Shutdown joins the owned task.
+
+Refresh serializes scans, validates a complete bounded replacement before swapping
+the index and keeps the previous index after an error. Individual file opens
+still validate fresh metadata before/after open, so a retained index cannot
+authorize deleting/missing/corrupt bindings. Total bindings, including pending,
+are capped10000. No filesystem mutation or root-service restart is performed.
+
+A red regression exposed the dupFD shared readdir cursor: the second scan was
+empty. Independent directory open descriptions now support repeated scans.
+Local32static-package tests plus fmt/Clippy passed; the real lab now expects
+new-project/generation adoption via SIGHUP in the same process, pending CI.
+
+This removes the reader restart requirement after a successful trusted reload.
+It does not wire automatic root-storage notifications, add independent loop image
+audit or remove the backend rust+account gate. Production remains Python.

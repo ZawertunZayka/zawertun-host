@@ -125,6 +125,29 @@ impl StaticRoot {
         Ok(root)
     }
 
+    /// Trusted reload only; public cache misses never trigger fleet scans.
+    /// A scan shares bounded reader slots and retains them after cancellation.
+    pub async fn reload_shared_accounts(&self) -> io::Result<usize> {
+        let bindings = self.6.clone().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::Unsupported, "reader is not in account mode")
+        })?;
+        let queued = self
+            .3
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| io::Error::new(io::ErrorKind::WouldBlock, "reader queue is full"))?;
+        let worker = tokio::time::timeout(self.4, self.1.clone().acquire_owned())
+            .await
+            .map_err(|_| io::Error::new(io::ErrorKind::WouldBlock, "reader workers are busy"))?
+            .map_err(|_| io::Error::other("reader workers unavailable"))?;
+        tokio::task::spawn_blocking(move || {
+            let _slots = (queued, worker);
+            bindings.refresh()
+        })
+        .await
+        .map_err(|_| io::Error::other("reader reload task failed"))?
+    }
+
     /// Require every project directory to be a distinct mounted ext4 image.
     pub fn from_mounted_directory(directory: File) -> io::Result<Self> {
         Self::with_limits(directory, true, ReaderLimits::default())

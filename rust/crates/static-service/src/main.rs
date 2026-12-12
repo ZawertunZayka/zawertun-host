@@ -76,9 +76,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             _ => return Err("invalid ZAWERTUN_STATIC_ALLOW_UNMOUNTED".into()),
         }
     };
+    let mut reload_signal = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
     let listener = UnixListener::bind(&socket)?; // refuses to replace an existing socket or file
     std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))?;
     let original = std::fs::symlink_metadata(&socket)?;
+    let reload_root = root.clone();
+    let (reload_shutdown, mut stop_reload) = tokio::sync::watch::channel(false);
+    // One owned loop coalesces OS signals; no public request can cause a scan.
+    let reload_task = tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                biased;
+                _ = stop_reload.changed() => break,
+                signal = reload_signal.recv() => {
+                    if signal.is_none() { break; }
+                    if mode != "account" { continue; }
+                    match reload_root.reload_shared_accounts().await {
+                        Ok(projects) => tracing::info!(projects, "shared static index reloaded"),
+                        Err(error) => tracing::warn!(kind=?error.kind(), "shared static reload refused"),
+                    }
+                }
+            }
+        }
+    });
     tracing::info!("experimental static server started");
     let result = serve_bounded_with_keepalive(
         listener,
@@ -91,6 +111,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
     )
     .await;
+    let _ = reload_shutdown.send(true);
+    let reload_result = reload_task.await;
     if let Ok(now) = std::fs::symlink_metadata(&socket) {
         if now.file_type().is_socket() && now.dev() == original.dev() && now.ino() == original.ino()
         {
@@ -98,5 +120,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     result?;
+    reload_result?;
     Ok(())
 }

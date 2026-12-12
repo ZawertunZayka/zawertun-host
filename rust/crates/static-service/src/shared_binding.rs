@@ -1,5 +1,5 @@
-//! Experimental shared-pool attestation. The startup index never authorizes a
-//! read: fresh root metadata and source inode identity are checked on each open.
+//! Experimental shared-pool attestation. Trusted refresh replaces the bounded
+//! index atomically; fresh root metadata/source identity authorize every open.
 use serde::{
     de::{self, MapAccess, Visitor},
     Deserialize, Deserializer,
@@ -11,14 +11,16 @@ use std::{
     fs::File,
     io::{self, Read},
     os::{
-        fd::{AsRawFd, FromRawFd},
+        fd::{AsRawFd, FromRawFd, IntoRawFd},
         unix::fs::MetadataExt,
     },
+    sync::{Mutex, RwLock, TryLockError},
 };
 use uuid::Uuid;
 
 const MAX_MANIFEST: u64 = 65536;
 const MAX_ACCOUNTS: usize = 10000;
+const MAX_PROJECTS: usize = 10000;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Manifest {
@@ -89,10 +91,8 @@ fn same(left: &File, right: &File) -> io::Result<bool> {
     Ok(a.dev() == b.dev() && a.ino() == b.ino())
 }
 fn entries(directory: &File) -> io::Result<Vec<String>> {
-    let fd = unsafe { libc::fcntl(directory.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
-    }
+    // dup/fcntl shares the directory offset; a fresh open description does not.
+    let fd = open_at(directory, ".", true)?.into_raw_fd();
     let stream = unsafe { libc::fdopendir(fd) };
     if stream.is_null() {
         unsafe { libc::close(fd) };
@@ -165,7 +165,8 @@ pub(crate) struct SharedBindings {
     base: File,
     metadata: File,
     accounts: File,
-    owners: HashMap<String, (String, String)>,
+    owners: RwLock<HashMap<String, (String, String)>>,
+    refresh_lock: Mutex<()>,
     authority: u32,
 }
 impl SharedBindings {
@@ -187,36 +188,55 @@ impl SharedBindings {
         protected(&metadata, authority)?;
         let accounts = open_at(&base, "accounts", true)?;
         protected(&accounts, authority)?;
-        let mut result = Self {
+        let result = Self {
             base,
             metadata,
             accounts,
-            owners: HashMap::new(),
+            owners: RwLock::new(HashMap::new()),
+            refresh_lock: Mutex::new(()),
             authority,
         };
-        result.no_migration()?;
+        result.refresh()?;
+        Ok(result)
+    }
+    /// Trusted explicit refresh only. Validate a bounded complete replacement
+    /// before publishing it; requests never initiate directory scans on misses.
+    pub(crate) fn refresh(&self) -> io::Result<usize> {
+        let _scan = match self.refresh_lock.try_lock() {
+            Ok(guard) => guard,
+            Err(TryLockError::WouldBlock) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::WouldBlock,
+                    "shared binding refresh busy",
+                ))
+            }
+            Err(TryLockError::Poisoned(_)) => return Err(denied()),
+        };
+        self.no_migration()?;
+        let mut next = HashMap::new();
         let mut seen = HashSet::new();
-        for name in entries(&result.metadata)? {
+        for name in entries(&self.metadata)? {
             let owner = name
                 .strip_suffix(".json")
                 .filter(|id| identity(id))
                 .ok_or_else(denied)?;
-            let manifest = result.read(owner)?;
+            let manifest = self.read(owner)?;
             if manifest.state != "ready" {
                 continue;
             }
             for (project, binding) in manifest.projects {
-                if !seen.insert(project.clone()) {
+                if seen.len() >= MAX_PROJECTS || !seen.insert(project.clone()) {
                     return Err(denied());
                 }
                 if binding.state == "ready" {
-                    result
-                        .owners
-                        .insert(project, (owner.to_owned(), manifest.generation.clone()));
+                    next.insert(project, (owner.to_owned(), manifest.generation.clone()));
                 }
             }
         }
-        Ok(result)
+        self.no_migration()?;
+        let count = next.len();
+        *self.owners.write().map_err(|_| denied())? = next;
+        Ok(count)
     }
     fn no_migration(&self) -> io::Result<()> {
         protected(&self.base, self.authority)?;
@@ -291,17 +311,23 @@ impl SharedBindings {
     }
     pub(crate) fn attest(&self, project: &str, target: &File) -> io::Result<()> {
         self.no_migration()?;
-        let (owner, generation) = self.owners.get(project).ok_or_else(denied)?;
-        let manifest = self.read(owner)?;
+        let (owner, generation) = self
+            .owners
+            .read()
+            .map_err(|_| denied())?
+            .get(project)
+            .cloned()
+            .ok_or_else(denied)?;
+        let manifest = self.read(&owner)?;
         let binding = manifest
             .projects
             .get(project)
             .filter(|b| b.state == "ready")
             .ok_or_else(denied)?;
-        if manifest.state != "ready" || manifest.generation != *generation {
+        if manifest.state != "ready" || manifest.generation != generation {
             return Err(denied());
         }
-        let pool = open_at(&self.accounts, owner, true)?;
+        let pool = open_at(&self.accounts, &owner, true)?;
         protected(&pool, self.authority)?;
         let source = open_at(&pool, project, true)?;
         let metadata = source.metadata()?;
@@ -344,6 +370,183 @@ mod tests {
         let source = File::open(temp.path().join("accounts").join(OWNER).join(PROJECT)).unwrap();
         (temp, bindings, source)
     }
+    #[test]
+    fn repeated_directory_enumeration_has_an_independent_cursor() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(temp.path().join("one.json"), b"{}").unwrap();
+        let directory = File::open(temp.path()).unwrap();
+        assert_eq!(entries(&directory).unwrap(), vec!["one.json"]);
+        assert_eq!(entries(&directory).unwrap(), vec!["one.json"]);
+    }
+
+    fn save(temp: &tempfile::TempDir, owner: &str, value: &serde_json::Value) {
+        let path = temp
+            .path()
+            .join("account-meta")
+            .join(format!("{owner}.json"));
+        fs::write(&path, serde_json::to_vec(value).unwrap()).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    fn value(temp: &tempfile::TempDir) -> serde_json::Value {
+        serde_json::from_slice(
+            &fs::read(
+                temp.path()
+                    .join("account-meta")
+                    .join(format!("{OWNER}.json")),
+            )
+            .unwrap(),
+        )
+        .unwrap()
+    }
+    #[test]
+    fn explicit_refresh_adopts_new_ready_projects_and_generation() {
+        let (temp, bindings, original) = fixture();
+        let source_path = temp.path().join("accounts").join(OWNER).join(OTHER);
+        fs::create_dir(&source_path).unwrap();
+        let source = File::open(source_path).unwrap();
+        let mut metadata = value(&temp);
+        metadata["projects"][OTHER] = serde_json::json!({"uid":1000,"state":"ready"});
+        save(&temp, OWNER, &metadata);
+        assert!(bindings.attest(OTHER, &source).is_err());
+        assert_eq!(bindings.refresh().unwrap(), 2);
+        assert!(bindings.owners.read().unwrap().contains_key(OTHER));
+        if unsafe { libc::geteuid() } == 1000 {
+            bindings.attest(OTHER, &source).unwrap();
+        }
+        let generation = Uuid::from_u128(42).to_string();
+        metadata["generation"] = generation.clone().into();
+        save(&temp, OWNER, &metadata);
+        assert!(bindings.attest(PROJECT, &original).is_err());
+        assert_eq!(bindings.owners.read().unwrap()[PROJECT].1, OTHER);
+        assert_eq!(bindings.refresh().unwrap(), 2);
+        assert_eq!(bindings.owners.read().unwrap()[PROJECT].1, generation);
+        if unsafe { libc::geteuid() } == 1000 {
+            bindings.attest(PROJECT, &original).unwrap();
+        }
+    }
+    #[test]
+    fn invalid_refresh_retains_old_index_but_fresh_state_still_denies_unready_project() {
+        let (temp, bindings, source) = fixture();
+        let owner = Uuid::from_u128(80).to_string();
+        let project = Uuid::from_u128(81).to_string();
+        let pool = temp.path().join("accounts").join(&owner);
+        fs::create_dir(&pool).unwrap();
+        fs::create_dir(pool.join(&project)).unwrap();
+        let other_source = File::open(pool.join(&project)).unwrap();
+        let mut other = value(&temp);
+        other["owner"] = owner.clone().into();
+        other["projects"] = serde_json::json!({project.clone():{"uid":1000,"state":"ready"}});
+        save(&temp, &owner, &other);
+        assert_eq!(bindings.refresh().unwrap(), 2);
+        let before = bindings.owners.read().unwrap().clone();
+        let mut unready = value(&temp);
+        unready["projects"][PROJECT]["state"] = "deleting".into();
+        save(&temp, OWNER, &unready);
+        let broken = Uuid::from_u128(82).to_string();
+        save(&temp, &broken, &serde_json::json!({"invalid":true}));
+        assert!(bindings.refresh().is_err());
+        assert_eq!(*bindings.owners.read().unwrap(), before);
+        assert!(bindings.attest(PROJECT, &source).is_err());
+        if unsafe { libc::geteuid() } == 1000 {
+            bindings.attest(&project, &other_source).unwrap();
+        }
+        fs::remove_file(
+            temp.path()
+                .join("account-meta")
+                .join(format!("{broken}.json")),
+        )
+        .unwrap();
+        assert_eq!(bindings.refresh().unwrap(), 1);
+        assert!(!bindings.owners.read().unwrap().contains_key(PROJECT));
+    }
+    #[test]
+    fn concurrent_refresh_is_rejected_without_holding_the_index_write_lock() {
+        let (_temp, bindings, _source) = fixture();
+        let _scan = bindings.refresh_lock.lock().unwrap();
+        assert_eq!(
+            bindings.refresh().unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        assert!(bindings.owners.try_read().unwrap().contains_key(PROJECT));
+    }
+    #[test]
+    fn total_binding_limit_includes_pending_entries_and_publication_is_atomic() {
+        let (temp, bindings, _source) = fixture();
+        let mut final_owner = String::new();
+        let mut final_project = String::new();
+        for account in 0..100u128 {
+            let owner = Uuid::from_u128(1000 + account).to_string();
+            let mut projects = serde_json::Map::new();
+            for index in 0..100u128 {
+                let project = Uuid::from_u128(100000 + account * 100 + index).to_string();
+                let state = if account == 99 && index == 99 {
+                    final_project = project.clone();
+                    "pending"
+                } else {
+                    "ready"
+                };
+                projects.insert(project, serde_json::json!({"uid":1000,"state":state}));
+            }
+            save(
+                &temp,
+                &owner,
+                &serde_json::json!({"owner":owner,"generation":OTHER,"quota_mib":1200,"state":"ready","projects":projects}),
+            );
+            final_owner = owner;
+        }
+        assert!(bindings.refresh().is_err());
+        assert_eq!(bindings.owners.read().unwrap().len(), 1);
+        let path = temp
+            .path()
+            .join("account-meta")
+            .join(format!("{final_owner}.json"));
+        let mut final_manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        final_manifest["projects"]
+            .as_object_mut()
+            .unwrap()
+            .remove(&final_project);
+        save(&temp, &final_owner, &final_manifest);
+        assert_eq!(bindings.refresh().unwrap(), MAX_PROJECTS);
+        assert_eq!(bindings.owners.read().unwrap().len(), MAX_PROJECTS);
+    }
+
+    #[tokio::test]
+    async fn trusted_reload_obeys_reader_queue_and_worker_limits() {
+        let (temp, bindings, _source) = fixture();
+        let mut root = crate::StaticRoot::with_limits(
+            File::open(temp.path().join("projects")).unwrap(),
+            false,
+            crate::ReaderLimits {
+                workers: 1,
+                queued: 0,
+                queue_timeout: std::time::Duration::from_millis(50),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            root.reload_shared_accounts().await.unwrap_err().kind(),
+            io::ErrorKind::Unsupported
+        );
+        root.6 = Some(std::sync::Arc::new(bindings));
+        let queued = root.3.clone().acquire_owned().await.unwrap();
+        assert_eq!(
+            root.reload_shared_accounts().await.unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        drop(queued);
+        let worker = root.1.clone().acquire_owned().await.unwrap();
+        assert_eq!(
+            root.reload_shared_accounts().await.unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        assert_eq!(root.3.available_permits(), 1);
+        drop(worker);
+        assert_eq!(root.reload_shared_accounts().await.unwrap(), 1);
+        assert_eq!(root.1.available_permits(), 1);
+        assert_eq!(root.3.available_permits(), 1);
+    }
+
     #[test]
     fn fresh_state_and_inode_prevent_stale_or_wrong_leaf_admission() {
         let (temp, bindings, source) = fixture();
