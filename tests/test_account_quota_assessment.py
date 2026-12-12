@@ -95,6 +95,15 @@ class QuotaAssessmentTest(unittest.TestCase):
             path.chmod(0o600)
             with READ_LOCK(path):
                 self.assertEqual(path.read_bytes(), b'')
+                with self.assertRaises(BlockingIOError):
+                    with READ_LOCK(path):
+                        self.fail('competing assessment accepted')
+            alias = self.base / 'hardlink'
+            os.link(path, alias)
+            with self.assertRaises(PoolRecoveryRequired):
+                with READ_LOCK(path):
+                    self.fail('hardlinked lock accepted')
+            alias.unlink()
             link = self.base / 'link'
             link.symlink_to(path)
             with self.assertRaises(OSError):
