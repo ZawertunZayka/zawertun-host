@@ -10,7 +10,7 @@ Po przygotowaniu kontrolowanego okna maintenance operator może wykonać:
 
 ```bash
 python3 scripts/assess_account_quota.py \
-  --base /opt/zawertun-host/data --owner <UUID_KONTA> \
+  --base /opt/zawertun-host/data --owner 'UUID_KONTA' \
   --target-mib 512 --host-reserve-mib 5120 --offline-maintenance-approved
 ```
 

@@ -1,3 +1,16 @@
+## 2026-12-12 — CI quota/default and watcher acceptance
+
+CI48987822573 for1c9b7c7 completed19/19success. Real shared ext4 lab confirms
+1GiB+10MiB unequal usage, kernel ENOSPC, separate-account writes and remount;
+legacy migration rollback and shared backup roundtrip also pass. Reader lab
+confirms automatic/SIGHUP reload, generation fences, SIGTERM and controlled
+error/socket cleanup on watch loss. Backup marker explicitly retains
+full_stack_restore=false and reader production_ready=false. Six assessment
+unit tests pass locally, including subsequent competing/hardlinked lock checks.
+No existing pool was shrunk and no production services/configuration changed.
+Next storage gate is copy-only shrink experiment plus durable publication and
+verified rollback, not metadata editing or live image truncation.
+
 ## 2026-12-12 — quota assessment and CI regression
 
 Added a read-only offline assessment CLI for existing account pools: protected
