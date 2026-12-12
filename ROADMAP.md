@@ -4,7 +4,9 @@
 - [x] Automatyczne root metadata notifications i SIGTERM dla eksperymentalnego Rust reader; produkcyjny gate bez zmian.
 - [x] Read-only offline preflight istniejących pul; sześć testów odmowy/bezpieczeństwa.
 - [x] Copy-only shrink1200→512MiB w hosted CI48988424910; originalSHA/readonlyrollback/oversizedrefusal.
-- [ ] Trwały journal/publikacja i recovery przerwanej migracji, potem operacyjna migracja kont z weryfikacją oraz rollback.
+- [x] Root-only trwały journal intent, abrupt exit/reopen/partial-temp refusal; CI48989261712.
+- [x] Backup capture ponownie sprawdza fence pod writer lock; odtworzona regresja naprawiona.
+- [ ] Publikacja obrazów/metadanych/DB, recovery przerwanego przełączenia i finalizer, potem operacyjna migracja kont z weryfikacją oraz rollback.
 - [ ] Pełny systemd/SELinux/AppArmor odbiór reader i niezależny backing-image audit przed produkcyjnym przełączeniem.
 - [ ] Runtime single-writer handoff, rzeczywiste leases HTTP/SFTP/terminal/background i recovery.
 - [ ] Pełny stos 200 static + 100 PHP, testy HDD/60min/soak oraz odtworzenie i offsite backup.

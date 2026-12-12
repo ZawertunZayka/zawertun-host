@@ -28,7 +28,8 @@ backup shell service stop/resume actions against a future migrator.
 
 The hosted ext4 lab now creates intent in a process that exits abruptly,
 reopens it in another process, verifies candidate-state persistence, and requires
-partial replacement inspection to fail while retaining the fence. CI pending.
+partial replacement inspection to fail while retaining the fence. CI48989261712
+at81b8f4f passed19/19. See `test-results/quota-journal-2026-12-12.md`.
 Local11journal unit tests plus1capture-race and3geometry tests passed.
 
 ## Copy-only shrink lab — CI experiment

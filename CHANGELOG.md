@@ -1,3 +1,16 @@
+## 2026-12-12 — durable intent accepted in real CI
+
+CI48989261712 at81b8f4f:19/19success. Hosted real ext4 lab confirms abrupt
+journal-writer exit retains the fence, verified intent reopens in a new process,
+and partial replacement refuses inspection without deleting pending/temporary.
+Copy shrink/readonly rollback/source SHA and oversized600MiB content preservation
+pass. Existing backup roundtrip and reader shutdown checks remain green.
+Backup capture race regression was reproduced before fix; capture now rechecks
+fence under writer lock. No production changes. This proves intent durability
+within process/crash fixture scope, not power-loss recovery or image publication.
+Next gates: versioned full metadata inventory, actual image/config/DB publication,
+interrupted-state recovery, trusted quiescence/global backup lock and finalizer.
+
 ## 2026-12-12 — durable quota intent and backup fence (CI pending)
 
 Added root-only account-quota-copy-v1 journal using existing service/writer
