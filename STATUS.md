@@ -1,3 +1,14 @@
+## 2026-12-12 — real copy shrink accepted
+
+CI48988424910 at20dd9b2:19/19success. Disposable real ext4 lab confirms1200→512MiB
+copy shrink, two project UIDs, content/attributes/hardlinks, unchanged original
+SHA256, read-only rollback and oversized refusal. Inode numbers are explicitly
+not guaranteed. Existing shared ENOSPC/remount, legacy migration rollback,
+backup roundtrip and lost-watch shutdown tests remain green. This is not a
+production migrator or full-stack restore/300-site benchmark. No live images,
+services, configuration, DNS or secrets changed. Next: durable publication
+journal, interrupted-state recovery and operational migration/rollback acceptance.
+
 ## 2026-12-12 — copy-only ext4 shrink experiment (CI pending)
 
 Added hosted-only disposable lab for original1200MiB → verified512MiB copy.

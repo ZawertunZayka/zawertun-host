@@ -13,7 +13,9 @@ Minimum-size estimates are not proof, and an undo file is not crash recovery.
 The original image SHA256 must remain unchanged after read-only/no-replay checks.
 Project UUID paths are preserved; individual inode numbers are not guaranteed.
 
-Three local geometry parser tests pass. Real mounted lab results are pending.
+Three local geometry parser tests pass. Real mounted lab CI48988424910 at20dd9b2
+passed19/19, including shrink, retained-source hash, read-only rollback and
+oversized refusal. Report: `test-results/account-pool-shrink-2026-12-12.md`.
 This adds no production resize command, commit/publication protocol or automatic
 quota change. Existing1200MiB accounts remain untouched.
 

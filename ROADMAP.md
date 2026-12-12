@@ -2,7 +2,9 @@
 
 - [x] Nowe defaults: 512 MiB na konto i 160 GiB globalnego budżetu; jawna konfiguracja istniejących instalacji zachowana.
 - [x] Automatyczne root metadata notifications i SIGTERM dla eksperymentalnego Rust reader; produkcyjny gate bez zmian.
-- [ ] Offline preflight oraz osobno bezpieczna migracja istniejących pul 1200→512 MiB z kopią, weryfikacją i rollback.
+- [x] Read-only offline preflight istniejących pul; sześć testów odmowy/bezpieczeństwa.
+- [x] Copy-only shrink1200→512MiB w hosted CI48988424910; originalSHA/readonlyrollback/oversizedrefusal.
+- [ ] Trwały journal/publikacja i recovery przerwanej migracji, potem operacyjna migracja kont z weryfikacją oraz rollback.
 - [ ] Pełny systemd/SELinux/AppArmor odbiór reader i niezależny backing-image audit przed produkcyjnym przełączeniem.
 - [ ] Runtime single-writer handoff, rzeczywiste leases HTTP/SFTP/terminal/background i recovery.
 - [ ] Pełny stos 200 static + 100 PHP, testy HDD/60min/soak oraz odtworzenie i offsite backup.

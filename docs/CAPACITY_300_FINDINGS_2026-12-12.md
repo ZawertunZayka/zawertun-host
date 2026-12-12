@@ -21,6 +21,23 @@ Do not advertise a new hard limit on an unchanged 1200-MiB filesystem.
 
 Scope: read-only local review of `rust-core` at `d0a41b2`, existing code and recorded experiments. No SSH, production mutations, new benchmark, or capacity certification. Target: 300 accounts, 200 static and 100 hosted PHP sites, up to 30 active PHP environments, i5-4440 / 13 GiB / HDD 500 GB. Later user policy permits five projects sharing 1200 MiB per account; this differs from the earlier one-project/500-MiB proposal.
 
+## Current 512-MiB budget: backup and migration overlap
+
+Three hundred512-MiB pools are150GiB. Live pools plus one uncompressed full
+account-image copy are approximately300GiB, before databases, OS, OCI images,
+archives, staging, backup metadata and safety reserve. This is a conservative
+size calculation, not measured backup duration or guaranteed disk fit. It is
+materially smaller than the historical1200-MiB calculation below. Same-disk
+backup remains vulnerable to disk/server loss; verified offsite storage is still
+required for disaster recovery.
+
+Retaining all300 old1200-MiB pools alongside300 new512-MiB pools would require
+501.5625GiB before other data, exceeding a marketed500-GB disk. A future migrator
+must preflight actual source, staging, retained rollback and backup space at each
+step and keep failed/incomplete migrations fenced. Never delete the last verified
+source automatically to make a batch fit. This matters when planning large
+existing installations, not only the current small production account set.
+
 ## P0: physical storage and backup before admission expansion
 
 * `scripts/storage.py` fixes active storage at 122880 MiB and free-host reserve at 5120 MiB. `scripts/shared_account_storage.py` already accepts both as constructor parameters and physically preallocates each account pool. At 1200 MiB/account the active cap permits **102 complete pools**, not 300. Three hundred pools need **360000 MiB = 351.5625 GiB**, before databases, Docker images, OS, archives and backups. Account creation is lazy, so 300 registered users alone does not mean 300 backed accounts.
