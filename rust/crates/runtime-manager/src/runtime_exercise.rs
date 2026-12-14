@@ -823,7 +823,7 @@ pub async fn run(socket: &str, mode: Mode) -> Result<(), String> {
             .map_err(|_|"HTTP bridge drain timeout")?.map_err(|_|"HTTP bridge failed")??;
         if served!=8 {return Err(format!("expected eight confirmed HTTP exchanges, got {served}"));}
         std::fs::remove_file(socket).map_err(|_|"HTTP socket cleanup failed")?;
-        println!("private_http_bridge=true relayed=8");
+        eprintln!("private_http_bridge=true relayed=8");
         let token = begin_http_activity(control_path.clone(), project, owner).await?;
         let term_path = lab.join("terminal.sock");
         let listener = tokio::net::UnixListener::bind(&term_path)
