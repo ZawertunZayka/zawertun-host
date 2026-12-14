@@ -291,3 +291,53 @@ The disposable Docker integration test runs an unprivileged shell that exits
 after starting a six-second child. It checks that ExecIDs is empty and the child
 is visible, attempts a stop, then checks that the container remains running.
 The stop must succeed after background work ends within the test deadline.
+
+## Private HTTP wake and drain
+
+The experimental backend reader accepts GET and HEAD for an already parsed
+school hostname and origin-form path. It limits work to 32 simultaneous reads
+per instance, including requests waiting for admission. The PostgreSQL
+resolver accepts a single project slug under the configured base domain.
+It requires an eligible owner, a running Docker PHP project, enabled runtime
+intent and a full container ID. Stopped, banned, disabled, missing and
+unsupported targets are unavailable.
+
+The reader captures the initial binding, acquires an HTTP activity over the
+private Unix socket, then checks the binding again after wake and immediately
+before dispatch. It compares project, owner, container, host, epoch and revision.
+This is a sequence of checks, not a transaction spanning Docker and SQL.
+The trusted connector must supply a fresh socket to that exact container and
+observe the five-second dial signal. Caller-provided upstream addresses are
+unsupported. The reader sends a single request without forwarding cookies,
+authorization, arbitrary headers or a body. Redirects are never followed.
+
+Response reads use a 30-second deadline and a 16 KiB header limit. A slow sink
+applies backpressure. When the client disconnects, the reader drains the
+remaining upstream response without sending more data to the client. A lease
+is released only before dispatch or after a complete response. An interrupted
+upstream or uncertain completion requires independent reconciliation. The
+finished response alone does not establish that all PHP background tasks ended.
+
+### Hosted exercise
+
+In rust-docker-adoption the Node fixture uses a fixed lab binding and the
+Rust activity API to wake the initially stopped PHP project. The manager
+checks the pinned container and bridge network before sharing the private
+IPv4 address in the protected fixture directory. Node retries connection
+refusals only before sending any HTTP request. The test checks the actual
+PHP response and deliberately presents stale running metadata after manual
+stop. The manager must refuse the request before another connection opens.
+Look for http_woke_php=true and stale_http_after_stop_denied=true.
+The restoreAdmission PostgreSQL job tests the live SQL resolver separately.
+The loopback tests run with the backend dependencies installed via
+
+```sh
+cd apps/backend
+node --import tsx --test test/managedHttp.test.ts
+```
+
+The Caddy production routes and server entry point are unchanged. This reader
+has no public listener. Production still requires a trusted isolated connector,
+a complete request and response header policy, authenticated site sessions,
+custom domains, request bodies, overload handling and end-to-end testing.
+No migration or production activation is needed to roll back the lab.

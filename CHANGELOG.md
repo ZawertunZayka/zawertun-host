@@ -1,3 +1,9 @@
+## 2026-12-14 — Private PHP HTTP reads
+
+- Add bounded GET and HEAD streaming to the experimental backend reader.
+- Recheck school subdomain, owner, container and SQL intent across wake.
+- Exercise a cold PHP request and a denied request during manual stop in CI.
+
 ## 2026-12-14 — Background process checks
 
 - The Rust PHP stop path checks the process tree when Docker reports no exec

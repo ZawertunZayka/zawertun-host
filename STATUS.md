@@ -1,3 +1,13 @@
+## 2026-12-14 — HTTP wake in the disposable PHP lab
+
+The [Docker exercise](https://github.com/ZawertunZayka/zawertun-host/actions/runs/49309742442)
+passed its PHP step with a real GET waking the stopped container. The
+[PostgreSQL resolver test](https://github.com/ZawertunZayka/zawertun-host/actions/runs/49309970155/job/151724559105)
+passed separately. Node uses a fixed binding in the Docker exercise to test
+refusal even with stale route data. Local backend tests passed 227/227,
+including eight reader tests. The production Caddy path remains unchanged.
+[Reproduction and limits](docs/RUNTIME_EXECUTABLE.md#private-http-wake-and-drain).
+
 ## 2026-12-14 — Detect background work before PHP shutdown
 
 The [initial Docker run](https://github.com/ZawertunZayka/zawertun-host/actions/runs/49306451705)

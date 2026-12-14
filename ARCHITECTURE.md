@@ -224,3 +224,12 @@ z jednym aktualnym odczytem PostgreSQL. Rejestr projektów pozostaje
 nieaktywny do potwierdzenia zakończenia pracy poprzednich usług.
 [Tryb diagnostyczny](docs/RUNTIME_EXECUTABLE.md#fenced-restart-diagnostics)
 nie udostępnia operacji Dockera klientom.
+
+## Odczyt HTTP w środowisku testowym
+
+Moduł managedHttpReader ogranicza liczbę odczytów i utrzymuje rezerwację
+na czas odbioru odpowiedzi. Kolejne sprawdzenia powiązania projektu
+wykonuje przed wybudzeniem, po wybudzeniu i przed wysłaniem żądania.
+W laboratorium źródło adresu IP stanowi menedżer sprawdzający tożsamość
+kontenera i sieci. Produkcyjny Caddy nadal kieruje ruch do dotychczasowych
+usług. [Zakres integracji](docs/RUNTIME_EXECUTABLE.md#private-http-wake-and-drain).

@@ -584,3 +584,10 @@ Przed zatrzymaniem kontenera PHP Rust sprawdza także
 [procesy w tle](RUNTIME_EXECUTABLE.md#background-processes-before-a-php-stop).
 Odmowa zatrzymania zachowuje przydział zasobów. Pozostałe projekty nadal
 mogą przejść w stan uśpienia. Zmiana dotyczy eksperymentalnego adaptera.
+
+## Wybudzanie kontenera przez HTTP
+
+W izolowanym teście pierwsze żądanie GET uzyskuje rezerwację HTTP przez
+gniazdo Unix i uruchamia kontener PHP. Po ręcznym zatrzymaniu nowa próba
+nie uzyskuje dostępu, nawet gdy klient nadal widzi stary stan projektu.
+[Opis testu i ograniczenia](RUNTIME_EXECUTABLE.md#private-http-wake-and-drain).

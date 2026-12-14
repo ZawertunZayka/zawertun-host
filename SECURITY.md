@@ -323,3 +323,12 @@ still outstanding at the next five-second interval the session is closed too.
 Audit failure prevents interactive access. The stream may close before the
 underlying process exits. Never use a browser close event as evidence that
 the manager can release a terminal lease or put the project to sleep.
+
+## Odczyty HTTP zarządzane przez Rust — 14 grudnia 2026
+
+Eksperymentalny klient nie przyjmuje docelowego adresu IP od użytkownika.
+Identyfikator kontenera, projekt, właściciel, host i wersja stanu muszą
+pozostać zgodne podczas wybudzania. Niepewnego żądania nie wolno ponawiać.
+Przerwana odpowiedź wymaga sprawdzenia stanu pracy przed zwolnieniem
+rezerwacji. Nie podłączaj tego klienta do publicznego ruchu przed odbiorem
+izolacji sieci, obsługi nagłówków i sesji oraz odzyskiwania po awarii.
