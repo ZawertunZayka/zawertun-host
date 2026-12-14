@@ -437,3 +437,16 @@ them during that interval. Interrupted staging with unexpected bytes requires
 manual inspection. Both directions retain the storage marker. Verification of
 complete root evidence, service restart safety and final removal of that marker
 are still outstanding. Do not remove it by hand to bypass a failed check.
+
+## Profil szkolny na pustym serwerze
+
+Przed pierwszym uruchomieniem instalatora Ubuntu lub RHEL w katalogu
+nowej instalacji wykonaj `python3 scripts/init-env.py --school`. Polecenie
+tworzy prywatny plik .env. Wybiera pięć projektów na konto, wspólną pulę
+512 MiB i budżet 160 GiB dla platformy. Uzupełnij konfigurację Entra
+przed uruchomieniem usług. Instalator generuje politykę brokera z tego pliku.
+Domyślny tryb bez flagi zachowuje zgodność ze starszymi instalacjami.
+
+Polecenie odmawia zastąpienia istniejącego pliku. Przy aktualizacji zachowaj
+konfigurację i klucze. Zmniejszanie istniejących obrazów wymaga osobnej
+migracji offline.
