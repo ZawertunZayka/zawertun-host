@@ -944,3 +944,17 @@ OpenSSH. The snapshot had no active SFTP runtime records. Repeated the
 private PostgreSQL import and restart successfully. Local discovery passed
 180 Python tests including mismatched pairs, detached volumes and incomplete
 first starts. A live SFTP client roundtrip on a restored host remains open.
+
+### School quota profile preflight
+
+The read-only planner accepted the server configuration and broker policy.
+It produced 512 MiB per shared pool, five projects per account and 163840 MiB
+overall in memory. Both input files remained byte-identical. PostgreSQL reported
+three stable projects at the old 1200 MiB shared quota and no approved requests.
+No application of this plan on the server has occurred.
+
+The local inventory regression covers 300 distinct owners with 300 projects,
+one changing pool and 299 unchanged pools. Configuration activation and reversal
+passed with 153600 MiB committed in the model. Images are scaled to bytes and
+host checks are mocked. This is not a storage or site load test.
+Run `python3 -m unittest discover -s tests -p test_quota_config_activation.py`.

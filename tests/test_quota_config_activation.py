@@ -297,6 +297,37 @@ class ActivationTest(unittest.TestCase):
             activation.activate(self.base, self.batch, self.snapshots, self.digest, raw, inventory.encoded(self.db))
         self.assert_pair(self.config.old_env, self.config.old_policy)
 
+    def test_inventory_and_reversal_for_300_owners_with_one_shared_pool_each(self):
+        # The fixture scales MiB to bytes and mocks host checks. This exercises
+        # inventory, accounting and recovery, not ext4 or hosting throughput.
+        self.db['owners'].pop()
+        self.db['userIds'].pop()
+        for index in range(1, 300):
+            owner, generation, project = (str(uuid.uuid4()) for _ in range(3))
+            uid = 30000 + index
+            manifest = {'owner': owner, 'generation': generation, 'quota_mib': 512,
+                        'state': 'ready', 'projects': {project: {'uid': uid, 'state': 'ready'}}}
+            self.db['userIds'].append(owner)
+            self.db['owners'].append(dict(
+                self.db['owners'][0], owner=owner, kind='unchanged_allocated',
+                targetGeneration=generation, projects=[{'id': project, 'uid': uid, 'storageMb': 512}],
+                sourceQuotaMb=512, transaction=None, planHash=None))
+            image = self.image.parent / (owner + '.img')
+            metadata = self.metadata.parent / (owner + '.json')
+            image.write_bytes(hashlib.sha256(owner.encode()).digest() * 16)
+            metadata.write_bytes(inventory.encoded(manifest))
+            image.chmod(0o600)
+            metadata.chmod(0o600)
+        raw, db = self.collect({}), inventory.encoded(self.db)
+        summary = activation.validate_cutover(self.config, raw, db)
+        self.assertEqual((summary.owner_count, summary.project_count, summary.total_committed_mib),
+                         (300, 300, 153600))
+        args = self.base, self.batch, self.snapshots, self.digest, raw, db
+        self.assertEqual(activation.activate(*args), 'activated_fenced')
+        self.assertEqual(self.collect({}), raw)
+        self.assertEqual(activation.activate(*args, rollback=True), 'restored_fenced')
+        self.assert_pair(self.config.old_env, self.config.old_policy)
+
 
 if __name__ == '__main__':
     unittest.main()
