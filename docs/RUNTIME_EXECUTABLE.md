@@ -214,3 +214,49 @@ The hosted test uses a disposable PostgreSQL intent, real PHP container and
 private Fastify WebSockets. The lab backend process still runs on a Docker
 capable runner. Even when the managed path avoids Dockerode, the test does
 not demonstrate host-level denial of Docker access to the production backend.
+
+## Fenced restart diagnostics
+
+Both extra executable modes require the same disposable CI identity checks
+as the exercise, an existing recovery marker, and exclusive writer ownership.
+Neither clears the marker. Only the original creator can request clearance,
+which still requires independent quiescence. Opening a recovery witness checks
+file type, owner, mode, link count, device, inode and exact marker contents.
+Replacing the marker or modifying its contents invalidates the witness.
+
+- `--audit-stopped-recovery` expects the fixture's manual stop in PostgreSQL
+  at revision 1 and both PHP and native SFTP stopped. It rebuilds the resource
+  ledger and pending controller, verifies the intent again, then drops the
+  pending controller without accepting work.
+- `--audit-pending-stop` diagnoses a running PHP process with a committed manual
+  stop and a stopped SFTP companion. The normal audit continues to reject this
+  combination. The diagnostic requires the precise account-state refusal after
+  checking resources and networks on both observations. It verifies the
+  companion, database records and marker again. It cannot issue commands or
+  produce an activatable fleet.
+
+Every recovery plan now finishes with one bounded PostgreSQL statement after
+the Docker reads, comparing the original ordered intents with current owners,
+eligibility, desired state, epoch and revision. The query reads at most the
+expected count plus one, up to 10,001 rows. This detects inserts behind a page
+cursor and changes during inspection. Concurrent changes after the statement
+remain possible. The exclusive handoff and per-operation checks still apply.
+
+Just before a stop, the pinned Docker adapter inspects the exact target again.
+A nonempty ExecIDs list on a verified running container vetoes the stop. The
+reservation remains charged, the lifecycle returns to running and a pending
+manual stop can retry. An empty list cannot establish that detached children,
+network sessions or background work have finished.
+
+### Reproduction
+
+Run the rust-docker-adoption job on a disposable hosted runner. Its script
+pauses a recovered reader while it holds the writer lock, checks rejection of
+a second reader, kills the paused process and reopens the original fence.
+The harness separately starts its own PHP fixture while preserving manual stop
+in PostgreSQL. It verifies the same shell responds before and after the
+diagnostic and compares container PID and start time. Only the harness stops
+the fixture. A final audit checks that stopped state is recoverable again.
+The interruption targets the reader during reconstruction. It does not cover
+a kernel reboot, a manager killed during a Docker mutation or unattended
+reactivation of surviving services.

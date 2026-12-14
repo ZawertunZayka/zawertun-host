@@ -216,3 +216,11 @@ configuration activation and reverse recovery. The [combined recovery test](docs
 covers an offline ext4 pool and PostgreSQL restart. Independent verification
 of all writers, restart of the entire host and safe final release of maintenance
 mode remain open.
+
+## Odtwarzanie stanu PHP
+
+Po sprawdzeniu kontenerów menedżer porównuje pierwotny zestaw intencji
+z jednym aktualnym odczytem PostgreSQL. Rejestr projektów pozostaje
+nieaktywny do potwierdzenia zakończenia pracy poprzednich usług.
+[Tryb diagnostyczny](docs/RUNTIME_EXECUTABLE.md#fenced-restart-diagnostics)
+nie udostępnia operacji Dockera klientom.

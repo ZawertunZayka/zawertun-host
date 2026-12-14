@@ -1,3 +1,11 @@
+## 2026-12-14 — Runtime restart checks
+
+- Verify recovery marker contents and identity across process restarts.
+- Recheck permissions and intent versions after Docker inventory reads.
+- Index PHP, SFTP and network bindings by project during fleet validation.
+- Preserve the resource reservation when a live Docker exec delays a stop.
+- Separate pending-stop diagnostics from privileged activation.
+
 ## 2026-12-14 — Managed terminals in the disposable runtime
 
 - Fastify checks current permissions before attaching and before exposing the

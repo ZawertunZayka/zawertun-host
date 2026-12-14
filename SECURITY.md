@@ -1,5 +1,14 @@
 # Bezpieczeństwo ZSTI Host
 
+## Diagnostyka po awarii menedżera — 14 grudnia 2026
+
+Po przerwaniu odtwarzania nowy proces może sprawdzić istniejący znacznik
+i ponownie odczytać stan. Nie uzyskuje prawa do usunięcia znacznika.
+Zmiana właściciela, blokady konta lub wersji intencji podczas inspekcji
+powoduje odmowę przy końcowej weryfikacji SQL. Aktywna sesja Docker exec
+wstrzymuje zatrzymanie kontenera. Brak takich sesji nie dowodzi zakończenia
+zadań w tle. Dalsze ograniczenia opisuje [procedura odzyskiwania](docs/RUNTIME_EXECUTABLE.md#fenced-restart-diagnostics).
+
 ## Terminal zarządzany przez Rust w środowisku testowym — 14 grudnia 2026
 
 Prywatne gniazdo Unix sprawdza UID klienta. Jednorazowe uprawnienie do

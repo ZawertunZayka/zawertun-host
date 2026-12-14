@@ -568,3 +568,12 @@ claims a terminal lease exclusively before creating the fixed shell. The Rust
 listener accepts up to 32 concurrent sessions and drains accepted work after
 shutdown. An unconfirmed process remains protected against automatic stop.
 The normal backend entry point still selects the legacy path.
+
+## Wznowienie po przerwaniu odtwarzania
+
+[Diagnostyka po awarii](RUNTIME_EXECUTABLE.md#fenced-restart-diagnostics)
+rozróżnia zatrzymany projekt i zapisane żądanie zatrzymania nadal działającego
+PHP. Drugi przypadek blokuje aktywację. Po inspekcji kontenerów SQLx ponownie
+sprawdza cały zbiór intencji jednym zapytaniem. Powiązania projektów, sieci
+i SFTP są indeksowane według UUID podczas weryfikacji. Nie zmierzono wpływu
+tej zmiany na czas restartu serwera docelowego.

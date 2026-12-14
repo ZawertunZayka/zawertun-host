@@ -1,3 +1,19 @@
+## 2026-12-14 — Recovery under an existing writer fence
+
+The [stopped-fleet restart](https://github.com/ZawertunZayka/zawertun-host/actions/runs/49297749649)
+passed in CI. The first [surviving-shell run](https://github.com/ZawertunZayka/zawertun-host/actions/runs/49297952804)
+failed because the admission audit correctly rejected a running PHP container
+after a committed manual stop. The fix separates read-only diagnostics from
+admission and checks network and resource drift before classifying a conflict.
+The [corrected Docker scenario](https://github.com/ZawertunZayka/zawertun-host/actions/runs/49298601764)
+passed the PHP step. See [test procedure and limits](docs/RUNTIME_EXECUTABLE.md#fenced-restart-diagnostics).
+
+The [subsequent change](https://github.com/ZawertunZayka/zawertun-host/actions/runs/49298855296)
+adds a pre-stop check for surviving exec sessions. Local Rust tests for both
+runtime packages reported 233 passed and two ignored. PostgreSQL cases require
+the separate CI database job. The stop veto and retry were tested locally
+with an emulated Docker API. No production service or data changes.
+
 ## 2026-12-14 — Managed terminal drain in the disposable runtime
 
 [All 20 CI jobs passed at a22acf3](https://github.com/ZawertunZayka/zawertun-host/actions/runs/49295259218).
