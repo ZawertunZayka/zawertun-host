@@ -106,10 +106,11 @@ async fn inspect_start_and_stop_address_only_pinned_full_id() {
     operations.start(project()).await.unwrap();
     operations.stop(project()).await.unwrap();
     let calls = fake.calls.lock().unwrap();
-    assert_eq!(calls.len(), 3);
+    assert_eq!(calls.len(), 4);
     for ((method, path), (expected_method, action)) in calls.iter().zip([
         (Method::GET, "json"),
         (Method::POST, "start"),
+        (Method::GET, "json"),
         (Method::POST, "stop"),
     ]) {
         assert_eq!(*method, expected_method);

@@ -349,3 +349,34 @@ async fn running_manual_stop_survives_startup_without_automatic_wake_or_stop() {
     controller.stop(php::owner(), php::project()).await.unwrap();
     assert_eq!(mutations(&lab.fake), 1);
 }
+
+#[tokio::test]
+async fn surviving_exec_vetoes_stop_without_losing_the_budget_or_blocking_retry() {
+    let mut lab = lab(false, true).await;
+    let pending = lab
+        .prepared
+        .take()
+        .unwrap()
+        .recover(
+            scheduler(),
+            Guard,
+            Intents {
+                desired: Desired::ManualStopped,
+                owner: php::owner(),
+            },
+        )
+        .await
+        .unwrap();
+    let controller = pending.activate_after_quiescence();
+    lab.fake.inspected.lock().unwrap()["ExecIDs"] = json!(["d".repeat(64)]);
+    for _ in 0..2 {
+        assert_eq!(
+            controller.stop(php::owner(), php::project()).await,
+            Err(ControlError::ActiveLeases)
+        );
+        assert_eq!(mutations(&lab.fake), 0);
+    }
+    lab.fake.inspected.lock().unwrap()["ExecIDs"] = json!([]);
+    controller.stop(php::owner(), php::project()).await.unwrap();
+    assert_eq!(mutations(&lab.fake), 1);
+}

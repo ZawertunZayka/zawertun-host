@@ -87,7 +87,8 @@ pub(crate) enum StopReason {
 
 /// Restricted surface used by the control layer and deterministic tests.
 /// A start returning ResourceDenied or Busy must not have attempted a Docker
-/// mutation. All other errors are treated as an uncertain operation outcome.
+/// mutation. A stop returning ActiveLeases must have verified the running
+/// identity without sending a stop. Other errors leave the outcome uncertain.
 pub trait ContainerOperations: Send + Sync + 'static {
     fn inspect(
         &self,
@@ -187,8 +188,12 @@ impl BollardOperations {
     }
 }
 
-impl ContainerOperations for BollardOperations {
-    async fn inspect(&self, project: Uuid, owner: Uuid) -> Result<ProjectState, ControlError> {
+impl BollardOperations {
+    async fn inspect_pinned(
+        &self,
+        project: Uuid,
+        owner: Uuid,
+    ) -> Result<(ProjectState, bool), ControlError> {
         let container = self.container(project)?;
         if container.owner != owner {
             return Err(ControlError::NotFound);
@@ -225,7 +230,19 @@ impl ContainerOperations for BollardOperations {
         {
             return Err(ControlError::DockerUnavailable);
         }
-        crate::validate_project(inspected, project, owner).map_err(map_inspect)
+        let has_exec = inspected
+            .exec_ids
+            .as_ref()
+            .is_some_and(|ids| !ids.is_empty());
+        let state = crate::validate_project(inspected, project, owner).map_err(map_inspect)?;
+        Ok((state, has_exec))
+    }
+}
+impl ContainerOperations for BollardOperations {
+    async fn inspect(&self, project: Uuid, owner: Uuid) -> Result<ProjectState, ControlError> {
+        self.inspect_pinned(project, owner)
+            .await
+            .map(|(state, _)| state)
     }
     async fn start(&self, project: Uuid) -> Result<(), ControlError> {
         let container = self.container(project)?;
@@ -236,6 +253,16 @@ impl ContainerOperations for BollardOperations {
     }
     async fn stop(&self, project: Uuid) -> Result<(), ControlError> {
         let container = self.container(project)?;
+        // A surviving Docker exec may predate the in-memory activity book.
+        // Presence vetoes stop. Absence alone never proves quiescence.
+        let (state, has_exec) = self.inspect_pinned(project, container.owner).await?;
+        if has_exec {
+            return if state.running && state.status == "running" {
+                Err(ControlError::ActiveLeases)
+            } else {
+                Err(ControlError::NeedsReconcile)
+            };
+        }
         let options = StopContainerOptionsBuilder::default()
             .signal("SIGTERM")
             .t(10)
@@ -663,7 +690,12 @@ impl<O: ContainerOperations, G: StartGuard> RuntimeControl<O, G> {
             };
             // Validate identity once more before the privileged mutation.
             observe(operations.inspect(project, owner).await)?;
-            operations.stop(project).await?;
+            if let Err(error) = operations.stop(project).await {
+                if error == ControlError::ActiveLeases {
+                    transition.finish(Observed::Running)?;
+                }
+                return Err(error);
+            }
             let after = observe(operations.inspect(project, owner).await)?;
             match transition.finish(after)? {
                 Next::ManualStopped => Ok(()),
@@ -797,7 +829,12 @@ impl<O: ContainerOperations, G: StartGuard> RuntimeControl<O, G> {
                 ticket: Some(ticket),
             };
             observe(operations.inspect(project, owner).await)?;
-            operations.stop(project).await?;
+            if let Err(error) = operations.stop(project).await {
+                if error == ControlError::ActiveLeases {
+                    transition.finish(Observed::Running)?;
+                }
+                return Err(error);
+            }
             let after = observe(operations.inspect(project, owner).await)?;
             match transition.finish(after)? {
                 Next::Sleeping | Next::ManualStopped => Ok(()),

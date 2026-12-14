@@ -329,7 +329,13 @@ impl<O: ContainerOperations, M: Metrics> ContainerOperations for BudgetedOperati
         {
             return Err(ControlError::NeedsReconcile);
         }
-        self.0.operations.stop(project).await?;
+        if let Err(error) = self.0.operations.stop(project).await {
+            if error == ControlError::ActiveLeases {
+                // A verified, pre-mutation refusal keeps the full reservation.
+                self.observe(&entry, &before)?;
+            }
+            return Err(error);
+        }
         let after = self.0.operations.inspect(project, entry.owner).await?;
         self.observe(&entry, &after)?;
         if after.running {
