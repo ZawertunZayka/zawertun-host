@@ -4,7 +4,7 @@ import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import postgres from 'postgres';
-import {reconcileQuotaBatch,planOwnerQuota,applyOwnerQuota,rollbackOwnerQuota,type OwnerQuotaInput,planUnallocatedOwnerQuota,applyUnallocatedOwnerQuota,rollbackUnallocatedOwnerQuota,type UnallocatedOwnerQuotaInput} from '../src/accountQuotaReconcile.js';
+import {inspectExistingPool,reconcileQuotaBatch,planOwnerQuota,applyOwnerQuota,rollbackOwnerQuota,type OwnerQuotaInput,planUnallocatedOwnerQuota,applyUnallocatedOwnerQuota,rollbackUnallocatedOwnerQuota,type UnallocatedOwnerQuotaInput} from '../src/accountQuotaReconcile.js';
 
 test('offline owner quota plans use exact CAS, durable replay markers and reversible isolated SQL updates',async()=>{
  assert.equal(process.env.ZAWERTUN_DISPOSABLE_TEST_DB,'true','requires explicitly disposable PostgreSQL');
@@ -182,15 +182,15 @@ CREATE TABLE audit_logs(id uuid PRIMARY KEY,user_id uuid REFERENCES users(id),ac
    'sourceManifestRaw' in input
     ?{owner:input.owner,manifest:{...JSON.parse(input.sourceManifestRaw),quota_mib:512,generation:input.targetGeneration}}
     :{owner:input.owner,absenceRaw:input.sourceAbsenceRaw})};
-  const check=execFileSync('python3',['-c',`
+  const checkBudget=(inventory:unknown,db:string)=>execFileSync('python3',['-c',`
 import json,sys
 from quota_config_plan import plan_quota_config
 from quota_cutover_plan import validate_cutover
 config,root,db=json.load(sys.stdin)
 plan=plan_quota_config(config.encode(),config.encode())
 print(validate_cutover(plan,json.dumps(root).encode(),db.encode()).total_committed_mib)
-`],{cwd:fileURLToPath(new URL('../../../scripts/',import.meta.url)),input:JSON.stringify([sourceConfig,root,committed.dbJson]),encoding:'utf8'});
-  assert.equal(check.trim(),'1536','Python cutover counts two allocated owners and one reservation owner');
+`],{cwd:fileURLToPath(new URL('../../../scripts/',import.meta.url)),input:JSON.stringify([sourceConfig,inventory,db]),encoding:'utf8'});
+  assert.equal(checkBudget(root,committed.dbJson).trim(),'1536','Python cutover counts two allocated owners and one reservation owner');
   assert.equal(summary.format,'quota-db-summaries-v1');
   assert.deepEqual(summary.userIds,[owner,other,emptyOwner].sort());
   assert.equal(summary.owners.find((o:{owner:string})=>o.owner===emptyOwner).approvedReservations[0].reservedStorageMb,512);
@@ -200,6 +200,43 @@ print(validate_cutover(plan,json.dumps(root).encode(),db.encode()).total_committ
   await rejected(reconcileQuotaBatch(first,batch,configHash,'apply'));
   assert.equal((await first`select count(*)::int as n from projects where storage_mb=1200`)[0].n,3);
   assert.deepEqual(await first`select to_jsonb(r) as row from project_requests r where user_id=${emptyOwner} order by id`,unallocatedOriginal);
+
+  // An already-sized pool participates in the inventory and the budget, but
+  // is never a mutation target, including after a lost commit response.
+  const current={...otherManifest,quota_mib:512};
+  const sourceManifestRaw=JSON.stringify(current);
+  const pool={owner:other,sourceGeneration:current.generation,sourceManifestRaw,
+   sourceManifestSha256:createHash('sha256').update(sourceManifestRaw).digest('hex')};
+  await rejected(inspectExistingPool(first,pool));
+  await first`update projects set storage_mb=512 where id=${otherProject}`;
+  const stable=await inspectExistingPool(first,pool);
+  const changes=[await planOwnerQuota(first,input()),await planUnallocatedOwnerQuota(first,absenceInput())];
+  const mixed=(direction:'apply'|'rollback')=>reconcileQuotaBatch(second,changes,configHash,direction,[stable]);
+  await rejected(reconcileQuotaBatch(first,changes,configHash,'apply',[stable,stable]));
+  await rejected(reconcileQuotaBatch(first,batch,configHash,'apply',[stable]));
+  await rejected(reconcileQuotaBatch(first,changes,configHash,'apply',[{...stable,hash:'0'.repeat(64)}]));
+  await first`update projects set runtime_uid=23004 where id=${otherProject}`;
+  await rejected(mixed('apply'));
+  await first`update projects set runtime_uid=23003 where id=${otherProject}`;
+  const untouched=()=>first`select xmin::text as version,to_jsonb(p) as data from projects p where id=${otherProject}`;
+  const originalPool=await untouched();
+  const outcome=await mixed('apply');
+  assert.ok(outcome.dbJson);
+  const repeated=await mixed('apply');
+  assert.equal(repeated.replayed,2);
+  assert.equal(repeated.dbJson,outcome.dbJson);
+  const inventory={...root,owners:[{owner:other,manifest:current},...changes.map(({input})=>
+   'sourceManifestRaw' in input
+    ?{owner:input.owner,manifest:{...rootManifest,quota_mib:512,generation:input.targetGeneration}}
+    :{owner:input.owner,absenceRaw:input.sourceAbsenceRaw})]};
+  assert.equal(checkBudget(inventory,outcome.dbJson).trim(),'1536');
+  await first`update users set disabled=true where id=${other}`;
+  await rejected(mixed('rollback'));
+  assert.equal((await first`select count(*)::int as n from projects where storage_mb=512`)[0].n,3);
+  await first`update users set disabled=false where id=${other}`;
+  assert.equal((await mixed('rollback')).replayed,0);
+  assert.equal((await mixed('rollback')).replayed,2);
+  assert.deepEqual(await untouched(),originalPool);
  }finally{
   await first.end();await second.end();await admin`drop schema if exists ${admin(schema)} cascade`;await admin.end();
  }

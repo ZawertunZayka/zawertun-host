@@ -31,9 +31,14 @@ function canonical(value:unknown):string{
 function hash(value:string){return createHash('sha256').update(value).digest('hex');}
 function bounded(value:unknown){const text=canonical(value);if(Buffer.byteLength(text)>maxBytes)refuse();return text;}
 function equal(left:unknown,right:unknown){return bounded(left)===bounded(right);}
+type ExistingPool=Pick<OwnerQuotaInput,'owner'|'sourceGeneration'|'sourceManifestSha256'|'sourceManifestRaw'>;
+export type ExistingPoolSnapshot={pool:ExistingPool;before:Snapshot;hash:string};
 function parseManifest(input:OwnerQuotaInput):Row{
  if(!keys(input,['transaction','rollbackTransaction','owner','sourceGeneration','targetGeneration','sourceQuotaMb','targetQuotaMb','sourceManifestSha256','sourceManifestRaw'])||![input.transaction,input.rollbackTransaction,input.owner,input.sourceGeneration,input.targetGeneration].every(uuid)||input.transaction===input.rollbackTransaction||input.sourceGeneration===input.targetGeneration)refuse();
  if(!Number.isSafeInteger(input.sourceQuotaMb)||!Number.isSafeInteger(input.targetQuotaMb)||input.targetQuotaMb<64||input.sourceQuotaMb>122880||input.targetQuotaMb>=input.sourceQuotaMb)refuse();
+ return bindingsFromManifest(input);
+}
+function bindingsFromManifest(input:ExistingPool & {sourceQuotaMb:number}):Row{
  if(typeof input.sourceManifestRaw!=='string'||Buffer.byteLength(input.sourceManifestRaw)>65536||!/^[a-f0-9]{64}$/.test(input.sourceManifestSha256)||hash(input.sourceManifestRaw)!==input.sourceManifestSha256)refuse();
  let value:unknown;try{value=JSON.parse(input.sourceManifestRaw);}catch{return refuse();}
  // Root storage emits compact JSON. Requiring that representation also rejects
@@ -56,6 +61,9 @@ function parseAbsence(input:UnallocatedOwnerQuotaInput):Row{
 }
 function expected(input:QuotaInput,before:Snapshot):Snapshot{
  const absent=unallocated(input),bindings=absent?parseAbsence(input):parseManifest(input);
+ return checkSnapshot(input,before,bindings,absent);
+}
+function checkSnapshot(input:Pick<QuotaInput,'owner'|'sourceQuotaMb'|'targetQuotaMb'>,before:Snapshot,bindings:Row,absent:boolean):Snapshot{
  if(!keys(before,['user','projects','requests'])||!keys(before.user,['id','max_projects','role','disabled','banned','banned_until'])||before.user.id!==input.owner||!Array.isArray(before.projects)||!Array.isArray(before.requests)||before.projects.length>100||before.requests.length>1000)refuse();
  if(!equal(before.projects.map(p=>p.id),Object.keys(bindings).sort()))refuse();
  for(const project of before.projects){
@@ -138,13 +146,32 @@ export function rollbackOwnerQuota(connection:Sql,plan:OwnerQuotaPlan){if(plan.v
 export function applyUnallocatedOwnerQuota(connection:Sql,plan:UnallocatedOwnerQuotaPlan){if(plan.version!==2)refuse();return reconcile(connection,plan,false);}
 export function rollbackUnallocatedOwnerQuota(connection:Sql,plan:UnallocatedOwnerQuotaPlan){if(plan.version!==2)refuse();return reconcile(connection,plan,true);}
 
-/** Uniform offline shrink only. Keep the original plans and committed JSON in
+function existingBindings(pool:ExistingPool){
+ if(!keys(pool,['owner','sourceGeneration','sourceManifestRaw','sourceManifestSha256'])||
+    !uuid(pool.owner)||!uuid(pool.sourceGeneration))refuse();
+ return bindingsFromManifest({...pool,sourceQuotaMb:512});
+}
+function existingSnapshot(pool:ExistingPool,before:Snapshot):ExistingPoolSnapshot{
+ const after=checkSnapshot({owner:pool.owner,sourceQuotaMb:512,targetQuotaMb:512},before,existingBindings(pool),false);
+ if(!equal(before,after))refuse();
+ return {pool,before,hash:hash(bounded({pool,before}))};
+}
+// Read-only evidence for allocated owners already on the target quota.
+// No transaction ID is minted and neither direction writes their rows.
+export async function inspectExistingPool(connection:Sql,input:ExistingPool):Promise<ExistingPoolSnapshot>{
+ const pool=structuredClone(input);
+ existingBindings(pool);
+ return connection.begin(async tx=>existingSnapshot(pool,await locked(tx,pool.owner)));
+}
+
+/** Offline shrink with optional already-sized pools. Keep the original plans and committed JSON in
  * protected storage. Return only after COMMIT, including on lost-ACK replay.
  * No disk operations or service calls are permitted inside the transaction. */
 export async function reconcileQuotaBatch(
  connection:Sql, supplied:QuotaPlan[], sourceConfigSha256:string, direction:'apply'|'rollback',
+ existing:ExistingPoolSnapshot[]=[],
 ){
- if(!Array.isArray(supplied)||supplied.length<1||supplied.length>512||
+ if(!Array.isArray(supplied)||supplied.length<1||!Array.isArray(existing)||supplied.length+existing.length>512||
     typeof sourceConfigSha256!=='string'||!/^[a-f0-9]{64}$/.test(sourceConfigSha256)||
     !['apply','rollback'].includes(direction))refuse();
  const plans=structuredClone(supplied);
@@ -162,6 +189,14 @@ export async function reconcileQuotaBatch(
   owners.set(input.owner,plan);
   if(plan.version===1||plan.after.requests.some(row=>row.status==='approved'))reservedOwners++;
  }
+ const unchanged=new Map<string,ExistingPoolSnapshot>();
+ for(const record of structuredClone(existing)){
+  if(!keys(record,['pool','before','hash'])||!equal(record,existingSnapshot(record.pool,record.before)))refuse();
+  const id=record.pool.owner;
+  if(owners.has(id)||unchanged.has(id))refuse();
+  unchanged.set(id,record);
+  reservedOwners++;
+ }
  if(reservedOwners*512>163840||!plans.some(plan=>plan.version===1))refuse();
  return connection.begin(async tx=>{
   await tx`set local lock_timeout='3s'`;
@@ -171,10 +206,20 @@ export async function reconcileQuotaBatch(
   await tx`lock table users,projects,project_requests,audit_logs in share row exclusive mode`;
   const users=await tx`select id from users order by id limit 513`;
   const userIds=users.map(row=>String(row.id));
-  if(!equal(userIds,[...owners.keys()].sort()))refuse();
+  if(!equal(userIds,[...owners.keys(),...unchanged.keys()].sort()))refuse();
   const summaries=[];
   let replayed=0;
   for(const owner of userIds){
+   const stable=unchanged.get(owner);
+   if(stable){
+    if(!equal(await locked(tx,owner),stable.before))refuse();
+    if(direction==='apply')summaries.push({
+     owner,kind:'unchanged_allocated',planHash:null,transaction:null,
+     targetGeneration:stable.pool.sourceGeneration,sourceQuotaMb:512,targetQuotaMb:512,
+     sourceConfigSha256,sourceAbsenceSha256:null,...summaryRows(stable.before),
+    });
+    continue;
+   }
    const plan=owners.get(owner)!;
    if((await reconcileLocked(tx,plan,direction==='rollback')).replayed)replayed++;
    if(direction==='rollback')continue;
@@ -184,12 +229,18 @@ export async function reconcileQuotaBatch(
     transaction:input.transaction,targetGeneration:unallocated(input)?null:input.targetGeneration,
     sourceQuotaMb:input.sourceQuotaMb,targetQuotaMb:input.targetQuotaMb,sourceConfigSha256,
     sourceAbsenceSha256:unallocated(input)?input.sourceAbsenceSha256:null,
-    projects:plan.after.projects.map(p=>({id:p.id,uid:p.runtime_uid??1000,storageMb:p.storage_mb})),
-    approvedReservations:plan.after.requests.filter(r=>r.status==='approved')
-     .map(r=>({id:r.id,reservedStorageMb:r.reserved_storage_mb})),
+    ...summaryRows(plan.after),
    });
   }
   const dbJson=direction==='rollback'?null:bounded({format:'quota-db-summaries-v1',complete:true,userIds,owners:summaries});
   return {dbJson,replayed};
  });
+}
+
+function summaryRows(snapshot:Snapshot){
+ return {
+    projects:snapshot.projects.map(p=>({id:p.id,uid:p.runtime_uid??1000,storageMb:p.storage_mb})),
+    approvedReservations:snapshot.requests.filter(r=>r.status==='approved')
+     .map(r=>({id:r.id,reservedStorageMb:r.reserved_storage_mb})),
+ };
 }
