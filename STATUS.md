@@ -1,3 +1,19 @@
+## Mixed pools, runtime admission and sustained load tooling
+
+Already-sized 512 MiB pools now remain read-only during a batch shrink and
+rollback. PostgreSQL verified their original row versions, refused stale
+snapshots and replayed lost acknowledgements in [CI](https://github.com/ZawertunZayka/zawertun-host/actions/runs/49287757166).
+Other changing pools still require one common source quota above 512 MiB.
+
+The [combined ext4 and PostgreSQL test](docs/test-results/quota-config-recovery.md) passed after database restart.
+
+Local checks passed for 73 Python quota tests, 47 Rust runtime library tests
+and 6 load driver tests. The mixed profile exercises 200 static and 100 PHP
+fixtures with a configurable active subset. The continuous traffic mode was
+tested with a simulated clock. No full-stack soak or HDD result is claimed.
+The runtime activity cap remains experimental until live consumers participate
+in the single-writer handoff. No production service was changed.
+
 ## Offline configuration and SQL recovery
 
 The batch journal now coordinates the two configuration files. Reversal of

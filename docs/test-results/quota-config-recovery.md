@@ -24,3 +24,14 @@ matrix and the hosted filesystem checks in rust-docker-adoption.
 Neither run exercised a full host reboot or an automatic release of maintenance
 mode. No production service was restarted. Do not infer request throughput or
 physical disk performance from these checks.
+
+## Combined recovery test
+
+[Hosted run at 61710af](https://github.com/ZawertunZayka/zawertun-host/actions/runs/49287938600/job/151647487402)
+passed with one real ext4 pool and two project UIDs. The disposable PostgreSQL
+cluster used a private Unix socket without TCP. SQL reconciliation consumed the
+original manifest and produced committed evidence for the configuration test.
+After both interrupted renames and resumes, a new Node process reopened the
+restarted database, checked the exact replay output, reversed SQL and retried
+rollback before image reversal. The storage marker remained in place.
+This covers process and database restart, not a host reboot.

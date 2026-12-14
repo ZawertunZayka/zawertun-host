@@ -615,3 +615,10 @@ inventory checks and final service recovery still require integration.
 Added resumable quota configuration activation and reversal. PostgreSQL
 can now reconcile a uniform quota reduction in one transaction, including
 approved reservations. A stale plan aborts the entire batch.
+
+## Mixed quota migration and capacity testing
+
+- Preserve existing 512 MiB pools during larger pool reductions and rollback.
+- Limit concurrent runtime activity per owner across projects.
+- Add mixed site waves, per-domain response verification and optional sustained
+  traffic with a bounded latency histogram and VM pressure samples.

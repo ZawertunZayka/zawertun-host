@@ -411,10 +411,12 @@ including after a reboot. The storage marker alone cannot stop database writers.
 2. With Docker and the native reader stopped, publish independently verified
    candidate images under one BatchJournal. Keep all source images and manifests.
 3. In PostgreSQL-only maintenance, call reconcileQuotaBatch with the full set
-   of plans and direction apply. The uniform-shrink implementation requires a
-   plan per registered account, a common source quota above 512 MiB and at
-   least one allocated pool. A mixed installation with unchanged owners must
-   stay in maintenance until supported. The transaction locks the four affected
+   of mutation plans and direction apply. Include the snapshots returned by
+   inspectExistingPool as the fifth argument for allocated owners already at
+   512 MiB. Keep these snapshots for retries and rollback. Matching owners
+   are locked and verified without updates or audit IDs. All changing owners
+   must share a source quota above 512 MiB. At least one allocated pool must
+   shrink. Each registered owner must appear exactly once. The transaction locks the four affected
    tables against writes and validates the owner set before applying changes.
    Save the returned dbJson bytes durably. A lost commit acknowledgement can
    be replayed with the identical plans. Never regenerate transaction IDs.

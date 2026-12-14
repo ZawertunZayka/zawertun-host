@@ -553,3 +553,10 @@ Keep the runtime and all other writers offline across image publication,
 SQL reconciliation and config activation. An applied SQL batch alone is
 insufficient to resume serving projects. Follow the [offline sequence](SHARED_ACCOUNT_STORAGE.md#offline-sql-and-configuration-sequence)
 and retain the maintenance marker until independent validation is available.
+
+## Runtime activity admission
+
+The experimental in-memory activity book now admits at most 32 entries
+per owner, 16 per project and 256 total. Expiry and admission share the
+same lock. These limits apply across activity kinds. They do not prove
+that all live consumers renew their leases or drain after a manager crash.
