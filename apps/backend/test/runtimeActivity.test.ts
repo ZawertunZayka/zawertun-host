@@ -91,3 +91,49 @@ test('missing terminal listener cancels an unclaimed lease once and never retrie
   });
  }
 });
+
+test('private HTTP transport binds the lease and SQL container before request bytes',async()=>{
+ const {createServer:netServer}=await import('node:net');
+ const {managedHttpReader}=await import('../src/managedHttp.js');
+ const {dirname}=await import('node:path');
+ const container='a'.repeat(64),host='php.example.test';
+ let releases=0,connections=0;
+ await fixture((req,res)=>{
+  if(req.url===base+'/'+token+'/complete'){releases++;res.writeHead(204).end();return;}
+  const reserve=req.url===base+'/reserve';
+  res.writeHead(reserve?201:202).end(JSON.stringify({token,kind:'http',state:reserve?'reserved':'active'}));
+ },async path=>{
+  const sock=dirname(path)+'/http.sock';
+  const bridge=netServer(peer=>{
+   connections++;
+   let bytes=Buffer.alloc(0),accepted=false;
+   peer.on('data',chunk=>{
+    bytes=Buffer.concat([bytes,chunk]);
+    if(!accepted){
+     if(bytes.length<112)return;
+     const expected=Buffer.concat([Buffer.from([target.project,target.owner,token].join('').replaceAll('-',''),'hex'),Buffer.from(container,'ascii')]);
+     assert.ok(bytes.equals(expected));
+     bytes=Buffer.alloc(0);
+     accepted=true;
+     peer.write(Buffer.from([1]));
+    }else if(bytes.includes('\r\n\r\n')){
+     assert.match(bytes.toString(),/^GET \/index.php HTTP\/1.1\r\n/);
+     peer.end('HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK');
+    }
+   });
+  });
+  bridge.listen(sock);
+  await once(bridge,'listening');
+  await chmod(sock,0o600);
+  try{
+   const read=managedHttpReader({
+    resolve:async()=>({...target,container,host,runtime:'php',mode:'docker',eligible:true,status:'running',epoch:'e',revision:'1'}),
+    acquire:runtimeActivityClient(path),
+    connect:async()=>assert.fail('must use lease-bound socket'),
+   });
+   let response='';
+   const status=await read({host,path:'/index.php',method:'GET',signal:AbortSignal.timeout(3000)},async(_,data)=>{response+=data;});
+   assert.deepEqual([response,status,releases,connections],['OK',200,1,1]);
+  }finally{bridge.close();}
+ });
+});

@@ -1,5 +1,7 @@
 /** Internal client. Only use after authorization and exclusive runtime handoff.
  * A disconnected frontend is not confirmation that upstream work ended. */
+import {createConnection,type Socket} from 'node:net';
+import {once} from 'node:events';
 import {request} from 'node:http';
 import {lstat,realpath} from 'node:fs/promises';
 import {connectTerminal} from './runtimeTerminal.js';
@@ -9,7 +11,7 @@ import {performance} from 'node:perf_hooks';
 
 export type ActivityKind='http'|'sftp'|'terminal'|'background';
 type Target={project:string;owner:string;kind:ActivityKind};
-type Handle={confirmFinished:()=>Promise<void>;attachTerminal:(signal:AbortSignal)=>ReturnType<typeof connectTerminal>};
+type Handle={attachHttp:(container:string,signal:AbortSignal)=>Promise<Socket>;confirmFinished:()=>Promise<void>;attachTerminal:(signal:AbortSignal)=>ReturnType<typeof connectTerminal>};
 const identity=(s:unknown):s is string=>typeof s==='string'&&
  /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(s)&&s!=='00000000-0000-0000-0000-000000000000';
 function unavailable():never{throw Error('RUNTIME_ACTIVITY_UNAVAILABLE');}
@@ -66,6 +68,27 @@ export function runtimeActivityClient(socket:string){
    if(reservation.state!=='reserved')unavailable();
    const token=reservation.token,path=base+'/'+token;
    let attached=false;
+   let httpClaimed=false;
+   const attachHttp=async(container:string,signal:AbortSignal)=>{
+    if(kind!=='http'||completion||httpClaimed||!/^[a-f0-9]{64}$/.test(container))unavailable();
+    httpClaimed=true;
+    const path=dirname(socket)+'/http.sock';
+    await checkSocket(path).catch(unavailable);
+    signal.throwIfAborted();
+    const peer=createConnection({path});
+    peer.on('error',()=>peer.destroy());
+    try{
+     await once(peer,'connect',{signal});
+     peer.write(Buffer.concat([Buffer.from([project,owner,token].join('').replaceAll('-',''),'hex'),Buffer.from(container,'ascii')]));
+     await once(peer,'readable',{signal});
+     const ack=peer.read(1);
+     if(!ack||ack[0]!==1||peer.readableLength!==0||completion)unavailable();
+     return peer;
+    }catch{
+     peer.destroy();
+     return unavailable();
+    }
+   };
    const attachTerminal=async(signal:AbortSignal)=>{
     if(kind!=='terminal'||attached||completion)unavailable();
     attached=true;
@@ -96,7 +119,7 @@ export function runtimeActivityClient(socket:string){
      .catch(error=>{if(error instanceof Unconfirmed)return null;throw error;});
     if(response){
      const {state}=view(response,start?202:200,kind,token);
-     if(state==='active')return {confirmFinished,attachTerminal};
+     if(state==='active')return {confirmFinished,attachTerminal,attachHttp};
      if(state==='rejected'){await confirmFinished();unavailable();}
      if(state==='failed')throw new Unconfirmed();
      start=state==='reserved';

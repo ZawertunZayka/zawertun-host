@@ -13,12 +13,13 @@ type Binding={
 type Read={form?:()=>Promise<Buffer|Upload>;session?:string;host:string;method:string;path:string;signal:AbortSignal};
 type Sink=(response:IncomingMessage,chunk:Buffer)=>Promise<void>;
 type Client=ReturnType<typeof runtimeActivityClient>;
+type HttpLease={confirmFinished():Promise<void>;attachHttp?:(container:string,signal:AbortSignal)=>Promise<Socket>};
 type Dependencies={
- acquire:(target:Parameters<Client>[0])=>Promise<{confirmFinished():Promise<void>}>;
+ acquire:(target:Parameters<Client>[0])=>Promise<HttpLease>;
  // Both callbacks are trusted server-side adapters. Never accept an upstream
  // address or container ID from the caller of the public site.
  resolve:(host:string)=>Promise<Binding|null>;
- connect:(binding:Readonly<Binding>,signal:AbortSignal)=>Promise<Socket>;
+ connect?:(binding:Readonly<Binding>,signal:AbortSignal)=>Promise<Socket>;
 };
 
 export class PhpBusy extends Error{
@@ -91,7 +92,10 @@ export function managedHttpReader({acquire,resolve,connect}:Dependencies){
    let dispatched=false,finished=false;
    try{
     await check();
-    socket=await connect(binding,AbortSignal.any([signal,AbortSignal.timeout(5000)]));
+    const dial=AbortSignal.any([signal,AbortSignal.timeout(5000)]);
+    if(lease.attachHttp)socket=await lease.attachHttp(binding.container,dial);
+    else if(connect)socket=await connect(binding,dial);
+    else unavailable();
     // The peer can reset while the last authorization query is pending.
     socket.on('error',()=>socket?.destroy());
     await check();
@@ -106,6 +110,7 @@ export function managedHttpReader({acquire,resolve,connect}:Dependencies){
      const req=request({method,path,host,headers:{Host:host,Connection:'close',...(cookie?{Cookie:cookie}:{}),
        ...(form?{'Content-Type':Buffer.isBuffer(form)?formType:form.type,'Content-Length':form.length,Origin:'https://'+host}:{})},
       createConnection:()=>upstream,signal:deadline,maxHeaderSize:16384},accept);
+     req.once('socket',s=>s.resume());
      req.on('error',()=>reject(Error('PHP_RESPONSE_UNCONFIRMED')));
      req.on('upgrade',(_r,s)=>{s.destroy();reject(Error('PHP_RESPONSE_UNCONFIRMED'));});
      dispatched=true;
