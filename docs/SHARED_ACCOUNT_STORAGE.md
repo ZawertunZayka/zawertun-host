@@ -504,3 +504,28 @@ SHA-256 wszystkich jego bajtów ze strumieniem wejściowym i uruchamia
 e2fsck w trybie tylko do odczytu. Pole image_rollback_verified dotyczy
 wyłącznie obrazu. Próba nie uruchamia brokera, dziennika publikacji,
 PostgreSQL ani usług użytkowników.
+
+## Kontrola limitów przed zmianą wersji brokera
+
+Przed wyłączeniem usług uruchom z zaufanego katalogu wydania
+`sudo python3 -B scripts/quota_preflight.py`. Narzędzie odczytuje chronione
+pliki konfiguracyjne oraz odpowiedzi health i host-usage lokalnego brokera.
+Wyświetla tylko limity i stan kontroli. Nie wykonuje migracji.
+
+Starszy broker z limitem wpisanym w kodzie może zgłaszać 122880 MiB,
+chociaż bieżący domyślny limit wynosi 163840 MiB. Jeśli baseline_required
+jest prawdziwe, zapisz rzeczywisty limit źródłowy w planie operacji.
+Przed migracją, w trybie offline, przygotuj zgodną parę wejściową przez
+`plan_with_verified_budget(env, policy, source_mib=...)` z wartością
+potwierdzoną przez stary broker. Zachowaj oryginały w prywatnej kopii.
+Pola old_env i old_policy zawierają jawny limit do przywrócenia,
+a new_env i new_policy ustawienia docelowe. Nie wyświetlaj ich treści.
+Przygotowanie tej pary nie zmienia plików. Dopiero po jej bezpiecznym
+wdrożeniu i ponownej kontroli wykonaj snapshot i oblicz skróty dla SQL.
+Nie używaj starych skrótów z konfiguracji bez jawnego limitu.
+
+Przy starcie broker odrzuca m.in. nieprzypisane obrazy, niedokończoną
+migrację oraz projekty przypisane do kilku pul przed montowaniem kont.
+Jeśli zatrzyma się na tej kontroli, zachowaj dziennik i wszystkie kopie.
+Nie usuwaj ręcznie znacznika ani obrazów. Test CI uruchamia montowanie
+na osobnych kopiach i nie zwalnia blokady oryginalnej transakcji.

@@ -311,15 +311,18 @@ def run_config_trial(home, batch, intent, manifest, environment, cluster, old_ra
     """Stop the disposable database before every config and image transition."""
     require_lab()
     import quota_config_snapshot as snapshots
-    from quota_config_plan import plan_quota_config
+    from quota_config_plan import plan_quota_config, plan_with_verified_budget
     private = home / 'private'
     private.mkdir(mode=0o700)
     env, policy = home / '.env', home / 'policy'
     old = b'STORAGE_MODE=account\nUSER_STORAGE_MB=1200\nMAX_PROJECTS=5\n'
-    for path, data in ((env, old + b'LAB_SETTING=preserved\n'), (policy, old)):
+    baseline = plan_with_verified_budget(old + b'LAB_SETTING=preserved\n', old, source_mib=122880)
+    for path, data in ((env, baseline.old_env), (policy, baseline.old_policy)):
         path.write_bytes(data)
         path.chmod(0o600)
     plan = plan_quota_config(env.read_bytes(), policy.read_bytes())
+    if plan != baseline or plan.old_platform_mib != 122880:
+        raise RuntimeError('Unexpected rollback budget')
     tx, owner = batch
     digest_value = snapshots.capture(private, tx, env, policy, plan.old_env_sha256, plan.old_policy_sha256)
     state = json.loads(sql_phase(cluster, 'apply', {

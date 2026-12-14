@@ -123,6 +123,27 @@ class QuotaConfigPlanTest(unittest.TestCase):
         self.assertIn(b"USER_STORAGE_MB='512'", plan.new_env)
         self.assertTrue(plan.new_env.endswith(b"SECRET='literal # comment $()'\n"))
 
+    def test_explicit_legacy_rollback_baseline_is_stable(self):
+        env, policy = self.inputs(ending=b'\r\n', platform=False)
+        env = env.rstrip(b'\r\n')
+        plan = planner.plan_with_verified_budget(env, policy, source_mib=122880)
+        self.assertEqual(plan.old_env, env + b'\r\nPLATFORM_STORAGE_MB=122880\r\n')
+        self.assertEqual(plan.old_policy, policy + b'PLATFORM_STORAGE_MB=122880\n')
+        for raw in (plan.old_env, plan.old_policy):
+            self.assertEqual(planner._POLICY.parse_policy(raw.decode())['PLATFORM_STORAGE_MB'], '122880')
+        for raw in (plan.new_env, plan.new_policy):
+            self.assertEqual(planner._POLICY.parse_policy(raw.decode())['PLATFORM_STORAGE_MB'], '163840')
+        self.assertEqual(plan, planner.plan_with_verified_budget(plan.old_env, plan.old_policy, source_mib=122880))
+        self.assertNotEqual(plan.old_env_sha256, hashlib.sha256(env).hexdigest())
+
+    def test_legacy_baseline_refuses_unverified_or_conflicting_limits(self):
+        env, policy = self.inputs(platform=False)
+        for value in (True, None, '122880', 100, 1048577):
+            with self.assertRaises(ValueError):
+                planner.plan_with_verified_budget(env, policy, source_mib=value)
+        with self.assertRaisesRegex(ValueError, 'differs'):
+            planner.plan_with_verified_budget(*self.inputs(), source_mib=163840)
+
 
 if __name__ == '__main__':
     unittest.main()

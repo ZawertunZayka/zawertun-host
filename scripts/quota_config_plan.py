@@ -123,3 +123,26 @@ def plan_quota_config(old_env, old_root_policy):
                           'HOST_DISK_RESERVE_MB' in env_keys, 'HOST_DISK_RESERVE_MB' in root_keys)
     except (ValueError, UnicodeError, TypeError):
         raise ValueError('Quota configuration plan refused: check single-line syntax and matching explicit account policy') from None
+
+
+def plan_with_verified_budget(env, policy, *, source_mib):
+    """Prepare a separate, explicit rollback baseline before taking any snapshot.
+
+    The caller verifies the old broker's effective budget independently. If
+    missing, pin it in both inputs before planning. Never use these generated
+    bytes as evidence about files that have not actually been installed.
+    """
+    if type(source_mib) is not int or not 64 <= source_mib <= 1048576:
+        raise ValueError('Explicit source disk budget required')
+    source = plan_quota_config(env, policy)
+    if source.old_platform_explicit:
+        if source.old_platform_mib != source_mib:
+            raise ValueError('Effective budget differs from stored configuration')
+        return source
+
+    def pin(raw):
+        ending = b'\r\n' if b'\r\n' in raw else b'\n'
+        separator = b'' if raw.endswith(b'\n') else ending
+        return raw + separator + b'PLATFORM_STORAGE_MB=' + str(source_mib).encode('ascii') + ending
+
+    return plan_quota_config(pin(env), pin(policy))

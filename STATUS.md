@@ -1,3 +1,19 @@
+## 2026-12-14 — Broker recovery and legacy budget
+
+[CI on 8ee2df0](https://github.com/ZawertunZayka/zawertun-host/actions/runs/49377491166)
+passed 20 jobs. On separate ext4 copies at both 512 and 1200 MiB, a new
+process recovered after abrupt exit following the first project bind.
+Cold remount and content checks passed. This did not reboot a host or
+remove the live migration marker. Startup now validates the account inventory
+before mounting pools and reuses the verified routing map.
+
+The read-only candidate check recognized all three existing project binds.
+The running broker reports 122880 MiB globally and 1200 MiB per pool.
+The source configuration lacks an explicit global budget. Capture an
+explicit rollback baseline before switching implementations. The new
+preflight detected this condition. No live settings changed. Python
+discovery passed 194 tests. See [the procedure](docs/SHARED_ACCOUNT_STORAGE.md).
+
 ## 2026-12-14 — Offline quota inventory
 
 New batches can read the complete active manifest set under publication
