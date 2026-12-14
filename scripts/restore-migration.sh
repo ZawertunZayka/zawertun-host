@@ -150,6 +150,9 @@ done
 docker compose up -d --wait --wait-timeout 180 postgres mariadb
 gzip -dc -- "$snapshot/postgres.sql.gz" | docker compose exec -T postgres \
   psql -X -v ON_ERROR_STOP=1 --single-transaction -U zawertun -d zawertun -f - > "$staging/postgres-import.log" 2>&1
+project_query=$(python3 "$script_dir/migration-verify.py" project-query "$snapshot")
+docker compose exec -T postgres psql -X -At -v ON_ERROR_STOP=1 -U zawertun -d zawertun -c "$project_query" |
+  python3 "$script_dir/migration-verify.py" compare-projects "$snapshot"
 gzip -dc -- "$snapshot/mariadb.sql.gz" | docker compose exec -T mariadb sh -c \
   'MYSQL_PWD="$MARIADB_ROOT_PASSWORD" exec mariadb -uroot' > "$staging/mariadb-import.log" 2>&1
 for archive in "$snapshot"/sftp-hostkeys/*.tar.gz; do

@@ -2,6 +2,7 @@
 set -euo pipefail
 # Run from the trusted Compose directory. Only the local postgres image ID is reused.
 # The SQL stream goes to a private, disposable PostgreSQL cluster on tmpfs.
+script_dir=$(dirname "$(realpath "${BASH_SOURCE[0]}")")
 umask 077
 exec 8</run/zawertun-backup.lock
 flock -sn 8
@@ -11,11 +12,8 @@ pg=$(docker compose ps -q postgres)
 image=$(docker inspect --format '{{.Image}}' "$pg")
 [[ "$image" =~ ^sha256:[0-9a-f]{64}$ ]]
 cd "$b"
-test -f .complete
-[[ -f postgres.sql.gz && ! -L postgres.sql.gz && -f SHA256SUMS && ! -L SHA256SUMS ]]
-digest=$(awk '$2=="./postgres.sql.gz" {print $1}' SHA256SUMS)
-[[ "$digest" =~ ^[0-9a-f]{64}$ ]]
-echo "$digest  postgres.sql.gz" | sha256sum --strict -c - >/dev/null
+python3 "$script_dir/migration-verify.py" verify .
+project_query=$(python3 "$script_dir/migration-verify.py" project-query .)
 echo 'users|projects|databases|unvalidated_constraints'
 gzip -dc postgres.sql.gz | timeout -k 10 120 docker run --pull=never --rm -i --network none --read-only --log-driver none --cap-drop ALL --security-opt=no-new-privileges --pids-limit=48 --cpus=0.5 --memory=384m --memory-swap=384m --user postgres --tmpfs /tmp:rw,noexec,nosuid,nodev,size=128m,mode=1777 --tmpfs /var/lib/postgresql/data:rw,noexec,nosuid,nodev,size=1m --entrypoint /bin/sh "$image" -ec '
 umask 077
@@ -27,7 +25,8 @@ if ! psql -X -q -v ON_ERROR_STOP=1 --single-transaction -f - >/tmp/import.log 2>
   echo "import failed"; grep -Eo "psql:[^:]+:[0-9]+: (ERROR|FATAL)" /tmp/import.log |tail -2; exit 1
 fi
 pg_ctl -D "$PGDATA" -l /tmp/start.log -w restart >/dev/null
-psql -X -At -v ON_ERROR_STOP=1 -c "select (select count(*) from users),(select count(*) from projects),(select count(*) from databases),(select count(*) from pg_constraint where not convalidated);"
+psql -X -At -v ON_ERROR_STOP=1 -c "select (select count(*) from users),(select count(*) from projects),(select count(*) from databases),(select count(*) from pg_constraint where not convalidated);" >&2
 test "$(psql -X -At -v ON_ERROR_STOP=1 -c "select count(*) from pg_constraint where not convalidated")" = 0
+psql -X -At -v ON_ERROR_STOP=1 -c "$1"
 pg_ctl -D "$PGDATA" -m fast -w stop >/dev/null
-'
+' sh "$project_query" | python3 "$script_dir/migration-verify.py" compare-projects .

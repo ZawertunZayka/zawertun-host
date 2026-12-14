@@ -321,7 +321,28 @@ def snapshot_storage_mode(root):
 
 
 def project_states(path, storage_mode='project'):
-    states = json.loads(path.read_text())
+    return validate_projects(json.loads(path.read_text()), storage_mode)
+
+
+def project_query(root):
+    owner = "'owner_id',user_id," if snapshot_storage_mode(root) == 'account' else ''
+    return ("SELECT coalesce(json_agg(json_build_object('id',id," + owner +
+            "'storage_mb',storage_mb,'execution_mode',execution_mode,'status',status)),'[]') FROM public.projects")
+
+
+def compare_projects(root, stream):
+    mode = snapshot_storage_mode(root)
+    expected = project_states(root / 'project-state.json', mode)
+    data = stream.read(MIB + 1)
+    if len(data) > MIB:
+        raise ValueError('Restored inventory exceeds limit')
+    actual = validate_projects(json.loads(data), mode)
+    if actual != expected:
+        raise ValueError('Restored PostgreSQL projects differ from snapshot')
+    return len(actual)
+
+
+def validate_projects(states, storage_mode):
     if not isinstance(states, list):
         raise ValueError('Invalid project state inventory')
     result = {}
@@ -713,14 +734,19 @@ def runtime_manifest(root, images_dir):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('verify', 'check-content', 'check-capacity', 'check-sftp-mounts', 'validate-database-names', 'write-artifact', 'manifest', 'running', 'capture-secrets', 'restore-secrets', 'storage-mode', 'capture-account-storage'))
+    parser.add_argument('action', choices=('project-query', 'compare-projects', 'verify', 'check-content', 'check-capacity', 'check-sftp-mounts', 'validate-database-names', 'write-artifact', 'manifest', 'running', 'capture-secrets', 'restore-secrets', 'storage-mode', 'capture-account-storage'))
     parser.add_argument('snapshot', type=pathlib.Path)
     parser.add_argument('--images', type=pathlib.Path)
     parser.add_argument('--installation', type=pathlib.Path)
     parser.add_argument('--system-root', type=pathlib.Path, default=pathlib.Path('/'))
     args = parser.parse_args()
     try:
-        if args.action == 'storage-mode':
+        if args.action == 'project-query':
+            print(project_query(args.snapshot))
+        elif args.action == 'compare-projects':
+            count = compare_projects(args.snapshot, sys.stdin.buffer)
+            print(f'Verified {count} restored projects')
+        elif args.action == 'storage-mode':
             print(snapshot_storage_mode(args.snapshot))
         elif args.action == 'capture-account-storage':
             if not args.installation:

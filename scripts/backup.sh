@@ -125,10 +125,7 @@ while read -r name _state; do
       python3 "$script_dir/migration-verify.py" check-sftp-mounts "${name#zh-sftp-}"
   fi
 done < "$staging/runtime-state.txt"
-project_inventory="SELECT coalesce(json_agg(json_build_object('id',id,'storage_mb',storage_mb,'execution_mode',execution_mode,'status',status)),'[]') FROM projects"
-if [[ $storage_mode == account ]]; then
-  project_inventory="SELECT coalesce(json_agg(json_build_object('id',id,'owner_id',user_id,'storage_mb',storage_mb,'execution_mode',execution_mode,'status',status)),'[]') FROM projects"
-fi
+project_inventory=$(python3 "$script_dir/migration-verify.py" project-query /opt/zawertun-host)
 docker compose exec -T postgres psql -X -A -t -v ON_ERROR_STOP=1 -U zawertun -d zawertun -c "$project_inventory" \
   > "$staging/project-state.json"
 running_output=$(docker ps --filter label=zawertun.project --format '{{.ID}}')

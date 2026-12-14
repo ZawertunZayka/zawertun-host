@@ -94,3 +94,21 @@ Po przywróceniu lokalnej dostępności źródła włącz jego zatwierdzony kone
 Lokalne testy automatyczne obejmują sumy kontrolne, spójność UUID i rozmiarów obrazów, odrzucanie stanów przejściowych, zachowanie trybów plików ext4 podczas rundy archiwizacji, odmowę niebezpiecznych celów Docker i dowiązań w archiwach kluczy oraz odtworzenie plikowego sekretu Microsoft. Sprawdzają także prywatne, nieaktywne odtworzenie konfiguracji operatora i poświadczeń restic. Uruchom je przez `python3 -m unittest discover -s tests -p test_migration.py`. Próba całej platformy na maszynie AlmaLinux lub Rocky wymaga osobnego środowiska z Dockerem, SELinux Enforcing i urządzeniami loop. Potwierdź jej wynik w `STATUS.md` przed przełączeniem ruchu.
 
 Scenariusz `tests/migration-roundtrip.sh` wymaga oznaczonej pustej maszyny próbnej. Sprawdza przerwanie kopii po `fsfreeze`, odmowę zapisu kopii na zbyt małym osobnym systemie plików, wznowienie źródła, pełne odtworzenie danych oraz ponowny login obu kont. Po odtworzeniu łączy się przez SFTP z kontrolą oryginalnego klucza hosta i dotychczasowym kluczem klienta. Obecność scenariusza w repozytorium jest oddzielna od zapisanego wyniku jego wykonania.
+
+### Kontrola odtworzonego PostgreSQL
+
+W katalogu instalacji z działającą usługą postgres uruchom
+`sudo bash scripts/restore-postgres-trial.sh`. Wymagany jest lokalny obraz
+tej usługi i zaufana kopia dzienna. Skrypt bierze współdzieloną blokadę
+kopii i sprawdza cały manifest. Prywatny kontener bez sieci importuje
+zrzut do tmpfs (128 MiB), restartuje PostgreSQL i przekazuje spis projektów
+do weryfikatora. Przy większej bazie użyj osobnego środowiska próbnego.
+Nie przekierowuj surowego spisu do dziennika.
+
+Kopia, próba oraz odtworzenie na pustym serwerze korzystają z jednego
+zapytania. Po imporcie każdy UUID, stan, tryb wykonania i przydział
+musi odpowiadać project-state.json. W trybie account wymagany jest
+także zgodny właściciel. Starsze kopie w trybie project nie zawierają
+właściciela w tym pliku. Rozbieżność zatrzymuje odtwarzanie przed importem
+MariaDB i uruchomieniem środowisk. Zachowaj izolację celu, sprawdź źródło
+kopii i zacznij ponownie na pustym celu. Nie poprawiaj ręcznie manifestu.

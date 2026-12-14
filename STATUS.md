@@ -1,3 +1,11 @@
+## 2026-12-14 — Compare recovered projects against backup inventory
+
+The isolated PostgreSQL 17 restore verified all three project records after
+restart, including owner UUIDs in shared storage mode. Full snapshot verification
+passed first. The same check now gates empty-target restore before MariaDB.
+Local Python discovery passed 178 tests. The live installation was not replaced.
+A complete [disposable migration](docs/MIGRATION.md) remains pending.
+
 ## 2026-12-14 — Manual PHP stop and account quota rehearsal
 
 [CI on e789817](https://github.com/ZawertunZayka/zawertun-host/actions/runs/49366234856)

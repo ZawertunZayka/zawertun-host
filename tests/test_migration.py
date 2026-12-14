@@ -59,6 +59,31 @@ class MigrationSnapshotTest(unittest.TestCase):
         manifest = ''.join(f'{migration.digest(self.snapshot / name)}  ./{name}\n' for name in sorted(files))
         (self.snapshot / 'SHA256SUMS').write_text(manifest)
 
+    def test_restored_inventory_checks_owner_and_all_project_fields(self):
+        path = self.snapshot / 'project-state.json'
+        row = json.loads(path.read_text())[0]
+        self.assertNotIn('owner_id', migration.project_query(self.snapshot))
+        self.assertEqual(migration.compare_projects(self.snapshot, io.BytesIO(path.read_bytes())), 1)
+        (self.snapshot / '.env').write_text('STORAGE_MODE=account\n')
+        self.assertIn("'owner_id',user_id", migration.project_query(self.snapshot))
+        row['owner_id'] = '00112233-0000-0000-0000-000000000001'
+        other = dict(row, id='00112233-0000-0000-0000-000000000002')
+        path.write_text(json.dumps([row, other]))
+
+        def compare(rows):
+            return migration.compare_projects(self.snapshot, io.BytesIO(json.dumps(rows).encode()))
+
+        self.assertEqual(compare([other, row]), 2)
+        for key, value in [('owner_id', PROJECT), ('storage_mb', 128), ('status', 'stopped'),
+                           ('execution_mode', 'static'), ('id', row['owner_id'])]:
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, 'differ'):
+                compare([other, dict(row, **{key: value})])
+        for rows in ([row], [row, row], [], [other, row, dict(row, id=row['owner_id'])]):
+            with self.assertRaises(ValueError):
+                compare(rows)
+        with self.assertRaisesRegex(ValueError, 'exceeds limit'):
+            migration.compare_projects(self.snapshot, io.BytesIO(b' ' * (migration.MIB + 1)))
+
     def test_tenant_database_inventory_rejects_injection_duplicates_and_excess(self):
         valid = b'p0123456789abx0123ab\npabcdef012345xfixture'
         self.assertEqual(migration.tenant_database_names(valid), valid.decode().splitlines())
