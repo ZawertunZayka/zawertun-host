@@ -84,7 +84,8 @@ def _require_published(record, row):
         raise ValueError('Uncommitted or unrelated batch member')
 
 
-def _verify_pools(publisher, root, changed):
+def _verify_pools(publisher, root, changed, *, retained_at=None):
+    retained_at = retained_at or {}
     records = publisher.journal.read_batch()
     if {r['owner'] for r in records} != set(changed):
         raise ValueError('Batch membership mismatch')
@@ -97,11 +98,11 @@ def _verify_pools(publisher, root, changed):
         names = publisher._names(record)
         images.add(names['old'])
         metadata.add(names['old_manifest'])
-    _check_names(publisher, images, metadata)
+    _check_names(publisher, images - retained_at.keys(), metadata - retained_at.keys())
     for record in records:
         owner = record['owner']
         _require_published(record, changed[owner])
-        if publisher._inspect_record(record)['new_data'] != remaining.pop(owner):
+        if publisher._inspect_record(record, retained_at=retained_at)['new_data'] != remaining.pop(owner):
             raise ValueError('Active manifest drift')
     # Unchanged owners have no copy journal. Pin their already-computed
     # hashes to the first intent so retry and reverse detect byte drift.
@@ -168,6 +169,14 @@ def _commit(files, before, after, batch, rollback):
             raise ValueError('Configuration changed during publication')
 
 
+def _evidence_token(batch_id, digest, summary, records, unchanged):
+    evidence = [batch_id, digest, summary.root_inventory_sha256, summary.db_summaries_sha256, records]
+    # Preserve existing receipts only when no unchanged pools were omitted.
+    if unchanged:
+        evidence.append(unchanged)
+    return hashlib.sha256(json.dumps(evidence, sort_keys=True).encode()).hexdigest().encode()
+
+
 def activate(base, batch_id, snapshots, digest, root_json, db_json, *, rollback=False):
     """Use exactly the same reviewed post-SQL evidence for recovery and rollback."""
     if Path(base) != ENV_PATH.parent / 'data':
@@ -182,11 +191,7 @@ def activate(base, batch_id, snapshots, digest, root_json, db_json, *, rollback=
     with publication.Publication(base, batch=(batch_id, next(iter(changed)))) as publisher, contextlib.ExitStack() as stack:
         records, unchanged = _verify_pools(publisher, load(root_json), changed)
         fd = publisher.journal.fd
-        evidence = [batch_id, digest, summary.root_inventory_sha256, summary.db_summaries_sha256, records]
-        # Preserve existing receipts only when no unchanged pools were omitted.
-        if unchanged:
-            evidence.append(unchanged)
-        token = hashlib.sha256(json.dumps(evidence, sort_keys=True).encode()).hexdigest().encode()
+        token = _evidence_token(batch_id, digest, summary, records, unchanged)
         files = []
         for path in (ENV_PATH, POLICY_PATH):
             parent = _POLICY.protected_parent(path)

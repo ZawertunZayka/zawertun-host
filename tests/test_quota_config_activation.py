@@ -15,6 +15,7 @@ import account_quota_journal as journal
 import account_quota_publication as publication
 import quota_config_activation as activation
 import quota_config_snapshot as snapshot
+import quota_retention as retention
 import test_quota_cutover_plan as inventory
 
 
@@ -327,6 +328,85 @@ class ActivationTest(unittest.TestCase):
         self.assertEqual(self.collect({}), raw)
         self.assertEqual(activation.activate(*args, rollback=True), 'restored_fenced')
         self.assert_pair(self.config.old_env, self.config.old_policy)
+
+    def relocate(self, restore=False):
+        return retention.relocate(self.base, self.batch, self.snapshots, self.digest,
+                                  inventory.encoded(self.root), inventory.encoded(self.db), restore=restore)
+
+    def test_retention_interruptions_replay_both_directions(self):
+        vault = self.base / ('.quota-retained-' + self.batch)
+        original = next(self.image.parent.glob('.quota-old-*.img'))
+        metadata = next(self.metadata.parent.glob('.quota-old-*.json'))
+        fingerprint = [(p.stat().st_ino, p.read_bytes()) for p in (original, metadata)]
+        self.activate()
+        move = publication.rename_noreplace
+
+        def interrupt(*args, **kwargs):
+            move(*args, **kwargs)
+            raise InterruptedError()
+
+        for restore in (False, True):
+            with patch.object(publication, 'rename_noreplace', side_effect=interrupt):
+                with self.assertRaises(InterruptedError):
+                    self.relocate(restore)
+            self.assertEqual(list(vault.iterdir()), [vault / original.name])
+            with self.assertRaises(ValueError):
+                self.activate(rollback=True)
+            result = 'originals_returned_fenced' if restore else 'originals_retained_fenced'
+            for _ in range(2):
+                self.assertEqual(self.relocate(restore), result)
+            for path, expected in zip((original, metadata), fingerprint):
+                current = path if restore else vault / path.name
+                self.assertEqual((current.stat().st_ino, current.read_bytes()), expected)
+                self.assertEqual(path.exists(), restore)
+            self.assert_pair(self.config.new_env, self.config.new_policy)
+        self.assertEqual(self.activate(rollback=True), 'restored_fenced')
+
+    def test_retention_requires_verified_settings_and_exact_receipts(self):
+        with self.assertRaises(ValueError):
+            self.relocate()
+        self.activate()
+        self.env.write_bytes(self.config.new_env + b'# drift\n')
+        with self.assertRaises(ValueError):
+            self.relocate()
+        self.env.write_bytes(self.config.new_env)
+        self.db['owners'][0]['planHash'] = 'e' * 64
+        with self.assertRaises(ValueError):
+            self.relocate()
+        self.assertFalse((self.base / ('.quota-retained-' + self.batch)).exists())
+
+    def test_refuse_tampering_or_duplicate_retained_files(self):
+        self.activate()
+        self.relocate()
+        vault = self.base / ('.quota-retained-' + self.batch)
+        image = next(vault.glob('*.img'))
+        duplicate = self.image.parent / image.name
+        duplicate.write_bytes(image.read_bytes())
+        with self.assertRaises(ValueError):
+            self.relocate(True)
+        duplicate.unlink()
+        image.write_bytes(b'X' * 1200)
+        with self.assertRaises(ValueError):
+            self.relocate(True)
+        self.assertEqual(len(list(vault.iterdir())), 2)
+        self.assert_pair(self.config.new_env, self.config.new_policy)
+
+    def test_reject_untrusted_retention_directory(self):
+        self.activate()
+        vault = self.base / ('.quota-retained-' + self.batch)
+        vault.symlink_to(self.snapshots)
+        with self.assertRaises(OSError):
+            self.relocate()
+        vault.unlink()
+        vault.mkdir(mode=0o700)
+        vault.chmod(0o755)
+        with self.assertRaises(ValueError):
+            self.relocate()
+        vault.chmod(0o700)
+        (vault / 'unexpected').touch()
+        with self.assertRaises(ValueError):
+            self.relocate()
+        self.assert_pair(self.config.new_env, self.config.new_policy)
 
 
 if __name__ == '__main__':

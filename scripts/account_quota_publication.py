@@ -20,14 +20,18 @@ MIB = 1024**2
 MAX_MANIFEST = 65536
 
 
-def rename_noreplace(parent, source, destination):
+def rename_noreplace(parent, source, destination, *, target=None):
+    if target is None:
+        target = parent
     libc = ctypes.CDLL(None, use_errno=True)
     function = libc.renameat2
     function.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
     function.restype = ctypes.c_int
-    if function(parent, os.fsencode(source), parent, os.fsencode(destination), 1):
+    if function(parent, os.fsencode(source), target, os.fsencode(destination), 1):
         code = ctypes.get_errno()
         raise OSError(code, os.strerror(code))
+    if target != parent:
+        os.fsync(target)
     os.fsync(parent)
 
 
@@ -164,17 +168,21 @@ class Publication:
         self._held()
         return self._inspect_record(self.journal.read())
 
-    def _inspect_record(self, record):
+    def _inspect_record(self, record, *, retained_at=None):
         self._held()
         if record['phase'] not in ('verified', 'publishing', 'published') or record['aborted']:
             raise ValueError('Journal does not permit publication')
         names = self._names(record)
+        retained_at = retained_at or {}
+        if names['old'] in retained_at:
+            path = self.journal.base / ('.quota-retained-' + self.batch[0]) / names['old']
+            self.require_detached(record['owner'], [path])
         self.require_detached(record['owner'], [names[key] for key in ('active', 'candidate', 'old')])
         published = record['phase'] == 'published'
         sizes = record['target_mib'] * MIB if published else (record['source_mib'] * MIB, record['target_mib'] * MIB)
         active = self._file(self.images, names['active'], sizes)
         candidate = self._file(self.images, names['candidate'], record['target_mib'] * MIB)
-        old = self._file(self.images, names['old'], record['source_mib'] * MIB)
+        old = self._file(retained_at.get(names['old'], self.images), names['old'], record['source_mib'] * MIB)
         if active == record['source_sha256'] and old is None and candidate == record['candidate_sha256']:
             state = 'prepared'
             self._file(self.images, names['active'], record['source_mib'] * MIB)
@@ -187,7 +195,7 @@ class Publication:
         else:
             raise ValueError('Ambiguous image publication state')
         current = self._file(self.meta, names['manifest'], raw=True)
-        retained = self._file(self.meta, names['old_manifest'], raw=True)
+        retained = self._file(retained_at.get(names['old_manifest'], self.meta), names['old_manifest'], raw=True)
         if current is None:
             raise ValueError('Missing active account manifest')
         if state != 'prepared' and retained is None:

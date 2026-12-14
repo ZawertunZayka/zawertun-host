@@ -343,6 +343,14 @@ args=(home/'data',os.environ['LAB_BATCH'],home/'private',sys.argv[2])
 root=activation.collect_root(*args,db.encode(),b'{}')
 if json.loads(root)['owners'] != [{'owner':expected['owner'],'manifest':expected}]:
  raise RuntimeError('Published root inventory mismatch')
+saved=home/'private'/'root-inventory.json'
+if not saved.exists():
+ with saved.open('xb') as stream:
+  stream.write(root)
+  stream.flush()
+  os.fsync(stream.fileno())
+if saved.read_bytes()!=root:
+ raise RuntimeError('Root evidence changed across processes')
 activation.activate(*args,root,db.encode(),rollback=sys.argv[3]=='reverse')
 """
     for direction, first, final in (('forward', env, (plan.new_env, plan.new_policy)),
@@ -354,5 +362,43 @@ activation.activate(*args,root,db.encode(),rollback=sys.argv[3]=='reverse')
                 raise RuntimeError('Quota config pair recovery failed')
             if not (home / 'data' / '.account-migration.pending').is_file():
                 raise RuntimeError('Missing batch fence')
+        if direction == 'forward':
+            exercise_retention(home, batch, digest_value, db, environment)
     sql_phase(cluster, 'rollback', state)
     print('config_apply_exit_resume=true config_reverse_exit_resume=true config_sql_fixture=postgresql sql_restart_replay=true')
+
+def exercise_retention(home, batch, digest_value, db, environment):
+    """Kill the offline mover after each first rename. Restart with saved bytes."""
+    require_lab()
+    tx, owner = batch
+    evidence = (home / 'private' / 'root-inventory.json').read_bytes().decode()
+    child = """import os,sys,pathlib,json
+import quota_config_activation as activation
+import quota_retention as retention
+home=pathlib.Path(sys.argv[1])
+activation.ENV_PATH=home/'.env'
+activation.POLICY_PATH=home/'policy'
+move=retention.publication.rename_noreplace
+def interrupt(*args,**kwargs):
+ move(*args,**kwargs)
+ os._exit(23)
+if sys.argv[4]=='stop':
+ retention.publication.rename_noreplace=interrupt
+root,db=json.load(sys.stdin)
+retention.relocate(home/'data',os.environ['LAB_BATCH'],home/'private',sys.argv[2],
+                   root.encode(),db.encode(),restore=sys.argv[3]=='return')
+"""
+    base = home / 'data'
+    directory = base / ('.quota-retained-' + tx)
+    for direction, count in (('park', 2), ('return', 0)):
+        for mode, code, size in (('stop', 23, 1), ('resume', 0, count)):
+            result = subprocess.run([sys.executable, '-c', child, str(home), digest_value, direction, mode],
+                                    env=environment, input=json.dumps([evidence, db]).encode(), timeout=120)
+            if result.returncode != code or len(list(directory.iterdir())) != size:
+                raise RuntimeError('Unexpected retained file recovery state')
+            if not (base / '.account-migration.pending').is_file():
+                raise RuntimeError('Missing retention fence')
+        if direction == 'park':
+            assert os.listdir(base / 'account-images') == [owner + '.img']
+            assert set(os.listdir(base / 'account-meta')) == {owner + '.json', '.writer.lock'}
+    print('retention_rename_crash_resume=true retention_return_crash_resume=true retention_fenced=true')
