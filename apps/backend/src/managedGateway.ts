@@ -2,9 +2,44 @@ import {once} from 'node:events';
 import type {RequestListener} from 'node:http';
 import {managedHttpReader,PhpBusy} from './managedHttp.js';
 
+// Keep a short FIFO in front of SQL. A waiting request owns no PHP lease.
+function admission(){
+ let running=0;
+ const queue=new Set<()=>void>();
+ const hosts=new Map<string,number>();
+ const leave=()=>{
+  const next=queue.values().next().value;
+  if(next)next();
+  else running--;
+ };
+ return async (host:string,signal:AbortSignal)=>{
+  if(running<32){running++;return leave;}
+  if(queue.size>=68||(hosts.get(host)??0)>=4)throw new PhpBusy();
+  signal.throwIfAborted();
+  await new Promise<void>((resolve,reject)=>{
+   const remove=()=>{
+    clearTimeout(timer);
+    signal.removeEventListener('abort',cancel);
+    queue.delete(start);
+    const n=hosts.get(host)!;
+    if(n===1)hosts.delete(host);
+    else hosts.set(host,n-1);
+   };
+   const start=()=>{remove();resolve();};
+   const cancel=()=>{remove();reject(new PhpBusy());};
+   const timer=setTimeout(cancel,1000);
+   signal.addEventListener('abort',cancel,{once:true});
+   hosts.set(host,(hosts.get(host)??0)+1);
+   queue.add(start);
+  });
+  return leave;
+ };
+}
+
 // Private adapter for anonymous PHP reads. Never register on the panel host.
 // The server creating this listener must enforce its own connection limits.
 export function managedGateway(read:ReturnType<typeof managedHttpReader>):RequestListener{
+ const enter=admission();
  return async (req,res)=>{
   const client=new AbortController();
   res.once('close',()=>client.abort());
@@ -29,7 +64,10 @@ export function managedGateway(read:ReturnType<typeof managedHttpReader>):Reques
    res.shouldKeepAlive=false;
    return error(400,'Nieprawidłowe żądanie.');
   }
+  let leave:(()=>void)|undefined;
   try{
+   leave=await enter(req.headers.host??'',client.signal);
+   client.signal.throwIfAborted();
    const status=await read({host:req.headers.host??'',method:req.method,path:req.url??'',signal:client.signal},
     async(_,chunk)=>{
      if(!res.write(chunk))await once(res,'drain',{signal:client.signal});
@@ -50,6 +88,6 @@ export function managedGateway(read:ReturnType<typeof managedHttpReader>):Reques
    if(e instanceof Error&&e.message==='PHP_ROUTE_UNAVAILABLE')return error(404,'Projekt jest niedostępny.');
    if(e instanceof Error&&e.message==='RUNTIME_ACTIVITY_UNAVAILABLE')return error(503,'Środowisko PHP jest chwilowo niedostępne.');
    error(502,'Nie udało się pobrać odpowiedzi projektu.');
-  }
+  }finally{leave?.();}
  };
 }

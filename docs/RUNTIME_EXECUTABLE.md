@@ -364,3 +364,33 @@ request throttling and isolated per-site session support before public use.
 Run node --import tsx --test test/managedHttp.test.ts test/managedGateway.test.ts
 in apps/backend. The Docker job also verifies the PHP body and no-store
 header through the socket before running the existing manual-stop checks.
+
+### Short burst queue, local experiment on 2026-12-14
+
+Run in apps/backend on Linux with CPUs 0-3 available:
+
+    taskset -c 0-3 node --max-old-space-size=256 --import tsx test/gateway-wave.mjs
+
+The gateway allows 32 active reads and up to 68 FIFO waiters (four per
+host) for one second before SQL, then returns 503 with Retry-After. The
+queue holds no runtime activities. Each wave issues 300 requests against
+300 synthetic hostnames. An in-process HTTP responder delays 10 ms and
+echoes the hostname. Client, gateway and responder share one Node 26.12.1
+process on an i5-12450H. CPU affinity covers four logical CPUs. The V8
+old-space cap does not limit RSS. No 13 GiB cgroup, disk workload, real
+SQL, Docker or PHP is involved.
+
+| Clients | 503 before (cddd172) | 503 queued | Queued p95 ms, all requests |
+|---:|---:|---:|---:|
+| 10 | 0 | 0 | 72.7 |
+| 30 | 0 | 0 | 90.4 |
+| 50 | 235 | 0 | 82.4 |
+| 100 | 237 | 0 | 169.3 |
+| 300 | 102 | 74 | 243.9 |
+| 30 after burst | 0 | 0 | 66.4 |
+
+One comparison, timing sensitive. Another queued run had 66 refusals at
+300. All other replies matched their target. Active leases returned to
+zero. A fast refusal lets a worker send another request earlier, so the
+number of errors need not grow monotonically across waves. These numbers
+do not establish production capacity or resolve the static engine benchmark.

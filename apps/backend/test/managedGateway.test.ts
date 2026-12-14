@@ -74,3 +74,30 @@ test('busy gateway responds with a bounded retry delay',async t=>{
  assert.equal(result.headers['retry-after'],'5');
  assert.match(result.body,/Serwer jest zajęty/);
 });
+
+test('saturated gateway bounds waits per host and expires without reaching SQL',{timeout:6000},async t=>{
+ let release!:()=>void,full!:()=>void;
+ const wait=new Promise<void>(resolve=>{release=resolve;});
+ const ready=new Promise<void>(resolve=>{full=resolve;});
+ let reads=0;
+ const port=await listen(t,managedGateway(async()=>{
+  if(++reads===32)full();
+  await wait;
+  throw Error('PHP_ROUTE_UNAVAILABLE');
+ }));
+ const occupied=Array.from({length:32},(_,i)=>call(port,'/','GET','p'+i+'.example.test'));
+ try{
+  await ready;
+  const results=await Promise.all(Array.from({length:5},()=>call(port)));
+  assert.equal(reads,32);
+  for(const result of results){
+   assert.equal(result.status,503);
+   assert.equal(result.headers['retry-after'],'5');
+  }
+ }finally{
+  release();
+  await Promise.all(occupied);
+ }
+ assert.equal((await call(port)).status,404);
+ assert.equal(reads,33);
+});
