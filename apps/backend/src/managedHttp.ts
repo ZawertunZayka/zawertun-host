@@ -1,4 +1,5 @@
 import {request, type IncomingMessage} from 'node:http';
+import {addAbortListener} from 'node:events';
 import type {Socket} from 'node:net';
 import type {runtimeActivityClient} from './runtimeActivity.js';
 
@@ -22,6 +23,18 @@ function active(route:Binding|null,host:string):route is Binding{
  return route!==null&&route.host===host&&route.eligible===true&&
   route.runtime==='php'&&route.mode==='docker'&&route.status==='running'&&
   /^[0-9a-f]{64}$/.test(route.container);
+}
+
+// A stalled downstream write must not pin the reader after disconnect.
+// Remove the cancellation callback on each completed write.
+async function deliver(signal:AbortSignal,sink:Sink,response:IncomingMessage,chunk:Buffer){
+ signal.throwIfAborted();
+ let listener:ReturnType<typeof addAbortListener>|undefined;
+ const aborted=new Promise<never>((_,reject)=>{
+  listener=addAbortListener(signal,()=>reject(Error('PHP_DOWNSTREAM_CLOSED')));
+ });
+ try{await Promise.race([aborted,sink(response,chunk)]);}
+ finally{listener?.[Symbol.dispose]();}
 }
 
 // Private GET/HEAD transport. No browser cookies, panel credentials, redirects
@@ -52,14 +65,18 @@ export function managedHttpReader({acquire,resolve,connect}:Dependencies){
    try{
     await check();
     socket=await connect(binding,AbortSignal.any([signal,AbortSignal.timeout(5000)]));
+    // The peer can reset while the last authorization query is pending.
+    socket.on('error',()=>socket?.destroy());
     await check();
     const upstream=socket;
     if(upstream.destroyed||!upstream.writable||!upstream.readable)unavailable();
     // Once dispatched the client can go away while PHP is still working.
     // Drain a complete response before releasing. Never replay the request.
+    const deadline=AbortSignal.timeout(30000);
+    const delivery=AbortSignal.any([signal,deadline]);
     const response=await new Promise<IncomingMessage>((accept,reject)=>{
      const req=request({method,path,host,headers:{Host:host,Connection:'close'},
-      createConnection:()=>upstream,signal:AbortSignal.timeout(30000),maxHeaderSize:16384},accept);
+      createConnection:()=>upstream,signal:deadline,maxHeaderSize:16384},accept);
      req.on('error',()=>reject(Error('PHP_RESPONSE_UNCONFIRMED')));
      req.on('upgrade',(_r,s)=>{s.destroy();reject(Error('PHP_RESPONSE_UNCONFIRMED'));});
      dispatched=true;
@@ -68,7 +85,7 @@ export function managedHttpReader({acquire,resolve,connect}:Dependencies){
     let failed=false;
     for await(const chunk of response){
      if(!failed&&!signal.aborted){
-      try{await sink(response,chunk);}catch{failed=true;}
+      try{await deliver(delivery,sink,response,chunk);}catch{failed=true;}
      }
     }
     if(!response.complete)throw Error('PHP_RESPONSE_UNCONFIRMED');

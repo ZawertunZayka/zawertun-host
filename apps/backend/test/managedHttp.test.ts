@@ -102,3 +102,54 @@ test('truncated upstream is never replayed or reported complete',async t=>{
  await assert.rejects(f.read(req,async()=>{}));
  assert.deepEqual(f.stats(),[1,1,0]);
 });
+
+test('a disconnect interrupts a blocked downstream write without retaining the slot',{timeout:3000},async t=>{
+ const f=await fixture((_,res)=>res.end('content'));
+ t.after(f.close);
+ const abort=new AbortController();
+ await assert.rejects(f.read({...req,signal:abort.signal},async()=>{
+  abort.abort();
+  await new Promise<void>(()=>{});
+ }),{name:'AbortError'});
+ assert.deepEqual(f.stats(),[1,1,1]);
+});
+
+test('32 readers bound concurrent work before any further lookup',async()=>{
+ let release!:()=>void;
+ const wait=new Promise<void>(resolve=>{release=resolve;});
+ let lookups=0;
+ const read=managedHttpReader({
+  resolve:async()=>{lookups++;await wait;return null;},
+  acquire:async()=>assert.fail(),
+  connect:async()=>assert.fail(),
+ });
+ const queued=Array.from({length:32},()=>assert.rejects(read(req,async()=>{}),/PHP_ROUTE_UNAVAILABLE/));
+ await assert.rejects(read(req,async()=>{}),/PHP_ROUTE_UNAVAILABLE/);
+ assert.equal(lookups,32);
+ release();
+ await Promise.all(queued);
+ await assert.rejects(read(req,async()=>{}),/PHP_ROUTE_UNAVAILABLE/);
+ assert.equal(lookups,33);
+});
+
+test('route revision changing during connection prevents any HTTP bytes',async t=>{
+ const server=createServer(()=>assert.fail('stale request reached PHP'));
+ server.listen(0,'127.0.0.1');
+ await once(server,'listening');
+ t.after(()=>{server.closeAllConnections();server.close();});
+ const addr=server.address();
+ assert.ok(addr&&typeof addr!=='string');
+ let revision='1',finished=0;
+ const read=managedHttpReader({
+  resolve:async()=>({...route,revision}),
+  acquire:async()=>({async confirmFinished(){finished++;}}),
+  connect:async()=>{
+   const socket=createConnection(addr.port,'127.0.0.1');
+   await once(socket,'connect');
+   revision='2';
+   return socket;
+  },
+ });
+ await assert.rejects(read(req,async()=>{}),/PHP_ROUTE_UNAVAILABLE/);
+ assert.equal(finished,1);
+});
