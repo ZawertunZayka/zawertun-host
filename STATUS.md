@@ -2,10 +2,11 @@
 
 [CI on e789817](https://github.com/ZawertunZayka/zawertun-host/actions/runs/49366234856)
 passed with a real PHP response and two terminals active during stop.
-Local Python discovery passed 175 tests. An isolated, unmounted copy of
+Local Python discovery passed 177 tests. An isolated, unmounted copy of
 one daily backup passed a 1200 to 512 MiB trial with 65 entries verified.
 e2fsck created an empty lost+found on the copy. The archive digest matched
-afterwards. Live quotas and routing are unchanged. Restore, rollback and
+afterwards. After a temporary image swap, the restored 1200 MiB image
+matched the original SHA-256 and passed read-only e2fsck. Live quotas and routing are unchanged. Full service restore, configuration rollback and
 full-stack load acceptance remain open. See [trial limits](docs/SHARED_ACCOUNT_STORAGE.md).
 
 ## 2026-12-14 — HTTP transport through the Rust manager

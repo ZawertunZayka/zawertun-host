@@ -60,7 +60,7 @@ class Trial(unittest.TestCase):
         expected = hashlib.sha256(backup.read_bytes()).hexdigest()
         with backup.open('rb') as stream:
             result = trial.rehearse(stream, expected, self.root)
-        self.assertEqual(result['images'], [{'entries_verified': 2, 'source_mib': 1200, 'trial_mib': 512, 'clean': True, 'lost_found_created': False}])
+        self.assertEqual(result['images'], [{'image_rollback_verified': True, 'entries_verified': 2, 'source_mib': 1200, 'trial_mib': 512, 'clean': True, 'lost_found_created': False}])
         self.assertFalse(result['ready_for_migration'])
         self.assertEqual(hashlib.sha256(backup.read_bytes()).hexdigest(), expected)
         self.assertEqual(image.stat().st_size, 1200 * trial.MIB)
@@ -105,3 +105,25 @@ class Trial(unittest.TestCase):
         self.assertEqual(entries, separate)
         self.assertNotEqual(links, split)
         self.assertNotEqual(separate, inventory(13, 2)[0])
+
+    def test_round_trip_refuses_wrong_original_digest(self):
+        active, candidate = self.root / 'active.img', self.root / 'copy.img'
+        active.write_bytes(b'changed')
+        candidate.write_bytes(b'new')
+        with patch.object(trial, 'fingerprint', return_value=({}, frozenset())), patch.object(trial, 'check') as check:
+            with self.assertRaisesRegex(ValueError, 'rollback image digest mismatch'):
+                trial.round_trip(active, candidate, hashlib.sha256(b'old').digest(), ({}, frozenset()))
+            check.assert_not_called()
+        self.assertEqual(active.read_bytes(), b'changed')
+        self.assertEqual(candidate.read_bytes(), b'new')
+
+    def test_round_trip_preserves_occupied_destination(self):
+        active, candidate = self.root / 'active.img', self.root / 'copy.img'
+        active.write_bytes(b'old')
+        candidate.write_bytes(b'new')
+        retained = self.root / 'retained.img'
+        retained.write_bytes(b'other')
+        with self.assertRaisesRegex(ValueError, 'occupied trial destination'):
+            trial.round_trip(active, candidate, b'', None)
+        self.assertEqual(retained.read_bytes(), b'other')
+        self.assertEqual(active.read_bytes(), b'old')

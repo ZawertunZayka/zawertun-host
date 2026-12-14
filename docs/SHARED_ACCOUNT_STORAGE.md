@@ -488,3 +488,12 @@ są osobne próby przywrócenia oraz wycofania migracji offline.
 
 Przy wznowieniu migracji starsze potwierdzenia bez sum kontrolnych
 niezmienionych pul wymagają weryfikacji. Nie usuwaj blokady migracji.
+
+Próba zapisuje dwie rzadkie kopie w prywatnym katalogu. Wymaga wolnego
+miejsca na dwa pełne obrazy i 512 MiB zapasu. Po zmniejszeniu drugiej
+kopii wykonuje zamianę nazw z synchronizacją katalogu po każdym kroku.
+Ponownie sprawdza widoczne pliki, przywraca pierwszy obraz, porównuje
+SHA-256 wszystkich jego bajtów ze strumieniem wejściowym i uruchamia
+e2fsck w trybie tylko do odczytu. Pole image_rollback_verified dotyczy
+wyłącznie obrazu. Próba nie uruchamia brokera, dziennika publikacji,
+PostgreSQL ani usług użytkowników.

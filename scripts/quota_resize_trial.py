@@ -130,28 +130,63 @@ def fingerprint(image):
     return entries, groups
 
 
+def round_trip(active, candidate, original_digest, target_inventory):
+    """Simulate offline file swaps in a private scratch directory only."""
+    retained = active.parent / 'retained.img'
+    parent = os.open(active.parent, os.O_DIRECTORY | os.O_RDONLY)
+    try:
+        def move(src, dst):
+            if os.path.lexists(dst):
+                raise ValueError('occupied trial destination')
+            src.rename(dst)
+            os.fsync(parent)
+
+        with candidate.open('rb') as stream:
+            os.fsync(stream.fileno())
+        move(active, retained)
+        move(candidate, active)
+        if fingerprint(active) != target_inventory:
+            raise ValueError('published trial inventory mismatch')
+        move(active, candidate)
+        move(retained, active)
+        digest = hashlib.sha256()
+        with active.open('rb') as stream:
+            for chunk in iter(lambda: stream.read(MIB), b''):
+                digest.update(chunk)
+        if digest.digest() != original_digest:
+            raise ValueError('rollback image digest mismatch')
+        check('rollback check', ['/usr/sbin/e2fsck', '-fn', active])
+    finally:
+        os.close(parent)
+
+
 def trial_image(source, size, directory):
     if not TARGET < size <= 4096 * MIB or size % MIB:
         raise ValueError('unsupported source capacity')
-    if shutil.disk_usage(directory).free < size + 512 * MIB:
+    if shutil.disk_usage(directory).free < 2 * size + 512 * MIB:
         raise ValueError('insufficient staging space')
     with tempfile.TemporaryDirectory(dir=directory, prefix='quota-trial-') as work:
         image = Path(work) / 'copy.img'
+        active = Path(work) / 'active.img'
+        original = hashlib.sha256()
         remaining = size
         zero = bytes(MIB)
-        with image.open('xb') as output:
+        with image.open('xb') as output, active.open('xb') as baseline:
             while remaining:
                 block = source.read(MIB)
                 if len(block) != MIB:
                     raise ValueError('truncated source')
-                if block == zero:
-                    output.seek(MIB, os.SEEK_CUR)
-                else:
-                    output.write(block)
+                original.update(block)
+                for stream in (output, baseline):
+                    if block == zero:
+                        stream.seek(MIB, os.SEEK_CUR)
+                    else:
+                        stream.write(block)
                 remaining -= MIB
-            output.truncate(size)
-            output.flush()
-            os.fsync(output.fileno())
+            for stream in (output, baseline):
+                stream.truncate(size)
+                stream.flush()
+                os.fsync(stream.fileno())
         check('source check', ['/usr/sbin/e2fsck', '-fn', image])
         before, links = fingerprint(image)
         created = prepare_copy(image)
@@ -160,12 +195,14 @@ def trial_image(source, size, directory):
             raise ValueError('unexpected image length')
         check('target check', ['/usr/sbin/e2fsck', '-fn', image])
         after, new_links = fingerprint(image)
+        target_inventory = after.copy(), new_links
         if created and (b'lost+found',) not in before:
             if after.pop((b'lost+found',), None) != (b'040700', b'0', b'0'):
                 raise ValueError('unexpected recovery directory')
         if before != after or links != new_links:
             raise ValueError('content or ownership changed during rehearsal')
-        return {'entries_verified': len(before), 'source_mib': size // MIB, 'trial_mib': TARGET // MIB, 'clean': True, 'lost_found_created': created}
+        round_trip(active, image, original.digest(), target_inventory)
+        return {'image_rollback_verified': True, 'entries_verified': len(before), 'source_mib': size // MIB, 'trial_mib': TARGET // MIB, 'clean': True, 'lost_found_created': created}
 
 
 def rehearse(stream, expected, directory):
