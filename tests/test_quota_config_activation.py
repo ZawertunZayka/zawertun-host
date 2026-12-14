@@ -172,6 +172,32 @@ class ActivationTest(unittest.TestCase):
             self.assert_pair(self.config.old_env, self.config.old_policy)
             extra.unlink()
 
+    def test_hidden_entries_block_activation_and_recovery_until_resolved(self):
+        images, meta = self.image.parent, self.metadata.parent
+        other = str(uuid.uuid4())
+        for path in (images / f'.quota-old-{other}.img', images / f'.quota-{other}.img',
+                     meta / f'.quota-old-{other}.json', meta / '.pool-incomplete',
+                     meta / f'.freeze-{other}'):
+            with self.subTest(path=path.name):
+                path.write_bytes(b'unknown')
+                with self.assertRaisesRegex(ValueError, 'Unexpected active inventory'):
+                    self.activate()
+                self.assert_pair(self.config.old_env, self.config.old_policy)
+                path.unlink()
+
+        self.interrupt(self.env)
+        stray = meta / '.hidden-link'
+        stray.symlink_to(self.base / 'missing')
+        for rollback in (False, True):
+            with self.assertRaisesRegex(ValueError, 'Unexpected active inventory'):
+                self.activate(rollback)
+            self.assert_pair(self.config.new_env, self.config.old_policy)
+        self.assertTrue(stray.is_symlink())
+        stray.unlink()
+        self.assertEqual(self.activate(), 'activated_fenced')
+        self.assertEqual(self.activate(rollback=True), 'restored_fenced')
+        self.assert_pair(self.config.old_env, self.config.old_policy)
+
     def test_rollback_refuses_operator_changes(self):
         self.activate()
         foreign = self.config.new_env + b'# operator change\n'

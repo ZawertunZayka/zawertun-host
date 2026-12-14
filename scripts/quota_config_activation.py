@@ -22,9 +22,15 @@ def _verify_pools(publisher, root, changed):
         raise ValueError('Batch membership mismatch')
     manifests = {r['owner']: r['manifest'] for r in root['owners'] if 'manifest' in r}
     remaining = dict(manifests)
-    for fd, suffix in ((publisher.images, '.img'), (publisher.meta, '.json')):
-        if {n for n in os.listdir(fd) if not n.startswith('.')} != {o + suffix for o in manifests}:
-            raise ValueError('Unexpected active inventory')
+    # Published batches retain exactly one rollback pair per changed pool.
+    images = {owner + '.img' for owner in manifests}
+    metadata = {owner + '.json' for owner in manifests} | {'.writer.lock'}
+    for record in records:
+        names = publisher._names(record)
+        images.add(names['old'])
+        metadata.add(names['old_manifest'])
+    if set(os.listdir(publisher.images)) != images or set(os.listdir(publisher.meta)) != metadata:
+        raise ValueError('Unexpected active inventory')
     for record in records:
         owner = record['owner']
         row = changed[owner]
