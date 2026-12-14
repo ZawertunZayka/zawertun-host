@@ -354,7 +354,7 @@ No migration or production activation is needed to roll back the lab.
 
 The lab now opens a temporary Unix socket inside its private directory.
 The gateway streams GET and HEAD, including empty responses. It
-only copies Content-Type, forces no-store and nosniff, and rejects redirects,
+copies Content-Type, forces no-store and nosniff, and rejects external redirects,
 unsupported cookies, encoded and partial replies. It never forwards panel credentials.
 Admission allows 32 simultaneous reads including SQL resolution. After the
 first lookup each owner can hold eight slots across all projects. This bound
@@ -428,7 +428,7 @@ Invalid or duplicate browser tokens start anonymously. The gateway rejects
 other Set-Cookie names, Domain, non-root paths, persistent lifetimes and
 multiple cookies. The in-memory key rotates on reader restart. PHP session
 files live in temporary storage and can disappear on sleep. Persistent login,
-custom cookie policies, logout by cookie expiry and redirects still need work.
+custom cookie policies and multipart uploads still need work.
 
 The Unix listener defaults to GET and HEAD. Passing true as the third
 argument enables POST for application/x-www-form-urlencoded only. Require
@@ -441,3 +441,18 @@ The Docker exercise checks a fresh PHP session, a second GET with the signed
 cookie and a third visit posting a field within that session. Run locally
 from apps/backend with node --import tsx --test test/managed*.test.ts for
 the non-Docker tests. Public routing remains unchanged.
+
+### Local redirects and logout
+
+GET and HEAD allow 301, 302, 303, 307 and 308 to the exact HTTPS project
+origin. The gateway resolves a single Location against the requested URL.
+It emits an absolute URL and never follows it. After POST it accepts only
+302 and 303, both returned as 303 to avoid resubmission. Other destinations
+or statuses in the redirect range fail closed before any cookies are sent.
+
+PHP applications should destroy session state, expire the PHPSESSID cookie
+on / with Max-Age=0 and enable strict session mode. The gateway translates
+the standard PHP deletion into expiration of the dedicated host cookie.
+Expiring a cookie alone cannot invalidate server state. The disposable test
+checks a form redirect, a separate GET, logout and a replay of the old
+cookie. Its strict-mode PHP application must issue a new session at visit one.

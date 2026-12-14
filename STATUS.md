@@ -1,3 +1,10 @@
+## 2026-12-14 — PHP redirects and logout in the private lab
+
+Local backend tests passed 239/239. The gateway now translates a same-origin
+302 after a form into 303 and accepts PHP session expiration. The Docker job
+requires a separate GET and a new session after logout. No public routing
+or production cookie settings changed. See [the contract](docs/RUNTIME_EXECUTABLE.md#local-redirects-and-logout).
+
 ## 2026-12-14 — Private gateway shutdown and manual stop
 
 The private Unix listener waits for outstanding work after a downstream

@@ -86,12 +86,12 @@ const read=runtime&&resolve&&managedHttpReader({
   }
  },
 });
-async function throughGateway(reader:ReturnType<typeof managedHttpReader>,name:string,status:number,visit=0,session=''){
+async function throughGateway(reader:ReturnType<typeof managedHttpReader>,name:string,status:number,visit=0,session='',target='/?session=1'){
  const gateway=await openManagedGateway(root,reader,true);
  try{
   const response=await new Promise<import('node:http').IncomingMessage>((accept,reject)=>{
-   const form=visit===3?'lesson=Gliwice+ZSTI':undefined;
-   request({socketPath:gateway.socketPath,method:form?'POST':'GET',path:visit?'/?session=1':httpRequest.path,
+   const form=visit===3?'lesson=Gliwice+ZSTI':visit===5?'logout=1':undefined;
+   request({socketPath:gateway.socketPath,method:form?'POST':'GET',path:visit?target:httpRequest.path,
     headers:{Host:name,Cookie:'__Host-zh=ignored; PHPSESSID=ignored'+(session?'; '+session:''),Authorization:'ignored',
      ...(form?{Origin:'https://'+name,'Content-Length':form.length,'Content-Type':'application/x-www-form-urlencoded'}:{})},
     agent:false,signal:AbortSignal.timeout(45000)},accept)
@@ -104,7 +104,16 @@ async function throughGateway(reader:ReturnType<typeof managedHttpReader>,name:s
   for await(const chunk of response)body+=chunk.toString();
   assert.ok(response.complete);
   if(visit){
+   if(visit===5){
+    assert.equal(body,'signed out');
+    assert.deepEqual(response.headers['set-cookie'],['__Host-zh-php=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Lax']);
+    return;
+   }
    assert.equal(body,'visits='+visit);
+   if(visit===3){
+    assert.equal(response.headers.location,'https://'+name+'/?session=1&saved=1');
+    return response.headers.location;
+   }
    const cookie=response.headers['set-cookie']?.[0];
    if(visit===1)assert.ok(cookie?.startsWith('__Host-zh-php=')&&cookie.endsWith('; Path=/; Secure; HttpOnly; SameSite=Lax'));
    return cookie?.split(';')[0];
@@ -134,9 +143,17 @@ if(read&&resolve&&sql){
  const session=await throughGateway(read,host,200,1);
  assert.ok(session);
  await throughGateway(read,host,200,2,session);
- await throughGateway(read,host,200,3,session);
- assert.equal(connections,4);
- assert.equal(admissions,4);
+ const location=await throughGateway(read,host,303,3,session);
+ assert.ok(location);
+ const saved=new URL(location);
+ await throughGateway(read,host,200,4,session,saved.pathname+saved.search);
+ await throughGateway(read,host,200,5,session);
+ // PHP strict mode must replace a replay of the destroyed session.
+ const renewed=await throughGateway(read,host,200,1,session);
+ assert.ok(renewed&&renewed!==session);
+ console.log('gateway_form_redirect=true gateway_php_logout=true');
+ assert.equal(connections,7);
+ assert.equal(admissions,7);
  console.log('gateway_php_session=true panel_cookie_filtered=true');
  await writeFile(root+'/http-finished','',{flag:'wx',mode:0o600});
  await waitFor(root+'/terminal-admitted',15);
@@ -199,17 +216,17 @@ try{
   await waitFor(root+'/terminal-draining',35);
   assert.ok(read);
   await assert.rejects(read(httpRequest,async()=>{}),/PHP_ROUTE_UNAVAILABLE/);
-  assert.equal(admissions,4);
+  assert.equal(admissions,7);
   await throughGateway(read,host,404);
-  assert.equal(admissions,4);
+  assert.equal(admissions,7);
   // A stale gateway must still be refused by the manager itself.
   simulateStale=true;
   await assert.rejects(read(httpRequest,async()=>{}),/RUNTIME_ACTIVITY_UNAVAILABLE/);
-  assert.equal(connections,4);
-  assert.equal(admissions,5);
+  assert.equal(connections,7);
+  assert.equal(admissions,8);
   await throughGateway(read,host,503);
-  assert.equal(connections,4);
-  assert.equal(admissions,6);
+  assert.equal(connections,7);
+  assert.equal(admissions,9);
   console.log('gateway_stop_404=true gateway_stale_503=true');
   console.log('http_woke_php=true stale_http_after_stop_denied=true sql_http_after_stop_denied=true');
   socket.send(JSON.stringify({input:"printf 'DRAIN=%s\\n' \"$(id -u)\"\n"}));

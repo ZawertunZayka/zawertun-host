@@ -218,11 +218,29 @@ if (isset($_GET['session'])) {
         http_response_code(403);
         exit;
     }
-    session_start();
+    session_start(['use_strict_mode' => 1]);
     $_SESSION['visits'] = ($_SESSION['visits'] ?? 0) + 1;
     if ($_SESSION['visits'] === 3 && ($_SERVER['REQUEST_METHOD'] !== 'POST' ||
         $_POST !== ['lesson' => 'Gliwice ZSTI'])) {
         http_response_code(400);
+        exit;
+    }
+    if ($_SESSION['visits'] === 3) {
+        header('Location: ?session=1&saved=1', true, 302);
+    }
+    if ($_SESSION['visits'] === 4 && ($_SERVER['REQUEST_METHOD'] !== 'GET' ||
+        !isset($_GET['saved']) || $_POST !== [])) {
+        http_response_code(400);
+        exit;
+    }
+    if ($_SESSION['visits'] === 5) {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST' || $_POST !== ['logout' => '1']) {
+            http_response_code(400);
+            exit;
+        }
+        session_destroy();
+        setcookie(session_name(), '', time() - 3600, '/');
+        echo 'signed out';
         exit;
     }
     echo 'visits=' . $_SESSION['visits'];

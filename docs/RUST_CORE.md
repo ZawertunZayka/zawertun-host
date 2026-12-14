@@ -591,3 +591,12 @@ W izolowanym teście pierwsze żądanie GET uzyskuje rezerwację HTTP przez
 gniazdo Unix i uruchamia kontener PHP. Po ręcznym zatrzymaniu nowa próba
 nie uzyskuje dostępu, nawet gdy klient nadal widzi stary stan projektu.
 [Opis testu i ograniczenia](RUNTIME_EXECUTABLE.md#private-http-wake-and-drain).
+
+### 2026-12-14 — PHP forms on the private gateway
+
+The managed HTTP lease now covers signed project sessions and opt-in small
+form submissions. Uploads finish before acquisition. An uncertain upstream
+failure never replays the POST or confirms completion. See the
+[private session and form contract](RUNTIME_EXECUTABLE.md#project-sessions-and-opt-in-school-forms).
+
+See also [same-origin redirects and logout](RUNTIME_EXECUTABLE.md#local-redirects-and-logout).
