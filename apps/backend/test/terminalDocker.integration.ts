@@ -67,7 +67,7 @@ const read=runtime&&resolve&&managedHttpReader({
  resolve:async name=>simulateStale?cached:resolve(name),
  connect:async(_,signal)=>{
   connections++;
-  await writeFile(root+'/http-connected','',{flag:'wx',mode:0o600});
+  if(connections===1)await writeFile(root+'/http-connected','',{flag:'wx',mode:0o600});
   await waitFor(root+'/http-ready',5);
   const ip=await readFile(root+'/http-address','utf8');
   assert.ok(isIPv4(ip));
@@ -86,11 +86,13 @@ const read=runtime&&resolve&&managedHttpReader({
   }
  },
 });
-async function throughGateway(reader:ReturnType<typeof managedHttpReader>,name:string,status:number){
+async function throughGateway(reader:ReturnType<typeof managedHttpReader>,name:string,status:number,visit=0,session=''){
  const gateway=await openManagedGateway(root,reader);
  try{
   const response=await new Promise<import('node:http').IncomingMessage>((accept,reject)=>{
-   get({socketPath:gateway.socketPath,path:httpRequest.path,headers:{Host:name},agent:false,signal:AbortSignal.timeout(45000)},accept)
+   get({socketPath:gateway.socketPath,path:visit?'/?session=1':httpRequest.path,
+    headers:{Host:name,Cookie:'__Host-zh=ignored; PHPSESSID=ignored'+(session?'; '+session:''),Authorization:'ignored'},
+    agent:false,signal:AbortSignal.timeout(45000)},accept)
     .on('error',reject);
   });
   assert.equal(response.statusCode,status);
@@ -99,6 +101,12 @@ async function throughGateway(reader:ReturnType<typeof managedHttpReader>,name:s
   let body='';
   for await(const chunk of response)body+=chunk.toString();
   assert.ok(response.complete);
+  if(visit){
+   assert.equal(body,'visits='+visit);
+   const cookie=response.headers['set-cookie']?.[0];
+   if(visit===1)assert.ok(cookie?.startsWith('__Host-zh-php=')&&cookie.endsWith('; Path=/; Secure; HttpOnly; SameSite=Lax'));
+   return cookie?.split(';')[0];
+  }
   if(status===200)assert.equal(body,'ZSTI Docker lab OK');
   else assert.doesNotMatch(body,/ZSTI Docker lab OK/);
  }finally{
@@ -121,6 +129,12 @@ if(read&&resolve&&sql){
  assert.equal(admissions,0);
  await throughGateway(read,host,200);
  assert.equal(connections,1);
+ const session=await throughGateway(read,host,200,1);
+ assert.ok(session);
+ await throughGateway(read,host,200,2,session);
+ assert.equal(connections,3);
+ assert.equal(admissions,3);
+ console.log('gateway_php_session=true panel_cookie_filtered=true');
  await writeFile(root+'/http-finished','',{flag:'wx',mode:0o600});
  await waitFor(root+'/terminal-admitted',15);
 }
@@ -182,17 +196,17 @@ try{
   await waitFor(root+'/terminal-draining',35);
   assert.ok(read);
   await assert.rejects(read(httpRequest,async()=>{}),/PHP_ROUTE_UNAVAILABLE/);
-  assert.equal(admissions,1);
+  assert.equal(admissions,3);
   await throughGateway(read,host,404);
-  assert.equal(admissions,1);
+  assert.equal(admissions,3);
   // A stale gateway must still be refused by the manager itself.
   simulateStale=true;
   await assert.rejects(read(httpRequest,async()=>{}),/RUNTIME_ACTIVITY_UNAVAILABLE/);
-  assert.equal(connections,1);
-  assert.equal(admissions,2);
+  assert.equal(connections,3);
+  assert.equal(admissions,4);
   await throughGateway(read,host,503);
-  assert.equal(connections,1);
-  assert.equal(admissions,3);
+  assert.equal(connections,3);
+  assert.equal(admissions,5);
   console.log('gateway_stop_404=true gateway_stale_503=true');
   console.log('http_woke_php=true stale_http_after_stop_denied=true sql_http_after_stop_denied=true');
   socket.send(JSON.stringify({input:"printf 'DRAIN=%s\\n' \"$(id -u)\"\n"}));

@@ -210,8 +210,22 @@ trap 'exit 143' TERM
 projects_root="$lab_root/projects"
 mkdir -p "$projects_root/$project"
 chmod 777 "$projects_root/$project"
-printf '%s\n' '<?php header("Content-Type: text/plain"); echo "ZSTI Docker lab OK";' \
-  > "$projects_root/$project/index.php"
+cat > "$projects_root/$project/index.php" <<'PHP'
+<?php
+header("Content-Type: text/plain");
+if (isset($_GET['session'])) {
+    if (array_diff(array_keys($_COOKIE), ['PHPSESSID']) || isset($_SERVER['HTTP_AUTHORIZATION'])) {
+        http_response_code(403);
+        exit;
+    }
+    session_start();
+    $_SESSION['visits'] = ($_SESSION['visits'] ?? 0) + 1;
+    echo 'visits=' . $_SESSION['visits'];
+    session_write_close();
+    exit;
+}
+echo "ZSTI Docker lab OK";
+PHP
 chmod 644 "$projects_root/$project/index.php"
 
 ZAWERTUN_LAB_DOCKER_TIMEOUT_SECONDS=480 docker build \
