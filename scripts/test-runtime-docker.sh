@@ -680,3 +680,41 @@ for owned_id in "$container_id" "$sftp_container_id"; do
   }
 done
 echo 'Verified persistent recovery refusal after writer lease release without runtime mutation.'
+
+# Reproduce the gap between a committed stop and an actual Docker stop.
+# Only the disposable lab driver constructs this out-of-sync state.
+identity=$(docker inspect "$container_id" --format '{{.Id}}:{{.Name}}:{{.Image}}:{{index .Config.Labels "zawertun.disposable-test"}}:{{index .Config.Labels "zawertun.project"}}')
+[[ $identity == "$container_id:/zh-p-$project:$image_id:$marker:$project" ]] || exit 1
+docker start "$container_id" >/dev/null
+probe_php
+before=$(docker inspect "$container_id" --format '{{.State.StartedAt}}:{{.State.Pid}}')
+python3 - "$runtime_binary" "$container_id" <<'PYACTIVE'
+import select, subprocess, sys
+cmd = [sys.argv[1], "--audit-pending-stop", "/var/run/docker.sock"]
+with subprocess.Popen(["docker", "exec", "-i", "--user", "1000:1000", sys.argv[2], "sh"],
+                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0) as shell:
+    def probe():
+        shell.stdin.write(b"echo alive\n")
+        if not select.select([shell.stdout], [], [], 10)[0] or shell.stdout.readline() != b"alive\n":
+            raise SystemExit("Recovery lost the surviving shell")
+    try:
+        probe()
+        refused = subprocess.run([cmd[0], "--audit-stopped-recovery", cmd[2]], capture_output=True, timeout=45)
+        if refused.returncode == 0 or b"unexpected disposable PHP ownership or state" not in refused.stderr:
+            raise SystemExit("Stopped-only recovery did not reject a surviving PHP process")
+        result = subprocess.check_output(cmd, timeout=45).decode().strip()
+        if result != "manual_stop_pending=1 fence_retained=true writer_ready=false host_attestation=false":
+            raise SystemExit("Recovery did not preserve the pending manual stop")
+        probe()
+        shell.stdin.write(b"exit 0\n")
+        if shell.wait(timeout=10) != 0:
+            raise SystemExit("Surviving shell failed to exit normally")
+        print(result)
+    finally:
+        if shell.poll() is None:
+            shell.kill()
+PYACTIVE
+[[ $(docker inspect "$container_id" --format '{{.State.StartedAt}}:{{.State.Pid}}') == "$before" ]] || exit 1
+docker stop --time 5 "$container_id" >/dev/null
+[[ $(timeout --kill-after=5s 45s "$runtime_binary" --audit-stopped-recovery /var/run/docker.sock) == "$recovery_result" ]] || exit 1
+echo 'Verified pending manual stop, uninterrupted shell and unchanged PHP process during fenced reconstruction.'

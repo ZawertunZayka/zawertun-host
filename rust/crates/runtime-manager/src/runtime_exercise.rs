@@ -261,6 +261,7 @@ async fn wait_for_terminal(path: &Path) -> Result<(), String> {
 pub enum Mode {
     Exercise,
     AuditStopped,
+    AuditPendingStop,
 }
 pub async fn run(socket: &str, mode: Mode) -> Result<(), String> {
     // Environmental opt-in alone is insufficient; every resource and database
@@ -361,7 +362,7 @@ pub async fn run(socket: &str, mode: Mode) -> Result<(), String> {
             Desired::Enabled,
             0,
         ),
-        Mode::AuditStopped => (
+        Mode::AuditStopped | Mode::AuditPendingStop => (
             None,
             Some(RecoveryWitness::open(&directory).map_err(|_| "intact recovery marker required")?),
             "stopped",
@@ -502,6 +503,7 @@ pub async fn run(socket: &str, mode: Mode) -> Result<(), String> {
     {
         return Err("disposable network ownership mismatch".into());
     }
+    let expect_running = mode == Mode::AuditPendingStop;
     let raw = first
         .containers()
         .get(&container_id)
@@ -513,9 +515,9 @@ pub async fn run(socket: &str, mode: Mode) -> Result<(), String> {
         .and_then(|c| c.labels.as_ref())
         .ok_or("disposable PHP labels missing")?;
     if labels.get("zawertun.disposable-test").map(String::as_str) != Some("php-adoption-v1")
-        || raw.inspect.state.as_ref().and_then(|s| s.running) != Some(false)
+        || raw.inspect.state.as_ref().and_then(|s| s.running) != Some(expect_running)
     {
-        return Err("disposable PHP must be owned and initially stopped".into());
+        return Err("unexpected disposable PHP ownership or state".into());
     }
     let raw_native = first
         .containers()
@@ -578,11 +580,11 @@ pub async fn run(socket: &str, mode: Mode) -> Result<(), String> {
     )
     .map_err(|error| format!("disposable fleet rejected: {error:?}"))?;
     if first_fleet.projects().len() != 1
-        || first_fleet.projects()[0].project.running
+        || first_fleet.projects()[0].project.running != expect_running
         || first_fleet.companions().len() != 1
         || first_fleet.companions()[0].running
     {
-        return Err("disposable fleet must initially be stopped".into());
+        return Err("unexpected initial disposable fleet state".into());
     }
     let second = discover(&reader, DiscoveryConfig::default())
         .await
@@ -668,7 +670,7 @@ pub async fn run(socket: &str, mode: Mode) -> Result<(), String> {
     )
     .map_err(|error| format!("disposable startup rejected: {error:?}"))?;
     if prepared.summary().projects != 1
-        || prepared.summary().running_projects != 0
+        || prepared.summary().running_projects != usize::from(expect_running)
         || prepared.summary().companions != 1
         || prepared.summary().running_companions != 0
     {
@@ -690,14 +692,14 @@ pub async fn run(socket: &str, mode: Mode) -> Result<(), String> {
         )
         .await
         .map_err(|error| format!("disposable recovery rejected: {error:?}"))?;
-    if pending.summary().running != 0 || pending.summary().projects != 1 {
-        return Err("disposable recovery did not establish stopped fleet".into());
+    if pending.summary().running != usize::from(expect_running) || pending.summary().projects != 1 {
+        return Err("unexpected recovered disposable fleet state".into());
     }
-    if mode == Mode::AuditStopped {
+    if mode != Mode::Exercise {
         // Keep ownership in PendingActivation. A stopped fleet alone cannot
         // prove consumer quiescence. Never construct commands on this path.
         if pending.summary().suspended != 0
-            || pending.summary().manual_stop_pending != 0
+            || pending.summary().manual_stop_pending != usize::from(expect_running)
             || store
                 .load(project, owner)
                 .await
