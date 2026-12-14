@@ -350,3 +350,25 @@ This planner is not migration admission: a global quota switch while any
 allocated pool or approved reservation remains at 1200 MiB is unsafe. Complete
 root inventory, PostgreSQL CAS plans, protected configuration publication and
 verified operational rollback are required before consumers can resume.
+
+## Batch consistency gate
+
+`quota_cutover_plan.validate_cutover(config_plan, root_json, db_json)` compares
+bounded caller-supplied inventories for all registered user IDs. Config bytes
+and hashes are recomputed, not trusted from a supplied dataclass. Exact owner
+sets and root/SQL project UUIDs, UIDs, generations and target quotas must agree.
+Unallocated owners require the explicit absence format used by the version-2
+PostgreSQL helper; approved reservations must also use the target quota.
+
+The active platform commitment counts one target pool per allocated owner and
+one target reservation per unallocated owner with approvals. Multiple projects
+or approvals of one owner do not multiply its shared account quota. Separate
+retained images, archives, backups and staging need independent disk budgeting.
+Unchanged owners are explicit and cannot invent SQL mutation IDs.
+
+This only proves declared data consistency. It cannot verify freshness, root
+filesystem evidence, actual SQL commit, plan authorization or a caller's
+complete=true assertion. Output always has readiness=false and
+attestation_verified=false. The current single-owner journal cannot implement
+a whole-platform cutover by clearing individual fences early: a batch-wide
+durable fence protocol and verified config publication/recovery are still needed.

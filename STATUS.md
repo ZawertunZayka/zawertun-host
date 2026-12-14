@@ -1,3 +1,19 @@
+## 2026-12-14 — all-owner cutover consistency gate (CI pending)
+
+Added a pure bounded validator comparing complete caller-supplied root and DB
+owner inventories against a recomputed configuration plan. Exact user/project
+sets, binding UIDs, generations, target quotas and approved reservations must
+agree. Already-512 owners use explicit unchanged variants without fabricated
+mutation IDs. Physical admission counts each allocated pool or unallocated owner
+with approved reservations once, not every project/request. Mixed old pools,
+stale quotas, mismatched absence evidence and over-budget reservations refuse.
+Twenty config/cutover unit tests passed; backend regression suite 200/200 passed.
+The result always states readiness=false and attestation_verified=false. Input
+completeness/freshness and supplied plan hashes are not independently proven.
+Current single-owner intent cannot orchestrate multi-owner global cutover; a
+batch-wide fenced protocol and protected config publication remain required.
+No production changes; server is temporarily powered off by the user.
+
 ## 2026-12-14 — unallocated owner reservation reconciliation (CI pending)
 
 Added a separate version-2 offline PostgreSQL plan/API for owners with no root
