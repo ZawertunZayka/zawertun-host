@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Run from the trusted Compose directory. Only the local postgres image ID is reused.
+# The SQL stream goes to a private, disposable PostgreSQL cluster on tmpfs.
+umask 077
+exec 8</run/zawertun-backup.lock
+flock -sn 8
+b=$(find backups/daily -mindepth 1 -maxdepth 1 -type d -name '20*T*Z' |sort|tail -1)
+[[ -n "$b" && ! -L "$b" ]]
+pg=$(docker compose ps -q postgres)
+image=$(docker inspect --format '{{.Image}}' "$pg")
+[[ "$image" =~ ^sha256:[0-9a-f]{64}$ ]]
+cd "$b"
+test -f .complete
+[[ -f postgres.sql.gz && ! -L postgres.sql.gz && -f SHA256SUMS && ! -L SHA256SUMS ]]
+digest=$(awk '$2=="./postgres.sql.gz" {print $1}' SHA256SUMS)
+[[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+echo "$digest  postgres.sql.gz" | sha256sum --strict -c - >/dev/null
+echo 'users|projects|databases|unvalidated_constraints'
+gzip -dc postgres.sql.gz | timeout -k 10 120 docker run --pull=never --rm -i --network none --read-only --log-driver none --cap-drop ALL --security-opt=no-new-privileges --pids-limit=48 --cpus=0.5 --memory=384m --memory-swap=384m --user postgres --tmpfs /tmp:rw,noexec,nosuid,nodev,size=128m,mode=1777 --tmpfs /var/lib/postgresql/data:rw,noexec,nosuid,nodev,size=1m --entrypoint /bin/sh "$image" -ec '
+umask 077
+export PGDATA=/tmp/pg PGHOST=/tmp PGUSER=zawertun PGDATABASE=zawertun
+initdb --no-locale -E UTF8 --auth-local=trust --auth-host=reject -U zawertun -D "$PGDATA" >/dev/null
+pg_ctl -D "$PGDATA" -l /tmp/start.log -o "-c listen_addresses= -k /tmp -c shared_buffers=16MB -c max_connections=10" -w start >/dev/null
+createdb -T template0 zawertun
+if ! psql -X -q -v ON_ERROR_STOP=1 --single-transaction -f - >/tmp/import.log 2>&1; then
+  echo "import failed"; grep -Eo "psql:[^:]+:[0-9]+: (ERROR|FATAL)" /tmp/import.log |tail -2; exit 1
+fi
+pg_ctl -D "$PGDATA" -l /tmp/start.log -w restart >/dev/null
+psql -X -At -v ON_ERROR_STOP=1 -c "select (select count(*) from users),(select count(*) from projects),(select count(*) from databases),(select count(*) from pg_constraint where not convalidated);"
+test "$(psql -X -At -v ON_ERROR_STOP=1 -c "select count(*) from pg_constraint where not convalidated")" = 0
+pg_ctl -D "$PGDATA" -m fast -w stop >/dev/null
+'

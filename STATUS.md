@@ -900,3 +900,21 @@ Pierwszy realny CI run47248660709: PHPHTTP/kernel UID/AppArmor/seccomp/cgroups p
 
 241 local backend checks passed with bounded multipart staging and a route
 change during form collection. See [upload limits](docs/RUNTIME_EXECUTABLE.md#multipart-in-the-private-php-lab).
+
+## 2026-12-14 — Isolated PostgreSQL restore
+
+From a trusted Compose directory, run `sudo bash scripts/restore-postgres-trial.sh`
+with Docker access and the backup lock present. It verifies the SQL digest
+from the latest completed daily snapshot (fails if the newest is incomplete).
+It imports with ON_ERROR_STOP into a fresh, networkless PostgreSQL container
+using the installed image and 128 MiB scratch tmpfs. The cluster restarts
+before reporting counts. Larger snapshots require a separate sized lab.
+Use only trusted, operator-controlled backups. The manifest is not a signature.
+
+The trial passed twice on PostgreSQL 17 Alpine. Counts after restart matched
+the snapshot (one account, three projects, zero tenant databases). No SQL
+constraints were unvalidated. Alpine warned that system locales were unavailable.
+The trial uses C locale and UTF-8. Locale-sensitive behavior remains untested.
+All 13 manifest entries verified separately. The empty MariaDB marker matched
+the registry. This does not exercise tenant SQL import, application roles,
+project remounts, user login or complete platform recovery.
