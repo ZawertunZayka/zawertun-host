@@ -38,6 +38,20 @@ function admission(){
  };
 }
 
+// Resolve relative to the validated school host only. Emit an absolute
+// HTTPS URL so a normalized path beginning with // cannot change authority.
+function redirect(code:number,post:boolean,host:string,path:string,locations?:string[]){
+ const raw=locations?.[0];
+ if(![301,302,303,307,308].includes(code)||locations?.length!==1||
+    !raw||raw.length>8192||!/^[!-~]+$/.test(raw)||raw.includes('\\')||raw.startsWith('//')||
+    (post&&code!==302&&code!==303))throw Error('PHP_UNSUPPORTED_REDIRECT');
+ const origin='https://'+host;
+ const target=new URL(raw,origin+path);
+ if(target.origin!==origin||target.protocol!=='https:'||target.username||target.password||
+    target.pathname.startsWith('//')||target.href.length>8192)throw Error('PHP_UNSUPPORTED_REDIRECT');
+ return target.href;
+}
+
 // Private adapter for PHP reads. Never register on the panel host.
 // The server creating this listener must enforce its own connection limits.
 export function managedGateway(read:ReturnType<typeof managedHttpReader>,allowForms=false):RequestListener{
@@ -85,12 +99,14 @@ export function managedGateway(read:ReturnType<typeof managedHttpReader>,allowFo
     },
     (upstream,cookie)=>{
      const code=upstream.statusCode??0;
-     // This adapter cannot yet preserve redirects or partial content.
-     if(code<200||code>599||code===206||(code>=300&&code<400)||
-        upstream.headers['content-encoding'])throw Error('PHP_UNSUPPORTED_RESPONSE');
+     if(code<200||code>599||code===206||upstream.headers['content-encoding'])throw Error('PHP_UNSUPPORTED_RESPONSE');
+     const location=code>=300&&code<400
+      ?redirect(code,post,req.headers.host!,req.url!,upstream.headersDistinct.location):undefined;
      res.setHeader('Content-Type',upstream.headers['content-type']??'application/octet-stream');
      if(cookie)res.setHeader('Set-Cookie',cookie);
-     res.writeHead(code);
+     if(location)res.setHeader('Location',location);
+     // A form always transitions to GET. Never resend its body on redirect.
+     res.writeHead(location&&post?303:code);
     });
    if(!status||!res.headersSent)return error(502,'Nieprawidłowa odpowiedź projektu.');
    res.end();

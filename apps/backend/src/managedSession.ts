@@ -28,9 +28,13 @@ export function managedSessions(){
   if(!headers)return undefined;
   if(headers.length!==1)throw Error('PHP_UNSUPPORTED_COOKIE');
   const [pair,...attributes]=headers[0].split(';').map(s=>s.trim());
-  if(attributes.some(a=>! /^(path=\/|secure|httponly|samesite=(lax|strict))$/i.test(a))){
+  const clearing=/^PHPSESSID=(deleted)?$/.test(pair)&&attributes.some(a=>/^max-age=0$/i.test(a));
+  const options=clearing?attributes.filter(a=>!/^max-age=0$/i.test(a)&&
+   !/^expires=Thu, 01 Jan 1970 00:00:0[01] GMT$/i.test(a)):attributes;
+  if(options.some(a=>! /^(path=\/|secure|httponly|samesite=(lax|strict))$/i.test(a))){
    throw Error('PHP_UNSUPPORTED_COOKIE');
   }
+  if(clearing)return name+'=; Max-Age=0'+flags;
   const id=pair.match(/^PHPSESSID=([a-zA-Z0-9,-]{16,128})$/)?.[1];
   if(!id)throw Error('PHP_UNSUPPORTED_COOKIE');
   const strict=attributes.some(a=>/^samesite=strict$/i.test(a));

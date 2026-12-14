@@ -142,3 +142,45 @@ test('forms require exact origin and bounded length before admission, with no re
  assert.equal(await submit({},'/drop'),502);
  assert.deepEqual([admissions,dispatches,finished],[2,2,1]);
 });
+
+test('redirects are confined to the same HTTPS project and never followed upstream',async t=>{
+ let requests=0,finished=0;
+ const host='a.example.test';
+ let location:string|string[]='../thanks?ok=1#result';
+ let status=302;
+ const php=await listen(t,(req,res)=>{
+  requests++;
+  req.resume();
+  res.writeHead(status,{Location:location,'Set-Cookie':'PHPSESSID=abcdefghijklmnopqrstuvwx; path=/'});
+  res.end();
+ });
+ const port=await listen(t,managedGateway(managedHttpReader({
+  resolve:async name=>({host:name,owner:'o',project:'p',epoch:'e',revision:'r',
+   container:'a'.repeat(64),runtime:'php',mode:'docker',status:'running',eligible:true}),
+  acquire:async()=>({async confirmFinished(){finished++;}}),
+  connect:async()=>{const s=createConnection(php,'127.0.0.1');await once(s,'connect');return s;},
+ }),true));
+ const result=await call(port,'/school/form');
+ assert.equal(result.status,302);
+ assert.equal(result.headers.location,'https://a.example.test/thanks?ok=1#result');
+ assert.ok(result.headers['set-cookie']?.[0].startsWith('__Host-zh-php='));
+ const post=()=>new Promise<number|undefined>((resolve,reject)=>{
+  const req=request({host:'127.0.0.1',port,path:'/submit',method:'POST',headers:{
+   Host:host,Origin:'https://'+host,'Content-Type':'application/x-www-form-urlencoded','Content-Length':'3',
+  }},res=>{res.resume();res.on('end',()=>resolve(res.statusCode));});
+  req.on('error',reject);req.end('x=1');
+ });
+ assert.equal(await post(),303);
+ status=307;
+ assert.equal(await post(),502);
+ const invalid=['https://b.example.test/path','http://a.example.test/','//b.example.test','/..//foreign',
+  'https://user@a.example.test/', 'https://a.example.test:8443/', 'javascript:void(0)', '/\\other', ['/one','/two']];
+ for(location of invalid){
+  const refused=await call(port);
+  assert.equal(refused.status,502);
+  assert.equal(refused.headers.location,undefined);
+  assert.equal(refused.headers['set-cookie'],undefined);
+ }
+ assert.equal(requests,invalid.length+3);
+ assert.equal(finished,requests);
+});

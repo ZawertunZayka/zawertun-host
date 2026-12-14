@@ -28,3 +28,13 @@ test('PHP cannot set panel cookies, scope cookies to siblings or weaken Strict',
  }
  assert.match(sessions.downstream(route,[php+'; SameSite=Strict'])!,/SameSite=Strict$/);
 });
+
+test('PHP logout may clear only the dedicated host cookie',()=>{
+ const sessions=managedSessions();
+ const deletion='PHPSESSID=deleted; expires=Thu, 01 Jan 1970 00:00:01 GMT; Max-Age=0; path=/';
+ assert.equal(sessions.downstream(route,[deletion]),'__Host-zh-php=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Lax');
+ for(const value of [deletion+'; Domain=example.test',deletion.replace('PHPSESSID','__Host-zh'),
+  deletion.replace('Max-Age=0','Max-Age=1'),deletion+'; Max-Age=100']){
+  assert.throws(()=>sessions.downstream(route,[value]),/PHP_UNSUPPORTED_COOKIE/);
+ }
+});
