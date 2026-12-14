@@ -1,3 +1,4 @@
+import {collectForm,validateForm} from './managedForm.js';
 import {browserSession} from './managedSession.js';
 import {once} from 'node:events';
 import type {RequestListener} from 'node:http';
@@ -39,7 +40,7 @@ function admission(){
 
 // Private adapter for PHP reads. Never register on the panel host.
 // The server creating this listener must enforce its own connection limits.
-export function managedGateway(read:ReturnType<typeof managedHttpReader>):RequestListener{
+export function managedGateway(read:ReturnType<typeof managedHttpReader>,allowForms=false):RequestListener{
  const enter=admission();
  return async (req,res)=>{
   const client=new AbortController();
@@ -55,21 +56,30 @@ export function managedGateway(read:ReturnType<typeof managedHttpReader>):Reques
    res.writeHead(status);
    res.end(text);
   };
-  if(req.method!=='GET'&&req.method!=='HEAD'){
-   res.setHeader('Allow','GET, HEAD');
+  const post=allowForms&&req.method==='POST';
+  if(req.method!=='GET'&&req.method!=='HEAD'&&!post){
+   res.setHeader('Allow',allowForms?'GET, HEAD, POST':'GET, HEAD');
    res.shouldKeepAlive=false;
    return error(405,'Niedozwolona metoda.');
   }
   if(req.headers['transfer-encoding']!==undefined||
-     (req.headers['content-length']??'0')!=='0'||req.headersDistinct.host?.length!==1){
+     (!post&&(req.headers['content-length']??'0')!=='0')||req.headersDistinct.host?.length!==1){
    res.shouldKeepAlive=false;
    return error(400,'Nieprawidłowe żądanie.');
+  }
+  if(post){
+   const refusal=validateForm(req);
+   if(refusal){
+    res.shouldKeepAlive=false;
+    return error(refusal,'Nie można przyjąć formularza. Sprawdź adres i rozmiar danych.');
+   }
   }
   let leave:(()=>void)|undefined;
   try{
    leave=await enter(req.headers.host??'',client.signal);
    client.signal.throwIfAborted();
-   const status=await read({session:browserSession(req.headers.cookie),host:req.headers.host??'',method:req.method,path:req.url??'',signal:client.signal},
+   const form=post?await collectForm(req,client.signal):undefined;
+   const status=await read({form,session:browserSession(req.headers.cookie),host:req.headers.host??'',method:req.method??'',path:req.url??'',signal:client.signal},
     async(_,chunk)=>{
      if(!res.write(chunk))await once(res,'drain',{signal:client.signal});
     },
@@ -86,6 +96,7 @@ export function managedGateway(read:ReturnType<typeof managedHttpReader>):Reques
    res.end();
   }catch(e){
    if(client.signal.aborted)return;
+   if(!req.complete)res.shouldKeepAlive=false;
    if(e instanceof PhpBusy)return error(503,'Serwer jest zajęty. Spróbuj ponownie za chwilę.');
    if(e instanceof Error&&e.message==='PHP_ROUTE_UNAVAILABLE')return error(404,'Projekt jest niedostępny.');
    if(e instanceof Error&&e.message==='RUNTIME_ACTIVITY_UNAVAILABLE')return error(503,'Środowisko PHP jest chwilowo niedostępne.');

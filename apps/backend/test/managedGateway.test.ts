@@ -101,3 +101,44 @@ test('saturated gateway bounds waits per host and expires without reaching SQL',
  assert.equal((await call(port)).status,404);
  assert.equal(reads,33);
 });
+
+test('forms require exact origin and bounded length before admission, with no request replay',async t=>{
+ let admissions=0,dispatches=0,finished=0;
+ const host='a.example.test';
+ const body='imie=Jan&tekst=za%C5%BC%C3%B3%C5%82%C4%87';
+ const php=await listen(t,async(req,res)=>{
+  dispatches++;
+  assert.equal(req.method,'POST');
+  assert.equal(req.headers.origin,'https://'+host);
+  assert.equal(req.headers.cookie,undefined);
+  assert.equal(req.headers.authorization,undefined);
+  assert.equal(req.headers['content-type'],'application/x-www-form-urlencoded');
+  let received='';
+  for await(const part of req)received+=part;
+  assert.equal(received,body);
+  if(req.url==='/drop')return req.socket.destroy();
+  res.end('received');
+ });
+ const port=await listen(t,managedGateway(managedHttpReader({
+  resolve:async name=>({host:name,owner:'o',project:'p',epoch:'e',revision:'r',
+   container:'a'.repeat(64),runtime:'php',mode:'docker',status:'running',eligible:true}),
+  acquire:async()=>{admissions++;return {async confirmFinished(){finished++;}};},
+  connect:async()=>{const s=createConnection(php,'127.0.0.1');await once(s,'connect');return s;},
+ }),true));
+ const submit=(changes:Record<string,string>={},path='/')=>new Promise<number|undefined>((resolve,reject)=>{
+  const req=request({host:'127.0.0.1',port,path,method:'POST',agent:false,headers:{
+   Host:host,Origin:'https://'+host,'Content-Type':'application/x-www-form-urlencoded',
+   'Content-Length':String(body.length),Cookie:'__Host-zh=ignored',Authorization:'ignored',...changes,
+  }},res=>{res.resume();res.on('end',()=>resolve(res.statusCode));});
+  req.on('error',reject);req.end(body);
+ });
+ assert.equal(await submit({Origin:'https://b.example.test'}),403);
+ assert.equal(await submit({Origin:'null'}),403);
+ assert.equal(await submit({'Sec-Fetch-Site':'same-site'}),403);
+ assert.equal(await submit({'Content-Type':'text/plain'}),415);
+ assert.equal(await submit({'Content-Length':'65537'}),413);
+ assert.equal(admissions,0);
+ assert.equal(await submit(),200);
+ assert.equal(await submit({},'/drop'),502);
+ assert.deepEqual([admissions,dispatches,finished],[2,2,1]);
+});

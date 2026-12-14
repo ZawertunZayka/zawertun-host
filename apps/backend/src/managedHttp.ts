@@ -1,3 +1,4 @@
+import {formType,maxFormBytes} from './managedForm.js';
 import {managedSessions} from './managedSession.js';
 import {request, type IncomingMessage} from 'node:http';
 import {addAbortListener} from 'node:events';
@@ -8,7 +9,7 @@ type Binding={
  project:string; owner:string; epoch:string; revision:string; container:string; host:string;
  runtime:string; mode:string; status:string; eligible:boolean;
 };
-type Read={session?:string;host:string;method:string;path:string;signal:AbortSignal};
+type Read={form?:Buffer;session?:string;host:string;method:string;path:string;signal:AbortSignal};
 type Sink=(response:IncomingMessage,chunk:Buffer)=>Promise<void>;
 type Client=ReturnType<typeof runtimeActivityClient>;
 type Dependencies={
@@ -47,9 +48,12 @@ export function managedHttpReader({acquire,resolve,connect}:Dependencies){
  const sessions=managedSessions();
  const owners=new Map<string,number>();
  let pending=0;
- return async function read({session,host,path,method,signal}:Read,sink:Sink,onHeaders?:(response:IncomingMessage,cookie?:string)=>void){
+ return async function read({form,session,host,path,method,signal}:Read,sink:Sink,onHeaders?:(response:IncomingMessage,cookie?:string)=>void){
   if(pending>=32)throw new PhpBusy();
-  if(!['GET','HEAD'].includes(method)||host.length>253||
+  if(method==='POST'){
+   if(!Buffer.isBuffer(form)||form.length>maxFormBytes)unavailable();
+  }else if(!['GET','HEAD'].includes(method)||form!==undefined)unavailable();
+  if(host.length>253||
     !host.includes('.')||!host.split('.').every(label=>/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))||
     path.length>8192||!/^\/[!-~]*$/.test(path)||path.startsWith('//')||path.includes('\\')||path.includes('#'))unavailable();
   signal.throwIfAborted();
@@ -89,12 +93,13 @@ export function managedHttpReader({acquire,resolve,connect}:Dependencies){
     const delivery=AbortSignal.any([signal,deadline]);
     const cookie=sessions.upstream(binding,session);
     const response=await new Promise<IncomingMessage>((accept,reject)=>{
-     const req=request({method,path,host,headers:{Host:host,Connection:'close',...(cookie?{Cookie:cookie}:{})},
+     const req=request({method,path,host,headers:{Host:host,Connection:'close',...(cookie?{Cookie:cookie}:{}),
+       ...(form?{'Content-Type':formType,'Content-Length':form.length,Origin:'https://'+host}:{})},
       createConnection:()=>upstream,signal:deadline,maxHeaderSize:16384},accept);
      req.on('error',()=>reject(Error('PHP_RESPONSE_UNCONFIRMED')));
      req.on('upgrade',(_r,s)=>{s.destroy();reject(Error('PHP_RESPONSE_UNCONFIRMED'));});
      dispatched=true;
-     req.end();
+     req.end(form);
     });
     let failed=false;
     if(!delivery.aborted){
