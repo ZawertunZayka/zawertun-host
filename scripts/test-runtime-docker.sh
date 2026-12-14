@@ -115,10 +115,15 @@ print(json.dumps({key:raw.get(key) for key in keys},sort_keys=True))
   fi
 }
 
+terminal_pid=
 cleanup() {
   local result=$? failed=0 actual
   trap - EXIT INT TERM
   set +e
+  if [[ -n $terminal_pid ]]; then
+    kill "$terminal_pid" 2>/dev/null
+    wait "$terminal_pid" 2>/dev/null
+  fi
   if (( result != 0 )); then diagnostics; fi
   # Never delete by a broad name/label filter, prune shared state or force image
   # deletion. A matching ownership label is required before each exact cleanup.
@@ -585,7 +590,16 @@ runtime_binary="$root/rust/target/debug/zawertun-runtime-inspector"
 # probes have completed; this one isolated PHP workload is now explicitly idle.
 docker stop --time 5 "$container_id" >/dev/null
 [[ $(docker inspect "$container_id" --format '{{.State.Running}}') == false ]] || exit 1
+# The separate terminal fixture cannot read the manager's database URL.
+(
+  unset ZAWERTUN_AUDIT_DATABASE_URL
+  cd apps/backend
+  exec timeout --kill-after=5s 170s node --import tsx test/terminalDocker.integration.ts --managed
+) &
+terminal_pid=$!
 exercise_result=$(timeout --kill-after=10s 180s "$runtime_binary" --exercise-php-runtime /var/run/docker.sock)
+wait "$terminal_pid"
+terminal_pid=
 [[ $exercise_result == 'php_runtime_exercised=1 writer_ready=false host_attestation=false' ]] || {
   echo 'Rust executable did not complete its bounded runtime exercise.' >&2; exit 1;
 }

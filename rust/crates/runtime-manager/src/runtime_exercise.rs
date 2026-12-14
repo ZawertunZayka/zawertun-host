@@ -225,6 +225,38 @@ impl Drop for PrivateSocket {
     }
 }
 
+// These empty, exclusive markers only coordinate the two hosted fixture
+// processes. Neither grants a lease or substitutes for a Docker observation.
+fn signal_terminal(path: &Path) -> Result<(), String> {
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+        .map(|_| ())
+        .map_err(|_| "disposable terminal signal failed".into())
+}
+async fn wait_for_terminal(path: &Path) -> Result<(), String> {
+    for _ in 0..400 {
+        match std::fs::symlink_metadata(path) {
+            Ok(m)
+                if m.is_file()
+                    && m.nlink() == 1
+                    && m.len() == 0
+                    && m.mode() & 0o777 == 0o600
+                    && m.uid() == unsafe { libc::geteuid() } =>
+            {
+                return Ok(())
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                tokio::time::sleep(Duration::from_millis(100)).await
+            }
+            _ => return Err("invalid terminal lab signal".into()),
+        }
+    }
+    Err("disposable terminal startup timed out".into())
+}
+
 pub async fn run(socket: &str) -> Result<(), String> {
     // Environmental opt-in alone is insufficient; every resource and database
     // below must also match the isolated lab identity and private filesystem.
@@ -686,6 +718,9 @@ pub async fn run(socket: &str) -> Result<(), String> {
     let supervisor_task = tokio::spawn(supervisor.run_reporting(supervisor_requested, reports));
     let exercise = async {
         let token = begin_http_activity(control_path.clone(), project, owner).await?;
+        let lab = control_path.parent().ok_or("missing lab directory")?;
+        signal_terminal(&lab.join("terminal-admitted"))?;
+        wait_for_terminal(&lab.join("terminal-active")).await?;
         stop_over_socket(
             control_path.clone(),
             project,
@@ -718,20 +753,7 @@ pub async fn run(socket: &str) -> Result<(), String> {
         }
         // Observe two actual completed sweeps, rather than assuming a sleep
         // gave the background task enough CPU time to inspect the active lease.
-        for _ in 0..2 {
-            tokio::time::timeout(Duration::from_secs(10), observed_sweeps.changed())
-                .await
-                .map_err(|_| "disposable active supervisor tick timed out")?
-                .map_err(|_| "disposable supervisor reports closed")?;
-            let active = *observed_sweeps.borrow_and_update();
-            if active.examined != 1
-                || active.stopped != 0
-                || active.failed != 0
-                || active.timed_out != 0
-            {
-                return Err("disposable background supervisor violated active lease".into());
-            }
-        }
+        verify_active_sweeps(&mut observed_sweeps).await?;
         let completed = control_request(
             control_path.clone(),
             "POST",
@@ -742,6 +764,21 @@ pub async fn run(socket: &str) -> Result<(), String> {
         if completed.status != 204 || completed.body != serde_json::Value::Null {
             return Err("disposable activity completion not confirmed".into());
         }
+        // Only the real terminal should now keep the manual drain open.
+        // Consume any pre-completion report before waiting for fresh sweeps.
+        observed_sweeps.borrow_and_update();
+        verify_active_sweeps(&mut observed_sweeps).await?;
+        if docker
+            .inspect_container(&container_id, None)
+            .await
+            .map_err(|_| "disposable terminal container inspection failed")?
+            .state
+            .and_then(|state| state.running)
+            != Some(true)
+        {
+            return Err("manual drain stopped an active terminal".into());
+        }
+        signal_terminal(&lab.join("terminal-draining"))?;
         tokio::time::timeout(Duration::from_secs(40), async {
             loop {
                 observed_sweeps
@@ -810,5 +847,25 @@ pub async fn run(socket: &str) -> Result<(), String> {
         .map_err(|_| "disposable supervisor task failed")?;
     drop(commands);
     let _ = tokio::time::timeout(Duration::from_secs(3), pool.close()).await;
+    Ok(())
+}
+
+async fn verify_active_sweeps(
+    observed_sweeps: &mut tokio::sync::watch::Receiver<SweepReport>,
+) -> Result<(), String> {
+    for _ in 0..2 {
+        tokio::time::timeout(Duration::from_secs(10), observed_sweeps.changed())
+            .await
+            .map_err(|_| "disposable active supervisor tick timed out")?
+            .map_err(|_| "disposable supervisor reports closed")?;
+        let active = *observed_sweeps.borrow_and_update();
+        if active.examined != 1
+            || active.stopped != 0
+            || active.failed != 0
+            || active.timed_out != 0
+        {
+            return Err("disposable background supervisor violated active lease".into());
+        }
+    }
     Ok(())
 }
