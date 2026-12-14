@@ -574,7 +574,7 @@ if __name__=='__main__':
   create_image(service_image,4096*MIB)
  mount_image(service_image,service_root)
  if mode=='account':
-  account_engine().restore_accounts();refresh_account_bindings()
+  SHARED_BINDINGS=account_engine().restore_accounts()
  else:
   for img in (BASE/'images').glob('*.img'): mount(img.stem)
  if '--restore' in sys.argv: sys.exit(0)

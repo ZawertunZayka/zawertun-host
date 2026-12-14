@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Experimental hard account pools. Not connected to the public broker yet.
+"""Hard account pools shared by projects of the same owner.
 
 Trusted root assembly supplies policy/identities; never expose filesystem paths
 or policy values directly to tenants. Legacy images require a separate migrator.
@@ -141,20 +141,34 @@ class SharedAccountStorage:
    if data['state']!='ready':raise PoolRecoveryRequired('Account pool not ready')
    pool=self.verify_pool(data);v=os.statvfs(pool)
    return {'quota_bytes':data['quota_mib']*MIB,'filesystem_bytes':v.f_blocks*v.f_frsize,'used_bytes':(v.f_blocks-v.f_bfree)*v.f_frsize,'available_bytes':v.f_bavail*v.f_frsize,'files_available':v.f_favail,'projects':len(data['projects'])}
- def restore_accounts(self):
-  """Trusted boot assembly ONLY, before any runtime or consumer admission.
+ def _boot_inventory(self):
+  """Validate the entire inventory under the writer lock before any mounts."""
+  if os.path.lexists(self.base/'.account-migration.pending'):
+   raise PoolRecoveryRequired('Storage migration requires recovery before startup')
+  manifests=list((self.base/'account-meta').glob('*.json'))
+  if len(manifests)>10000:raise PoolRecoveryRequired('Account inventory limit exceeded')
+  images={p.name for p in (self.base/'account-images').iterdir()}
+  ready=[];bindings={};seen=set()
+  for manifest in sorted(manifests):
+   owner=identity(manifest.stem);data=self.read(owner,allow_incomplete=True)
+   image=self.image(owner)
+   images.discard(image.name)
+   if data['state']!='ready':continue
+   if regular(image).st_size!=data['quota_mib']*MIB:raise PoolRecoveryRequired('Pool capacity drift')
+   for project,binding in data['projects'].items():
+    if project in seen:raise PoolRecoveryRequired('Duplicate project owner')
+    seen.add(project)
+    if binding['state']=='ready':bindings[project]=owner
+   ready.append(data)
+  if images:raise PoolRecoveryRequired('Unclaimed account image or unfinished quota operation')
+  return ready,bindings
 
-  Ready metadata reconstructs mounts, never creates new images or adopts legacy
-  data. Pending/unknown state requires separate recovery; no cleanup is implied.
-  """
+ def restore_accounts(self):
+  """Return ready bindings only after every required mount has been verified."""
   with self.locked():
-   manifests=list((self.base/'account-meta').glob('*.json'))
-   if len(manifests)>10000:raise PoolRecoveryRequired('Account inventory limit exceeded')
-   for manifest in sorted(manifests):
-    owner=identity(manifest.stem);data=self.read(owner,allow_incomplete=True)
-    if data['state']!='ready':continue
-    image=self.image(owner);pool=self.pool(owner)
-    if regular(image).st_size!=data['quota_mib']*MIB:raise PoolRecoveryRequired('Pool capacity drift')
+   ready,bindings=self._boot_inventory()
+   for data in ready:
+    owner=data['owner'];image=self.image(owner);pool=self.pool(owner)
     if not pool.exists():pool.mkdir(mode=0o700);sync_directory(pool.parent)
     directory(pool);mount_image(image,pool,noatime=True);self.verify_pool(data);self.recover_thaw(data)
     for project,value in data['projects'].items():
@@ -171,6 +185,7 @@ class SharedAccountStorage:
      subprocess.run(['mount','--bind',str(source),str(target)],check=True,timeout=10)
      subprocess.run(['mount','-o','remount,bind,nodev,nosuid,noexec,noatime',str(target)],check=True,timeout=10)
      self.verify_binding(source,target,uid)
+   return bindings
 
  def resolve_project(self,owner,project):
   """Resolve a restored ready binding; no mount/fsync on ordinary file reads.

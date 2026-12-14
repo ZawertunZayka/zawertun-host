@@ -15,6 +15,73 @@ from account_quota_journal import BatchJournal
 from account_quota_publication import Publication
 
 
+def boot_copy(home, active, metadata, records, environment, quota):
+    """Boot only a separate copy. Never remove the source batch fence."""
+    require_lab()
+    from shared_account_storage import SharedAccountStorage
+    base = home / ('boot-' + str(quota))
+    base.mkdir(mode=0o700)
+    owner = metadata.stem
+    engine = SharedAccountStorage(base, max_quota_mib=quota)
+    with engine.locked():
+        clone(active, engine.image(owner))
+        clone(metadata, engine.metadata_path(owner))
+    child = """
+import os,sys
+import storage
+from shared_account_storage import SharedAccountStorage
+from pathlib import Path
+storage.BASE=Path(sys.argv[1])
+lock=storage.acquire_service_lock()
+if storage.migration_pending():
+    sys.exit(24)
+engine=SharedAccountStorage(storage.BASE, max_quota_mib=int(sys.argv[2]))
+if sys.argv[3]=='interrupt':
+    verify=engine.verify_binding
+    def interrupt(*args):
+        verify(*args)
+        os._exit(23)
+    engine.verify_binding=interrupt
+bindings=engine.restore_accounts()
+if bindings!=engine.ready_bindings() or not bindings:
+    raise RuntimeError('Recovered routing map mismatch')
+for project, owner in bindings.items():
+    engine.resolve_project(owner, project)
+"""
+    def boot(mode, status):
+        result = subprocess.run([sys.executable, '-c', child, str(base), str(quota), mode],
+                                env=environment, timeout=90)
+        if result.returncode != status:
+            raise RuntimeError('Unexpected interrupted boot result')
+
+    marker = base / '.account-migration.pending'
+    marker.write_bytes(b'isolated-boot-test')
+    boot('fenced', 24)
+    assert not os.path.ismount(engine.pool(owner))
+    marker.unlink()  # synthetic marker on the isolated copy, never the source
+    targets = [base / 'projects' / key for key in records]
+    try:
+        boot('interrupt', 23)
+        assert sum(os.path.ismount(path) for path in targets) == 1
+        boot('resume', 0)
+        verify_projects(base / 'projects', records)
+        assert engine.usage(owner)['quota_bytes'] == quota * 1024**2
+        assert engine.ready_bindings() == {project: owner for project in records}
+        for target in targets:
+            command('umount', str(target))
+        command('umount', str(engine.pool(owner)))
+        boot('cold', 0)
+        verify_projects(base / 'projects', records)
+    finally:
+        for target in [*targets, engine.pool(owner)]:
+            if os.path.ismount(target):
+                command('umount', str(target))
+    if subprocess.check_output(['losetup', '-j', str(engine.image(owner))], timeout=10).strip():
+        raise RuntimeError('Test copy remains attached')
+    assert (home / 'data' / '.account-migration.pending').is_file()
+    print(f'quota_boot_mib={quota} interrupted_bind_recovered=true cold_remount=true')
+
+
 def run_publication_trial(root, source, staged, records):
     require_lab()
     home = root / 'publication'
@@ -127,6 +194,7 @@ with publication.Publication(sys.argv[1], batch=(os.environ['LAB_BATCH'], os.env
         command('umount', str(mounted))
         assert digest(image) == expected_hash
     assert digest(source) == original_hash and digest(staged) == candidate_hash
+    boot_copy(home, active, metadata, records, environment, 512)
     with tempfile.TemporaryDirectory(prefix='zh-quota-', dir='/tmp') as cluster:
         run_config_trial(home, batch, intent, json.loads(metadata.read_bytes()), environment, cluster, old_raw)
     reverse_child = rename_child.replace('p.publish()', 'p.rollback()')
@@ -166,6 +234,7 @@ with publication.Publication(sys.argv[1], batch=(os.environ['LAB_BATCH'], os.env
         command('umount', str(mounted))
         assert digest(image) == expected_hash
     assert digest(source) == original_hash and digest(staged) == candidate_hash
+    boot_copy(home, active, metadata, records, environment, 1200)
     run_batch_trial(root, intent, candidate_hash, environment)
     print('rollback_image_crash_resume=true rollback_manifest_crash_resume=true rollback_idempotent=true original_manifest_exact=true both_ext4_copies_preserved=true rollback_fence_retained=true')
     print('publication_image_crash_resume=true publication_manifest_crash_resume=true publication_idempotent=true retained_source_manifest=true published_ext4_verified=true publication_fence_retained=true production_ready=false')
