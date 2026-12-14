@@ -19,9 +19,10 @@ import quota_retention as retention
 import test_quota_cutover_plan as inventory
 
 
-class ActivationTest(unittest.TestCase):
+class ActivationFixture:
     def setUp(self):
         inventory.QuotaCutoverTest.setUp(self)
+        self.configure_source()
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         home = pathlib.Path(temporary.name)
@@ -89,6 +90,11 @@ class ActivationTest(unittest.TestCase):
         self.assertTrue((self.base / journal.PENDING).is_file())
         self.assertEqual(snapshot.recover(self.snapshots, self.batch, self.digest), self.config)
 
+    def configure_source(self):
+        pass
+
+
+class ActivationTest(ActivationFixture, unittest.TestCase):
     def test_apply_and_reverse_are_idempotent_and_retain_fence(self):
         for _ in range(2):
             self.assertEqual(self.activate(), 'activated_fenced')

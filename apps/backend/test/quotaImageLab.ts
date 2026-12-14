@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import postgres from 'postgres';
-import {planOwnerQuota,reconcileQuotaBatch} from '../src/accountQuotaReconcile.js';
+import {planOwnerQuota,reconcileQuotaBatch,verifyQuotaBatch} from '../src/accountQuotaReconcile.js';
 import {quotaSchema} from './quotaFixture.js';
 
 const [phase,dir]=process.argv.slice(2);
@@ -32,7 +32,8 @@ try{
   const result=await reconcileQuotaBatch(sql,[plan],config,'apply');
   assert.equal(result.replayed,0);
   assert.ok(result.dbJson);
-  process.stdout.write(JSON.stringify({config,plan,db:result.dbJson}));
+  const proof=await verifyQuotaBatch(sql,[plan],config,'apply',args.batch,result.dbJson);
+  process.stdout.write(JSON.stringify({config,plan,db:result.dbJson,proof,batch:args.batch}));
  }else{
   assert.equal(phase,'rollback');
   const {plan,config,db}=args;
@@ -43,6 +44,7 @@ try{
   const rows=await sql`select id,storage_mb from projects order by id`;
   assert.equal(rows.length,2);
   assert.ok(rows.every(row=>row.storage_mb===1200));
+  process.stdout.write(await verifyQuotaBatch(sql,[plan],config,'rollback',args.batch,db));
  }
 }finally{
  await sql.end();

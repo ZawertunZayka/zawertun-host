@@ -20,8 +20,9 @@ def _open_private(parent, name, stack):
     return fd
 
 
-def relocate(base, batch_id, snapshots, digest, root_json, db_json, *, restore=False, rolled_back=False):
-    """Retry with the saved activation bytes. Restore before reversing configuration."""
+@contextlib.contextmanager
+def _checked(base, batch_id, snapshots, digest, root_json, db_json, *, restore, rolled_back):
+    """Hold all publication locks through the caller's final operation."""
     if Path(base) != activation.ENV_PATH.parent / 'data' or type(restore) is not bool or type(rolled_back) is not bool:
         raise ValueError('Invalid retention request')
     plan = recover(snapshots, batch_id, digest)
@@ -67,6 +68,16 @@ def relocate(base, batch_id, snapshots, digest, root_json, db_json, *, restore=F
         settings = (plan.old_env, plan.old_policy) if rolled_back else (plan.new_env, plan.new_policy)
         if activation._pair(files) != settings:
             raise ValueError('Live configuration drift')
+        yield pub, vault, sequence, parked, plan
+
+
+def relocate(base, batch_id, snapshots, digest, root_json, db_json, *, restore=False, rolled_back=False):
+    """Retry with the saved activation bytes. Restore before reversing configuration."""
+    with _checked(base, batch_id, snapshots, digest, root_json, db_json,
+                  restore=restore, rolled_back=rolled_back) as checked, contextlib.ExitStack() as stack:
+        pub, vault, sequence, parked, _ = checked
+        parent = pub.journal.fd
+        directory = '.quota-retained-' + batch_id
         if vault is None:
             os.mkdir(directory, 0o700, dir_fd=parent)
             vault = _open_private(parent, directory, stack)

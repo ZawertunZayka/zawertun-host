@@ -196,7 +196,7 @@ with publication.Publication(sys.argv[1], batch=(os.environ['LAB_BATCH'], os.env
     assert digest(source) == original_hash and digest(staged) == candidate_hash
     boot_copy(home, active, metadata, records, environment, 512)
     with tempfile.TemporaryDirectory(prefix='zh-quota-', dir='/tmp') as cluster:
-        digest_value, db = run_config_trial(home, batch, intent, json.loads(metadata.read_bytes()), environment, cluster, old_raw)
+        digest_value, db, proof = run_config_trial(home, batch, intent, json.loads(metadata.read_bytes()), environment, cluster, old_raw)
     reverse_child = rename_child.replace('p.publish()', 'p.rollback()')
     for expected in ('candidate_retained', 'source_active'):
         result = subprocess.run([sys.executable, '-c', reverse_child, str(base)], env=environment,
@@ -241,6 +241,8 @@ with publication.Publication(sys.argv[1], batch=(os.environ['LAB_BATCH'], os.env
     run_batch_trial(root, intent, candidate_hash, environment)
     print('rollback_image_crash_resume=true rollback_manifest_crash_resume=true rollback_idempotent=true original_manifest_exact=true both_ext4_copies_preserved=true rollback_fence_retained=true')
     print('publication_image_crash_resume=true publication_manifest_crash_resume=true publication_idempotent=true retained_source_manifest=true published_ext4_verified=true publication_fence_retained=true production_ready=false')
+
+    exercise_release(home, batch, digest_value, db, environment, proof, 'rollback')
 
 
 def run_batch_trial(root, intent, candidate_hash, environment):
@@ -329,7 +331,7 @@ def run_config_trial(home, batch, intent, manifest, environment, cluster, old_ra
     tx, owner = batch
     digest_value = snapshots.capture(private, tx, env, policy, plan.old_env_sha256, plan.old_policy_sha256)
     state = json.loads(sql_phase(cluster, 'apply', {
-        'intent': intent, 'raw': old_raw.decode(), 'config': plan.old_env_sha256}))
+        'intent': intent, 'raw': old_raw.decode(), 'config': plan.old_env_sha256, 'batch': tx}))
     db = state['db']
     child = """import os,sys,pathlib,json
 import quota_config_activation as activation
@@ -366,13 +368,13 @@ activation.activate(*args,root,db.encode(),rollback=sys.argv[3]=='reverse')
             if not (home / 'data' / '.account-migration.pending').is_file():
                 raise RuntimeError('Missing batch fence')
         if direction == 'forward':
-            exercise_retention(home, batch, digest_value, db, environment)
-    sql_phase(cluster, 'rollback', state)
+            exercise_retention(home, batch, digest_value, db, environment, forward_check=state['proof'])
+    proof = sql_phase(cluster, 'rollback', state).decode()
     print('config_apply_exit_resume=true config_reverse_exit_resume=true config_sql_fixture=postgresql sql_restart_replay=true')
-    return digest_value, db
+    return digest_value, db, proof
 
 
-def exercise_retention(home, batch, digest_value, db, environment, *, rolled_back=False):
+def exercise_retention(home, batch, digest_value, db, environment, *, rolled_back=False, forward_check=None):
     """Kill the offline mover after each first rename. Restart with saved bytes."""
     require_lab()
     tx, owner = batch
@@ -405,6 +407,48 @@ retention.relocate(home/'data',os.environ['LAB_BATCH'],home/'private',sys.argv[2
             if not (base / '.account-migration.pending').is_file():
                 raise RuntimeError('Missing retention fence')
         if direction == 'park':
+            if forward_check:
+                exercise_release(home, batch, digest_value, db, environment, forward_check, 'apply')
             assert os.listdir(base / 'account-images') == [owner + '.img']
             assert set(os.listdir(base / 'account-meta')) == {owner + '.json', '.writer.lock'}
     print(f'after_rollback={rolled_back} retention_rename_crash_resume=true retention_return_crash_resume=true retention_fenced=true')
+
+
+def exercise_release(home, batch, digest_value, db, environment, proof, direction):
+    """Abort immediately before release, then test lost acknowledgement after rollback."""
+    require_lab()
+    child = """import os,sys,pathlib,json
+import quota_config_activation as activation
+import quota_finalize,quota_retention
+home=pathlib.Path(sys.argv[1])
+activation.ENV_PATH=home/'.env'
+activation.POLICY_PATH=home/'policy'
+db,proof=json.load(sys.stdin)
+root=(home/'private'/'root-inventory.json').read_bytes()
+args=(home/'data',os.environ['LAB_BATCH'],home/'private',sys.argv[2],root,db.encode())
+if sys.argv[3]=='rollback' and sys.argv[4]=='before':
+ quota_retention.relocate(*args,rolled_back=True)
+rename=quota_finalize.publication.rename_noreplace
+def interrupt(*args,**kwargs):
+ if sys.argv[4]=='before':os._exit(23)
+ rename(*args,**kwargs)
+ os._exit(24)
+quota_finalize.publication.rename_noreplace=interrupt
+quota_finalize.finalize(*args,direction=sys.argv[3],sql_check=proof)
+"""
+    base = home / 'data'
+    marker = base / '.account-migration.pending'
+    original = marker.read_bytes()
+    archived = base / ('.quota-closed-' + batch[0] + '-' + direction)
+    for step, expected in [('before', 23), ('after', 24)]:
+        result = subprocess.run([sys.executable, '-c', child, str(home), digest_value, direction, step],
+                                env=environment, input=json.dumps([db, proof]).encode(), timeout=120)
+        if result.returncode != expected:
+            raise RuntimeError('Quota finalization did not reach expected interruption')
+        if step == 'before':
+            assert marker.read_bytes() == original and not archived.exists()
+            if direction == 'apply':
+                break  # Keep the transaction fenced for the existing reversal test.
+        else:
+            assert not marker.exists() and archived.read_bytes() == original
+    print(f'quota_close_direction={direction} before_rename_fenced=true after_rename_checked={direction=="rollback"}')
