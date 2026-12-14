@@ -20,3 +20,30 @@ export async function routingProjects(sql:Sql):Promise<ProjectRoute[]>{
  const rows=await sql<ProjectRoute[]>`select p.id,p.slug,p.runtime,p.execution_mode,p.status from projects p join users u on u.id=p.user_id where p.status in ('running','stopped') and not u.disabled and (not u.banned or (u.banned_until is not null and u.banned_until<=now()))`;
  return Array.from(rows);
 }
+
+/** Managed school subdomains only. Requires the additive runtime intent schema.
+ * Resolve again after wake and connection setup. Never reuse a previous result
+ * across requests or fall back to a legacy route on a failed lookup. */
+export function managedPhpResolver(sql:Sql,baseDomain:string){
+ if(!validDomain(baseDomain)||baseDomain!==baseDomain.toLowerCase())throw Error('INVALID_PHP_BASE_DOMAIN');
+ const suffix='.'+baseDomain;
+ return async(host:string)=>{
+  if(host.length>253||!host.endsWith(suffix))return null;
+  const slug=host.slice(0,-suffix.length);
+  if(!validSlug(slug))return null;
+  const rows=await sql<{
+   project:string;owner:string;container:string|null;runtime:string;mode:string;status:string;
+   epoch:string;revision:string;eligible:boolean;
+  }[]>`
+   select p.id as project,p.user_id as owner,p.container_id as container,
+          p.runtime,p.execution_mode as mode,p.status,i.epoch,i.revision::text as revision,
+          not u.disabled and (not u.banned or (u.banned_until is not null and u.banned_until<=now())) as eligible
+   from projects p join users u on u.id=p.user_id
+   join rust_project_intents i on i.project_id=p.id
+   where p.slug=${slug} and i.desired='enabled' and p.status='running'
+     and p.runtime='php' and p.execution_mode='docker' limit 2`;
+  const row=rows[0];
+  if(rows.length!==1||!row.eligible||!row.container||!/^[a-f0-9]{64}$/.test(row.container))return null;
+  return {...row,container:row.container,host};
+ };
+}

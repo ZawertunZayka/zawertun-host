@@ -2,7 +2,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import postgres from 'postgres';
-import {routingProjects} from '../src/projectProxy.js';
+import {readFile} from 'node:fs/promises';
+import {managedPhpResolver,routingProjects} from '../src/projectProxy.js';
 import {resumeRestoredRuntime} from '../src/restoreAdmission.js';
 
 test('restore admission rechecks current owner/project and serializes account blocking with start',async()=>{
@@ -17,21 +18,46 @@ test('restore admission rechecks current owner/project and serializes account bl
   await first.unsafe(`CREATE TABLE users(id uuid PRIMARY KEY,disabled boolean NOT NULL DEFAULT false,banned boolean NOT NULL DEFAULT false,banned_until timestamptz);CREATE TABLE projects(id uuid PRIMARY KEY,user_id uuid NOT NULL REFERENCES users(id),slug text NOT NULL DEFAULT 'student-site',runtime text NOT NULL,execution_mode text NOT NULL,status text NOT NULL);`);
   await first`insert into users(id) values(${owner}),(${other})`;
   await first`insert into projects(id,user_id,runtime,execution_mode,status) values(${id},${owner},'php','docker','running')`;
+  await first`alter table projects add column container_id text`;
+  const migration=await first.reserve();
+  try{await migration.unsafe(await readFile(new URL('../../../rust/crates/runtime-store/migrations/001_create_intents.sql',import.meta.url),'utf8'));}finally{migration.release();}
+  const resolve=managedPhpResolver(first,'example.test'),host='student-site.example.test';
+  assert.equal(await resolve(host),null);
+  await first`insert into rust_project_intents(project_id,epoch,revision,desired) values(${id},${id},0,'enabled')`;
+  assert.equal(await resolve(host),null);
+  await first`update projects set container_id=${'a'.repeat(64)} where id=${id}`;
+  const binding=await resolve(host);
+  assert.equal(binding?.project,id);
+  assert.equal(binding?.owner,owner);
+  assert.equal(binding?.epoch,id);
+  assert.equal(binding?.revision,'0');
+  for(const otherHost of [host+'.other.test','other.example.test','student-site.example.test:8080','sub.'+host]){
+   assert.equal(await resolve(otherHost),null);
+  }
+  await first`update rust_project_intents set desired='manual_stopped',revision=1 where project_id=${id}`;
+  assert.equal(await resolve(host),null);
+  await first`update rust_project_intents set desired='enabled',revision=2 where project_id=${id}`;
+  assert.equal((await resolve(host))?.revision,'2');
   assert.equal(await resumeRestoredRuntime(first,input,start),true);assert.equal(starts,1);
   assert.deepEqual((await routingProjects(first)).map(row=>row.id),[id]);
   await first`update users set disabled=true where id=${owner}`;
+  assert.equal(await resolve(host),null);
   assert.equal(await resumeRestoredRuntime(first,input,start),false);assert.equal(starts,1);
   assert.deepEqual(await routingProjects(first),[]);
   await first`update users set disabled=false,banned=true,banned_until=null where id=${owner}`;
+  assert.equal(await resolve(host),null);
   assert.equal(await resumeRestoredRuntime(first,input,start),false);
   assert.deepEqual(await routingProjects(first),[]);
   await first`update users set banned_until=now()+interval '1 hour' where id=${owner}`;
+  assert.equal(await resolve(host),null);
   assert.equal(await resumeRestoredRuntime(first,input,start),false);
   assert.deepEqual(await routingProjects(first),[]);
   await first`update users set banned_until=now()-interval '1 second' where id=${owner}`;
   assert.equal(await resumeRestoredRuntime(first,input,start),true);assert.equal(starts,2);
   assert.deepEqual((await routingProjects(first)).map(row=>row.id),[id]);
+  assert.equal((await resolve(host))?.owner,owner);
   await first`update projects set status='stopped' where id=${id}`;
+  assert.equal(await resolve(host),null);
   assert.equal(await resumeRestoredRuntime(first,input,start),false);
   await first`update projects set status='deleting' where id=${id}`;
   await assert.rejects(resumeRestoredRuntime(first,input,start),{code:'RESTORE_RUNTIME_DRIFT'});

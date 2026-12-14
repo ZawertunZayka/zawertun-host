@@ -3,7 +3,7 @@ import type {Socket} from 'node:net';
 import type {runtimeActivityClient} from './runtimeActivity.js';
 
 type Binding={
- project:string; owner:string; container:string; host:string;
+ project:string; owner:string; epoch:string; revision:string; container:string; host:string;
  runtime:string; mode:string; status:string; eligible:boolean;
 };
 type Read={host:string;method:string;path:string;signal:AbortSignal};
@@ -46,7 +46,7 @@ export function managedHttpReader({acquire,resolve,connect}:Dependencies){
     signal.throwIfAborted();
     const current=await resolve(host);
     if(!active(current,host)||binding.project!==current.project||binding.owner!==current.owner||
-       binding.container!==current.container)unavailable();
+       binding.container!==current.container||current.epoch!==binding.epoch||current.revision!==binding.revision)unavailable();
     signal.throwIfAborted();
    };
    try{

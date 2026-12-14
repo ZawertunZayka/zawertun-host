@@ -5,7 +5,7 @@ import {createServer,type RequestListener} from 'node:http';
 import {createConnection} from 'node:net';
 import {managedHttpReader} from '../src/managedHttp.js';
 
-const route={project:'p',owner:'o',host:'a.example.test',container:'a'.repeat(64),
+const route={project:'p',owner:'o',epoch:'e',revision:'0',host:'a.example.test',container:'a'.repeat(64),
  runtime:'php',mode:'docker',eligible:true,status:'running'};
 const req={method:'GET',path:'/path?q=1',host:route.host,signal:new AbortController().signal};
 
@@ -67,7 +67,7 @@ test('wrong host, invalid target and unavailable projects cannot wake PHP',async
 });
 
 test('post-wake permission changes release unused leases without dispatch',async()=>{
- for(const change of [{project:'other'},{owner:'other'},{eligible:false},{status:'stopped'},
+ for(const change of [{project:'other'},{owner:'other'},{epoch:'new'},{revision:'2'},{eligible:false},{status:'stopped'},
   {container:'b'.repeat(64)},{host:'b.example.test'}]){
   let current={...route},finished=0,connections=0;
   const read=managedHttpReader({

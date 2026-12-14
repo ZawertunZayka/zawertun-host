@@ -58,7 +58,7 @@ const read=runtime&&managedHttpReader({
  // Fixed private fixture binding. The post-stop attempt intentionally
  // presents a stale running record to exercise the manager's own refusal.
  resolve:async()=>({project:env.ZAWERTUN_TEST_PROJECT!,owner:env.ZAWERTUN_TEST_OWNER!,
-  container:id,host,runtime:'php',mode:'docker',status:'running',eligible:true}),
+  container:id,host,epoch:env.ZAWERTUN_TEST_PROJECT!,revision:'0',runtime:'php',mode:'docker',status:'running',eligible:true}),
  connect:async(_,signal)=>{
   connections++;
   await writeFile(root+'/http-connected','',{flag:'wx',mode:0o600});
