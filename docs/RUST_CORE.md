@@ -488,3 +488,17 @@ local TypeScript check passed, real PG results await CI. Actual orchestration
 still must keep backend stopped, phase PG separately from all-Docker-off FS
 operations, and coordinate uniform global config and unallocated reservations.
 No production changes.
+
+## 2026-12-14 — quota configuration planning and confirmed reconciliation
+
+CI 48991922139 at eb940e7 completed 20/20 successfully, including the
+PostgreSQL quota reconciliation fixture and real ext4 reverse crash/resume lab.
+Rollback preserved both images, exact source manifest and the migration fence.
+Added a pure bounded configuration planner for account 512 MiB / platform
+163840 MiB. Non-target environment bytes and secrets remain unchanged; plan
+repr/errors exclude raw configuration. Legacy omitted disk reserve remains
+5120 MiB with explicit provenance flags; mismatched effective reserves fail.
+Ten planner tests passed locally. No configuration application, fence removal,
+service activation or production changes. Remaining: protected config publication,
+unallocated-owner reservations, coherent maintenance orchestration and finalizer.
+
