@@ -726,15 +726,18 @@ pub async fn run(socket: &str) -> Result<(), String> {
             .map_err(|_| "terminal socket permissions failed")?;
         let terminal_commands = commands.clone();
         let session = tokio::spawn(async move {
-            let (peer, _) = listener
-                .accept()
-                .await
-                .map_err(|_| "terminal accept failed")?;
-            zawertun_runtime_inspector::terminal::serve(terminal_commands, peer, unsafe {
-                libc::geteuid()
-            })
-            .await
-            .map_err(|_| "terminal exit unconfirmed")
+            let mut sessions = tokio::task::JoinSet::new();
+            for _ in 0..2 {
+                let (peer, _) = listener.accept().await.map_err(|_| "terminal accept failed")?;
+                sessions.spawn(zawertun_runtime_inspector::terminal::serve(
+                    terminal_commands.clone(), peer, unsafe { libc::geteuid() },
+                ));
+            }
+            while let Some(outcome) = sessions.join_next().await {
+                let exit=outcome.map_err(|_|"terminal task failed")?.map_err(|_|"terminal exit unconfirmed")?;
+                if exit!=0 {return Err("unexpected terminal exit");}
+            }
+            Ok::<(),&'static str>(())
         });
         signal_terminal(&lab.join("terminal-admitted"))?;
         wait_for_terminal(&lab.join("terminal-active")).await?;
@@ -796,14 +799,11 @@ pub async fn run(socket: &str) -> Result<(), String> {
             return Err("manual drain stopped an active terminal".into());
         }
         signal_terminal(&lab.join("terminal-draining"))?;
-        let exit = tokio::time::timeout(Duration::from_secs(20), session)
+        tokio::time::timeout(Duration::from_secs(20), session)
             .await
             .map_err(|_| "terminal drain timeout")?
             .map_err(|_| "terminal task failed")??;
-        if exit != 0 {
-            return Err("unexpected terminal exit".into());
-        }
-        eprintln!("rust_terminal_exec=true terminal_exit_before_release=true");
+        eprintln!("rust_terminal_exec=true terminal_exit_before_release=true terminal_disconnect_recovered=true");
         tokio::time::timeout(Duration::from_secs(40), async {
             loop {
                 observed_sweeps

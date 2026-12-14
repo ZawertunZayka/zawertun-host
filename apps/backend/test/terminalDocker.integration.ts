@@ -35,8 +35,8 @@ assert.ok(id&&/^[a-f0-9]{64}$/.test(id));
 const root=dirname(env.ZAWERTUN_TEST_PROJECTS_ROOT!);
 assert.match(root,/^\/tmp\/zh-php-adoption-[a-zA-Z0-9]{8}$/);
 if(managed)await waitFor(root+'/terminal-admitted',115);
-const container=new Docker({socketPath:'/var/run/docker.sock'}).getContainer(id);
-if(!managed){
+const container=managed?null:new Docker({socketPath:'/var/run/docker.sock'}).getContainer(id);
+if(container){
 const inspect=await container.inspect();
 assert.equal(inspect.Id,id);
 assert.equal(inspect.Image,env.ZAWERTUN_TEST_IMAGE_ID);
@@ -65,6 +65,7 @@ try{
     if(runtime)return managedTerminal(runtime,{
      project:env.ZAWERTUN_TEST_PROJECT!,owner:env.ZAWERTUN_TEST_OWNER!,
     },signal,async()=>assert.equal(req.headers.authorization,key),async()=>{audits++;});
+    assert.ok(container);
     const shell=await container.exec({...projectTerminalOptions('ci-php-lab'),abortSignal:signal});
     exec=shell;
     return {
@@ -77,14 +78,15 @@ try{
  });
  const path=directory+'/term.sock';
  await app.listen({path});
- const socket=new WebSocket('ws+unix://'+path+':/terminal',{headers:{authorization:key}});
+ function connect(){return new WebSocket('ws+unix://'+path+':/terminal',{headers:{authorization:key}});}
+ const socket=connect();
  client=socket;
  let output='';
  const closed=once(socket,'close');
  socket.on('message',chunk=>{output+=chunk.toString();});
- async function expectOutput(text:string){
+ async function expectOutput(text:string,read=()=>output){
   for(let i=0;i<100;i++){
-   if(output.includes(text))return;
+   if(read().includes(text))return;
    await delay(50);
   }
   throw Error('Terminal did not answer the disposable probe');
@@ -93,15 +95,27 @@ try{
  socket.send(JSON.stringify({input:"printf 'CHECK=%s:%s\\n' \"$(id -u)\" \"$PWD\"\n"}));
  await expectOutput('CHECK=1000:/var/www/html');
  if(runtime){
+  const interrupted=connect();
+  let extra='';
+  interrupted.on('message',chunk=>{extra+=chunk.toString();});
+  const dropped=once(interrupted,'close');
+  await expectOutput('ready-for-probe',()=>extra);
+  interrupted.send(JSON.stringify({input:"printf 'SECOND=%s\\n' \"$(id -u)\"\n"}));
+  await expectOutput('SECOND=1000',()=>extra);
   await writeFile(root+'/terminal-active','',{flag:'wx',mode:0o600});
   await waitFor(root+'/terminal-draining',35);
   socket.send(JSON.stringify({input:"printf 'DRAIN=%s\\n' \"$(id -u)\"\n"}));
   await expectOutput('DRAIN=1000');
+  // Keep the second exec alive briefly after its client disappears.
+  interrupted.send(JSON.stringify({input:"trap '' HUP; printf 'BUSY=%s\\n' \"$(id -u)\"; exec sleep 2\n"}));
+  await expectOutput('BUSY=1000',()=>extra);
+  interrupted.terminate();
+  await dropped;
  }
  socket.send(JSON.stringify({input:'exit 0\n'}));
  const [code]=await closed;
  assert.equal(code,1000);
- assert.equal(audits,1);
+ assert.equal(audits,runtime?2:1);
  assert.ok(output.includes('CHECK=1000:/var/www/html'),'Missing unprivileged shell proof');
  if(runtime){
   assert.equal(exec,undefined);
