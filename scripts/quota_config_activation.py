@@ -40,14 +40,19 @@ def _verify_pools(publisher, root, changed):
             raise ValueError('Uncommitted or unrelated batch member')
         if publisher._inspect_record(record)['new_data'] != remaining.pop(owner):
             raise ValueError('Active manifest drift')
+    # Unchanged owners have no copy journal. Pin their already-computed
+    # hashes to the first intent so retry and reverse detect byte drift.
+    unchanged = {}
     for owner, expected in remaining.items():
         publisher.require_detached(owner, [owner + ".img"])
         current = publisher._file(publisher.meta, owner + '.json', raw=True)
         if current is None or publication.manifest(current[1], {'owner': owner}) != expected:
             raise ValueError('Unchanged manifest drift')
-        if publisher._file(publisher.images, owner + '.img', expected['quota_mib'] * publication.MIB) is None:
+        image_hash = publisher._file(publisher.images, owner + '.img', expected['quota_mib'] * publication.MIB)
+        if image_hash is None:
             raise ValueError('Missing unchanged pool')
-    return records
+        unchanged[owner] = {'image': image_hash, 'manifest': current[0]}
+    return records, unchanged
 
 
 def _optional(fd, name, maximum):
@@ -112,10 +117,13 @@ def activate(base, batch_id, snapshots, digest, root_json, db_json, *, rollback=
     if not changed:
         raise ValueError('Published image batch required')
     with publication.Publication(base, batch=(batch_id, next(iter(changed)))) as publisher, contextlib.ExitStack() as stack:
-        records = _verify_pools(publisher, load(root_json), changed)
+        records, unchanged = _verify_pools(publisher, load(root_json), changed)
         fd = publisher.journal.fd
-        token = hashlib.sha256(json.dumps([batch_id, digest, summary.root_inventory_sha256,
-                                          summary.db_summaries_sha256, records], sort_keys=True).encode()).hexdigest().encode()
+        evidence = [batch_id, digest, summary.root_inventory_sha256, summary.db_summaries_sha256, records]
+        # Preserve existing receipts only when no unchanged pools were omitted.
+        if unchanged:
+            evidence.append(unchanged)
+        token = hashlib.sha256(json.dumps(evidence, sort_keys=True).encode()).hexdigest().encode()
         files = []
         for path in (ENV_PATH, POLICY_PATH):
             parent = _POLICY.protected_parent(path)

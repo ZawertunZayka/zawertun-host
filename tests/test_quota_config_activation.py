@@ -149,6 +149,36 @@ class ActivationTest(unittest.TestCase):
             self.activate()
         self.assert_pair(self.config.new_env, self.config.old_policy)
 
+    def test_recovery_checks_exact_bytes_of_unchanged_pools(self):
+        owner, generation = str(uuid.uuid4()), str(uuid.uuid4())
+        manifest = {'owner': owner, 'generation': generation, 'quota_mib': 512,
+                    'state': 'ready', 'projects': {}}
+        self.root['owners'].append({'owner': owner, 'manifest': manifest})
+        self.db['userIds'].append(owner)
+        self.db['owners'].append(dict(self.db['owners'][0], owner=owner, kind='unchanged_allocated',
+                                       targetGeneration=generation, projects=[], sourceQuotaMb=512,
+                                       transaction=None, planHash=None))
+        image = self.image.parent / (owner + '.img')
+        metadata = self.metadata.parent / (owner + '.json')
+        image.write_bytes(b'a' * 512)
+        metadata.write_bytes(inventory.encoded(manifest))
+        for path in (image, metadata):
+            path.chmod(0o600)
+        self.interrupt(self.env)
+        for path, replacement in ((image, b'b' * 512), (metadata, metadata.read_bytes() + b'\n')):
+            original = path.read_bytes()
+            path.write_bytes(replacement)
+            for rollback in (False, True):
+                with self.subTest(path=path.suffix, rollback=rollback):
+                    with self.assertRaisesRegex(ValueError, 'Stale activation evidence'):
+                        self.activate(rollback)
+                    self.assert_pair(self.config.new_env, self.config.old_policy)
+                    self.assertEqual(path.read_bytes(), replacement)
+            path.write_bytes(original)
+        self.assertEqual(self.activate(), 'activated_fenced')
+        self.assertEqual(self.activate(rollback=True), 'restored_fenced')
+        self.assert_pair(self.config.old_env, self.config.old_policy)
+
     def test_config_drift_does_not_overwrite_either_file(self):
         foreign = self.config.old_policy + b'# operator change\n'
         self.policy.write_bytes(foreign)
