@@ -1,3 +1,4 @@
+import {browserSession} from './managedSession.js';
 import {once} from 'node:events';
 import type {RequestListener} from 'node:http';
 import {managedHttpReader,PhpBusy} from './managedHttp.js';
@@ -36,7 +37,7 @@ function admission(){
  };
 }
 
-// Private adapter for anonymous PHP reads. Never register on the panel host.
+// Private adapter for PHP reads. Never register on the panel host.
 // The server creating this listener must enforce its own connection limits.
 export function managedGateway(read:ReturnType<typeof managedHttpReader>):RequestListener{
  const enter=admission();
@@ -68,16 +69,17 @@ export function managedGateway(read:ReturnType<typeof managedHttpReader>):Reques
   try{
    leave=await enter(req.headers.host??'',client.signal);
    client.signal.throwIfAborted();
-   const status=await read({host:req.headers.host??'',method:req.method,path:req.url??'',signal:client.signal},
+   const status=await read({session:browserSession(req.headers.cookie),host:req.headers.host??'',method:req.method,path:req.url??'',signal:client.signal},
     async(_,chunk)=>{
      if(!res.write(chunk))await once(res,'drain',{signal:client.signal});
     },
-    upstream=>{
+    (upstream,cookie)=>{
      const code=upstream.statusCode??0;
-     // This adapter cannot yet preserve redirects, cookies or partial content.
+     // This adapter cannot yet preserve redirects or partial content.
      if(code<200||code>599||code===206||(code>=300&&code<400)||
-        upstream.headers['content-encoding']||upstream.headers['set-cookie'])throw Error('PHP_UNSUPPORTED_RESPONSE');
+        upstream.headers['content-encoding'])throw Error('PHP_UNSUPPORTED_RESPONSE');
      res.setHeader('Content-Type',upstream.headers['content-type']??'application/octet-stream');
+     if(cookie)res.setHeader('Set-Cookie',cookie);
      res.writeHead(code);
     });
    if(!status||!res.headersSent)return error(502,'Nieprawidłowa odpowiedź projektu.');

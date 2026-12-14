@@ -1,3 +1,4 @@
+import {managedSessions} from './managedSession.js';
 import {request, type IncomingMessage} from 'node:http';
 import {addAbortListener} from 'node:events';
 import type {Socket} from 'node:net';
@@ -7,7 +8,7 @@ type Binding={
  project:string; owner:string; epoch:string; revision:string; container:string; host:string;
  runtime:string; mode:string; status:string; eligible:boolean;
 };
-type Read={host:string;method:string;path:string;signal:AbortSignal};
+type Read={session?:string;host:string;method:string;path:string;signal:AbortSignal};
 type Sink=(response:IncomingMessage,chunk:Buffer)=>Promise<void>;
 type Client=ReturnType<typeof runtimeActivityClient>;
 type Dependencies={
@@ -40,12 +41,13 @@ async function deliver(signal:AbortSignal,sink:Sink,response:IncomingMessage,chu
  finally{listener?.[Symbol.dispose]();}
 }
 
-// Private GET/HEAD transport. No browser cookies, panel credentials, redirects
+// Only authenticated project session IDs are translated. No raw cookies, redirects
 // or client-selected headers are forwarded. The sink owns downstream policy.
 export function managedHttpReader({acquire,resolve,connect}:Dependencies){
+ const sessions=managedSessions();
  const owners=new Map<string,number>();
  let pending=0;
- return async function read({host,path,method,signal}:Read,sink:Sink,onHeaders?:(response:IncomingMessage)=>void){
+ return async function read({session,host,path,method,signal}:Read,sink:Sink,onHeaders?:(response:IncomingMessage,cookie?:string)=>void){
   if(pending>=32)throw new PhpBusy();
   if(!['GET','HEAD'].includes(method)||host.length>253||
     !host.includes('.')||!host.split('.').every(label=>/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))||
@@ -85,8 +87,9 @@ export function managedHttpReader({acquire,resolve,connect}:Dependencies){
     // Drain a complete response before releasing. Never replay the request.
     const deadline=AbortSignal.timeout(30000);
     const delivery=AbortSignal.any([signal,deadline]);
+    const cookie=sessions.upstream(binding,session);
     const response=await new Promise<IncomingMessage>((accept,reject)=>{
-     const req=request({method,path,host,headers:{Host:host,Connection:'close'},
+     const req=request({method,path,host,headers:{Host:host,Connection:'close',...(cookie?{Cookie:cookie}:{})},
       createConnection:()=>upstream,signal:deadline,maxHeaderSize:16384},accept);
      req.on('error',()=>reject(Error('PHP_RESPONSE_UNCONFIRMED')));
      req.on('upgrade',(_r,s)=>{s.destroy();reject(Error('PHP_RESPONSE_UNCONFIRMED'));});
@@ -95,7 +98,7 @@ export function managedHttpReader({acquire,resolve,connect}:Dependencies){
     });
     let failed=false;
     if(!delivery.aborted){
-     try{onHeaders?.(response);}catch{failed=true;}
+     try{onHeaders?.(response,sessions.downstream(binding,response.headers['set-cookie']));}catch{failed=true;}
     }
     for await(const chunk of response){
      if(!failed&&!signal.aborted){
