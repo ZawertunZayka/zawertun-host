@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import postgres from 'postgres';
-import {inspectExistingPool,reconcileQuotaBatch,planOwnerQuota,applyOwnerQuota,rollbackOwnerQuota,type OwnerQuotaInput,planUnallocatedOwnerQuota,applyUnallocatedOwnerQuota,rollbackUnallocatedOwnerQuota,type UnallocatedOwnerQuotaInput} from '../src/accountQuotaReconcile.js';
+import {verifyQuotaBatch,inspectExistingPool,reconcileQuotaBatch,planOwnerQuota,applyOwnerQuota,rollbackOwnerQuota,type OwnerQuotaInput,planUnallocatedOwnerQuota,applyUnallocatedOwnerQuota,rollbackUnallocatedOwnerQuota,type UnallocatedOwnerQuotaInput} from '../src/accountQuotaReconcile.js';
 
 test('offline owner quota plans use exact CAS, durable replay markers and reversible isolated SQL updates',async()=>{
  assert.equal(process.env.ZAWERTUN_DISPOSABLE_TEST_DB,'true','requires explicitly disposable PostgreSQL');
@@ -169,7 +169,14 @@ test('offline owner quota plans use exact CAS, durable replay markers and revers
   assert.equal((await first`select count(*)::int as n from projects where storage_mb<>1200`)[0].n,0);
   assert.equal((await first`select reserved_storage_mb from project_requests where id=${emptyApproved}`)[0].reserved_storage_mb,1200);
   await first`update users set disabled=false where id=${lastOwner}`;
+  const batchId=randomUUID();
+  await rejected(verifyQuotaBatch(first,batch,configHash,'apply',batchId,'{}'));
   const committed=await reconcileQuotaBatch(first,batch,configHash,'apply');
+  assert.ok(committed.dbJson);
+  const proof=await verifyQuotaBatch(first,batch,configHash,'apply',batchId,committed.dbJson);
+  assert.match(proof,/^[0-9a-f]{64}$/);
+  await rejected(verifyQuotaBatch(first,batch,configHash,'rollback',batchId,committed.dbJson));
+  await rejected(verifyQuotaBatch(first,batch,configHash,'apply',batchId,committed.dbJson+' '));
   assert.equal(committed.replayed,0,'the failed batch also rolled back all audit markers');
   const replay=await reconcileQuotaBatch(second,[...batch].reverse(),configHash,'apply');
   assert.equal(replay.replayed,3);
@@ -195,6 +202,8 @@ print(validate_cutover(plan,json.dumps(root).encode(),db.encode()).total_committ
   assert.equal((await first`select count(*)::int as n from projects where storage_mb=512`)[0].n,3);
   assert.deepEqual(await reconcileQuotaBatch(second,batch,configHash,'rollback'),{replayed:0,dbJson:null});
   assert.equal((await reconcileQuotaBatch(first,batch,configHash,'rollback')).replayed,3);
+  assert.notEqual(await verifyQuotaBatch(first,batch,configHash,'rollback',batchId,committed.dbJson),proof);
+  await rejected(verifyQuotaBatch(first,batch,configHash,'apply',batchId,committed.dbJson));
   await rejected(reconcileQuotaBatch(first,batch,configHash,'apply'));
   assert.equal((await first`select count(*)::int as n from projects where storage_mb=1200`)[0].n,3);
   assert.deepEqual(await first`select to_jsonb(r) as row from project_requests r where user_id=${emptyOwner} order by id`,unallocatedOriginal);

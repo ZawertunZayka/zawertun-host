@@ -120,7 +120,7 @@ async function marker(tx:TransactionSql,id:string,owner:string,action:string){
  if(rows.length&& (rows[0].user_id!==owner||rows[0].action!==action))refuse();
  return rows.length===1;
 }
-async function reconcileLocked(tx:TransactionSql,plan:QuotaPlan,rollback:boolean){
+async function reconcileLocked(tx:TransactionSql,plan:QuotaPlan,rollback:boolean,checkOnly=false){
   const current=await locked(tx,plan.input.owner);
   const prefix=plan.version===1?'account_quota_':'account_quota_unallocated_';
   const applyAction=prefix+'apply_v1:'+plan.hash,rollbackAction=prefix+'rollback_v1:'+plan.hash;
@@ -131,6 +131,7 @@ async function reconcileLocked(tx:TransactionSql,plan:QuotaPlan,rollback:boolean
   const from=rollback?plan.after:plan.before,to=rollback?plan.before:plan.after;
   if(!equal(current,replay?to:from))refuse();
   if(replay)return {replayed:true};
+  if(checkOnly)refuse();
   for(const project of to.projects)await tx`update projects set storage_mb=${Number(project.storage_mb)} where id=${String(project.id)} and user_id=${plan.input.owner}`;
   for(const request of to.requests)if(request.status==='approved')await tx`update project_requests set reserved_storage_mb=${Number(request.reserved_storage_mb)} where id=${String(request.id)} and user_id=${plan.input.owner}`;
   await tx`insert into audit_logs(id,user_id,action) values(${rollback?plan.input.rollbackTransaction:plan.input.transaction},${plan.input.owner},${rollback?rollbackAction:applyAction})`;
@@ -170,6 +171,26 @@ export async function inspectExistingPool(connection:Sql,input:ExistingPool):Pro
 export async function reconcileQuotaBatch(
  connection:Sql, supplied:QuotaPlan[], sourceConfigSha256:string, direction:'apply'|'rollback',
  existing:ExistingPoolSnapshot[]=[],
+){
+ return processBatch(connection,supplied,sourceConfigSha256,direction,existing,false);
+}
+
+/** Under the same exclusive maintenance window, verify a completed transaction.
+ * Missing audit markers refuse the check before any project or request updates.
+ * This checksum correlates evidence, it does not authenticate its producer. */
+export async function verifyQuotaBatch(
+ connection:Sql, supplied:QuotaPlan[], sourceConfigSha256:string, direction:'apply'|'rollback',
+ batchId:string, originalDbJson:string, existing:ExistingPoolSnapshot[]=[],
+){
+ if(!uuid(batchId)||typeof originalDbJson!=='string'||Buffer.byteLength(originalDbJson)>maxBytes)refuse();
+ const checked=await processBatch(connection,supplied,sourceConfigSha256,direction,existing,true);
+ if(checked.dbJson!==originalDbJson)refuse();
+ return hash(['quota-verified-v1',batchId,direction,sourceConfigSha256,hash(originalDbJson)].join('\n'));
+}
+
+async function processBatch(
+ connection:Sql, supplied:QuotaPlan[], sourceConfigSha256:string, direction:'apply'|'rollback',
+ existing:ExistingPoolSnapshot[], checkOnly:boolean,
 ){
  if(!Array.isArray(supplied)||supplied.length<1||!Array.isArray(existing)||supplied.length+existing.length>512||
     typeof sourceConfigSha256!=='string'||!/^[a-f0-9]{64}$/.test(sourceConfigSha256)||
@@ -213,7 +234,7 @@ export async function reconcileQuotaBatch(
    const stable=unchanged.get(owner);
    if(stable){
     if(!equal(await locked(tx,owner),stable.before))refuse();
-    if(direction==='apply')summaries.push({
+    if(checkOnly||direction==='apply')summaries.push({
      owner,kind:'unchanged_allocated',planHash:null,transaction:null,
      targetGeneration:stable.pool.sourceGeneration,sourceQuotaMb:512,targetQuotaMb:512,
      sourceConfigSha256,sourceAbsenceSha256:null,...summaryRows(stable.before),
@@ -221,8 +242,8 @@ export async function reconcileQuotaBatch(
     continue;
    }
    const plan=owners.get(owner)!;
-   if((await reconcileLocked(tx,plan,direction==='rollback')).replayed)replayed++;
-   if(direction==='rollback')continue;
+   if((await reconcileLocked(tx,plan,direction==='rollback',checkOnly)).replayed)replayed++;
+   if(!checkOnly&&direction==='rollback')continue;
    const input=plan.input;
    summaries.push({
     owner,kind:unallocated(input)?'unallocated':'allocated',planHash:plan.hash,
@@ -232,7 +253,7 @@ export async function reconcileQuotaBatch(
     ...summaryRows(plan.after),
    });
   }
-  const dbJson=direction==='rollback'?null:bounded({format:'quota-db-summaries-v1',complete:true,userIds,owners:summaries});
+  const dbJson=!checkOnly&&direction==='rollback'?null:bounded({format:'quota-db-summaries-v1',complete:true,userIds,owners:summaries});
   return {dbJson,replayed};
  });
 }
