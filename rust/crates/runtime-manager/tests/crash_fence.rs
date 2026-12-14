@@ -189,3 +189,33 @@ fn inherited_fork_copy_cannot_clear_parent_marker() {
     // or close the caller's independent directory descriptor.
     assert!(unsafe { libc::fcntl(directory.as_raw_fd(), libc::F_GETFD) } >= 0);
 }
+
+#[test]
+fn recovery_observes_only_an_intact_marker_and_cannot_clear_it() {
+    use zawertun_runtime_inspector::crash_fence::RecoveryWitness;
+    let root = directory();
+    let dir = File::open(root.path()).unwrap();
+    let _writer = WriterLock::acquire(&dir).unwrap();
+    let path = root.path().join(NAME);
+    assert!(RecoveryWitness::open(&dir).is_err());
+    let fence = CrashFence::begin(&dir).unwrap();
+    let observed = RecoveryWitness::open(&dir).unwrap();
+    let bytes = fs::read(&path).unwrap();
+    fs::write(&path, vec![0; bytes.len()]).unwrap();
+    assert!(observed.revalidate().is_err());
+    assert!(RecoveryWitness::open(&dir).is_err());
+    assert!(fence.clear_after_quiescence().is_err());
+    fs::write(&path, bytes).unwrap();
+    observed.revalidate().unwrap();
+    let old = root.path().join("previous");
+    fs::rename(&path, &old).unwrap();
+    symlink(&old, &path).unwrap();
+    assert!(RecoveryWitness::open(&dir).is_err());
+    assert!(observed.revalidate().is_err());
+    fs::remove_file(&path).unwrap();
+    let replacement = CrashFence::begin(&dir).unwrap();
+    assert!(observed.revalidate().is_err());
+    drop(replacement);
+    drop(RecoveryWitness::open(&dir).unwrap());
+    assert!(CrashFence::begin(&dir).is_err());
+}

@@ -9,7 +9,7 @@ use std::{
     io::{self, Write},
     os::{
         fd::{AsRawFd, FromRawFd},
-        unix::fs::MetadataExt,
+        unix::fs::{FileExt, MetadataExt},
     },
 };
 
@@ -48,6 +48,42 @@ fn private_marker(metadata: &std::fs::Metadata) -> bool {
         && metadata.nlink() == 1
         && metadata.mode() & 0o7777 == 0o600
 }
+/// A restarted process may verify a fence without acquiring the right
+/// to remove it. Hold the writer lock for the entire inspection.
+pub struct RecoveryWitness(CrashFence);
+impl RecoveryWitness {
+    pub fn open(directory: &File) -> io::Result<Self> {
+        let parent = private_directory(directory)?;
+        let retained = directory.try_clone().map_err(|_| operation_failed())?;
+        let fd = unsafe {
+            libc::openat(
+                retained.as_raw_fd(),
+                NAME.as_ptr(),
+                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK,
+            )
+        };
+        if fd < 0 {
+            return Err(rejected());
+        }
+        // SAFETY: this fresh descriptor belongs exclusively to file.
+        let file = unsafe { File::from_raw_fd(fd) };
+        let info = file.metadata().map_err(|_| operation_failed())?;
+        let witness = Self(CrashFence {
+            file,
+            directory: retained,
+            directory_device: parent.dev(),
+            directory_inode: parent.ino(),
+            device: info.dev(),
+            inode: info.ino(),
+            owner_pid: unsafe { libc::getpid() },
+        });
+        witness.revalidate()?;
+        Ok(witness)
+    }
+    pub fn revalidate(&self) -> io::Result<()> {
+        self.0.validate_identity()
+    }
+}
 impl CrashFence {
     /// Call only while retaining the sole-writer lease. The directory must
     /// remain owner-controlled: no other writer may rename/unlink its resources.
@@ -64,7 +100,7 @@ impl CrashFence {
             libc::openat(
                 retained.as_raw_fd(),
                 NAME.as_ptr(),
-                libc::O_WRONLY
+                libc::O_RDWR
                     | libc::O_CREAT
                     | libc::O_EXCL
                     | libc::O_NOFOLLOW
@@ -114,6 +150,13 @@ impl CrashFence {
             || original.ino() != self.inode
             || original.len() != MARKER.len() as u64
         {
+            return Err(rejected());
+        }
+        let mut bytes = [0; MARKER.len()];
+        self.file
+            .read_exact_at(&mut bytes, 0)
+            .map_err(|_| rejected())?;
+        if bytes != MARKER {
             return Err(rejected());
         }
         let mut current: libc::stat = unsafe { std::mem::zeroed() };
