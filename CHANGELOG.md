@@ -581,3 +581,17 @@ Current single-owner intent cannot orchestrate multi-owner global cutover; a
 batch-wide fenced protocol and protected config publication remain required.
 No production changes; server is temporarily powered off by the user.
 
+
+## 2026-12-14 — Apple-inspired workspace and dot-matrix headings
+
+Implemented the user's visual references as a graphite workspace with rounded
+panels, a separate desktop shortcut rail, sidebar profile, restrained shadows and
+light/dark themes. Existing API-backed capacity, projects, tools, support, admin
+navigation and account controls remain. Mobile uses the existing full drawer;
+keyboard navigation, responsive fit and contrast checks pass in both themes.
+Dot-matrix headings use bundled OFL Doto Latin/Latin-Extended WOFF2 (~9 KiB),
+with optional locally installed NDot 55. Original proprietary Ndot is not shipped;
+body text retains system fonts. No external font requests or new dependencies.
+Only desktop sidebar has bounded blur, with reduced-transparency/forced-colors
+support. Production server is powered off and was not modified.
+

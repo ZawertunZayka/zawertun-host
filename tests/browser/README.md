@@ -51,3 +51,9 @@ API fixtures and produces test-results/design screenshots. It verifies both
 themes at1440px/390px, primary contrast, live-shaped shared quota/capacity, PHP
 selection, global total limits, request routing, retries and native keyboard
 disclosure. It neither contacts Microsoft nor proves real hosting capacity.
+
+The Apple-inspired workspace adds keyboard-accessible desktop shortcuts at
+1440/1100 px and hides the rail on mobile. The design fixture checks navigation,
+opening/closing the full mobile drawer with Enter/Space, and local Doto loading
+with Polish text. Desktop/mobile screenshots include both themes. These tests
+use controlled API data; screenshots are not production account/resource data.

@@ -52,6 +52,16 @@ try{
   authenticated=true;await page.setViewportSize({width:1440,height:1000});await page.goto(origin+'/dashboard');
   const capacity=page.getByRole('region',{name:'Miejsca na hosting'});await capacity.getByText('Wolne miejsca: 0 · limit 200').waitFor();
   await capacity.getByText('Wolne miejsca: 1 · limit 100').waitFor();await fits();
+  const headingFont=await page.locator('h1').first().evaluate(async element=>{
+   const sample='Zażółć gęślą jaźń';await document.fonts.load('700 30px Doto',sample);await document.fonts.ready;
+   return {loaded:document.fonts.check('700 30px Doto',sample),family:getComputedStyle(element).fontFamily};
+  });assert.equal(headingFont.loaded,true,'bundled Doto must load Polish characters');assert.match(headingFont.family,/\bDoto\b/,'workspace heading must use the dot-matrix font stack');
+  const rail=page.getByRole('navigation',{name:'Szybka nawigacja',exact:true});
+  await rail.waitFor({state:'visible'});assert.match(await rail.getAttribute('class'),/\bworkspace-rail\b/);
+  for(const name of ['Przegląd','Projekty','Pliki','Bazy danych','Pomoc','Ustawienia'])await rail.getByRole('button',{name:`Skrót: ${name}`,exact:true}).waitFor({state:'visible'});
+  await rail.getByRole('button',{name:'Skrót: Projekty',exact:true}).focus();await page.keyboard.press('Enter');await page.waitForURL(/\/projects$/);await fits();
+  await rail.getByRole('button',{name:'Skrót: Przegląd',exact:true}).click();await page.waitForURL(/\/dashboard$/);
+  await page.setViewportSize({width:1100,height:1000});await rail.waitFor({state:'visible'});await fits();await page.setViewportSize({width:1440,height:1000});
   const updates=page.locator('details.updates-panel');assert.equal(await updates.getAttribute('open'),null);
   await updates.locator('summary').focus();await page.keyboard.press('Enter');assert.notEqual(await updates.getAttribute('open'),null);await page.keyboard.press('Enter');
   await page.screenshot({path:`${output}/dashboard-${theme}-desktop.png`,fullPage:true});
@@ -62,7 +72,17 @@ try{
   await page.getByRole('dialog',{name:'Wniosek o miejsce na projekt'}).waitFor();
   capacityFail=true;await page.goto(origin+'/dashboard');await capacity.getByText('Nie udało się sprawdzić dostępności.',{exact:false}).waitFor();
   capacityFail=false;full=false;await capacity.getByRole('button',{name:'Spróbuj ponownie'}).click();await capacity.getByText('Wolne miejsca: 1 · limit 100').waitFor();
-  await page.setViewportSize({width:390,height:844});await fits();await page.screenshot({path:`${output}/dashboard-${theme}-mobile.png`,fullPage:true});
-  assert.deepEqual(errors,[]);await context.close();console.log(`PASS design ${theme}: desktop/mobile, contrast, shared quota, PHP selection, full capacity, retry`);
+  await page.setViewportSize({width:390,height:844});await rail.waitFor({state:'hidden'});await fits();
+  const menu=page.getByRole('button',{name:'Otwórz menu',exact:true});await menu.waitFor({state:'visible'});
+  assert.equal(await menu.getAttribute('aria-expanded'),'false');await menu.focus();await page.keyboard.press('Enter');
+  assert.equal(await menu.getAttribute('aria-expanded'),'true');await fits();
+  const sidebar=page.locator('aside');const projectNavigation=sidebar.getByRole('button',{name:'Projekty',exact:true});await projectNavigation.waitFor({state:'visible'});
+  await projectNavigation.focus();await page.keyboard.press('Enter');await page.waitForURL(/\/projects$/);assert.equal(await menu.getAttribute('aria-expanded'),'false');await fits();
+  await menu.focus();await page.keyboard.press('Space');assert.equal(await menu.getAttribute('aria-expanded'),'true');
+  await sidebar.getByRole('button',{name:'Przegląd',exact:true}).focus();await page.keyboard.press('Enter');await page.waitForURL(/\/dashboard$/);assert.equal(await menu.getAttribute('aria-expanded'),'false');
+  await menu.focus();await page.keyboard.press('Enter');assert.equal(await menu.getAttribute('aria-expanded'),'true');
+  await page.getByRole('button',{name:'Zamknij menu',exact:true}).focus();await page.keyboard.press('Enter');assert.equal(await menu.getAttribute('aria-expanded'),'false');
+  await rail.waitFor({state:'hidden'});await sidebar.waitFor({state:'hidden'});await fits();await page.screenshot({path:`${output}/dashboard-${theme}-mobile.png`,fullPage:true});
+  assert.deepEqual(errors,[]);await context.close();console.log(`PASS design ${theme}: desktop/mobile, accessible shortcut rail, keyboard drawer, contrast, shared quota, PHP selection, full capacity, retry`);
  }
 }finally{await browser.close()}

@@ -1,3 +1,19 @@
+## 2026-12-14 — Apple-inspired workspace and dot-matrix headings
+
+Implemented the user's visual references as a graphite workspace with rounded
+panels, a separate desktop shortcut rail, sidebar profile, restrained shadows and
+light/dark themes. Existing API-backed capacity, projects, tools, support, admin
+navigation and account controls remain. Mobile uses the existing full drawer;
+keyboard navigation, responsive fit and contrast checks pass in both themes.
+Dot-matrix headings use bundled OFL Doto Latin/Latin-Extended WOFF2 (~9 KiB),
+with optional locally installed NDot 55. Original proprietary Ndot is not shipped;
+body text retains system fonts. No external font requests or new dependencies.
+Only desktop sidebar has bounded blur, with reduced-transparency/forced-colors
+support. Production build and TypeScript check passed; final Chromium run passed all
+14 smoke scenarios, 4 request scenarios and both-theme design checks. Generated
+Monaco ESM and local font copies verified. CI for this UI change is pending.
+Production server is powered off and was not modified.
+
 ## 2026-12-14 — quota planning accepted in CI
 
 CI 49280621944 at 2c186c8 completed 20/20 successfully. The extended PostgreSQL
