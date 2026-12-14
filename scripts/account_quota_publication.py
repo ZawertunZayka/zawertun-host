@@ -144,26 +144,35 @@ class Publication:
                 'new_manifest': '.quota-new-' + transaction + '.json',
                 'restore_manifest': '.quota-restore-' + transaction + '.json'}
 
-    def inspect(self):
+    def require_detached(self, owner, images):
         self._held()
-        record = self.journal.read()
-        if record['phase'] not in ('verified', 'publishing', 'published') or record['aborted']:
-            raise ValueError('Journal does not permit publication')
-        names = self._names(record)
         # Do not detach anything: any mapping is an external quiescence failure.
-        for key in ('active', 'candidate', 'old'):
-            path = self.journal.base / 'account-images' / names[key]
+        for name in images:
+            path = self.journal.base / 'account-images' / name
             result = subprocess.run(['losetup', '-j', str(path)], check=True, capture_output=True, timeout=10)
             if result.stdout.strip():
                 raise ValueError('Publication image remains attached')
-        frozen = '.freeze-' + record['owner']
+        frozen = '.freeze-' + owner
         try:
             os.stat(frozen, dir_fd=self.meta, follow_symlinks=False)
         except FileNotFoundError:
             pass
         else:
             raise ValueError('Freeze recovery required')
-        active = self._file(self.images, names['active'], (record['source_mib'] * MIB, record['target_mib'] * MIB))
+
+    def inspect(self):
+        self._held()
+        return self._inspect_record(self.journal.read())
+
+    def _inspect_record(self, record):
+        self._held()
+        if record['phase'] not in ('verified', 'publishing', 'published') or record['aborted']:
+            raise ValueError('Journal does not permit publication')
+        names = self._names(record)
+        self.require_detached(record['owner'], [names[key] for key in ('active', 'candidate', 'old')])
+        published = record['phase'] == 'published'
+        sizes = record['target_mib'] * MIB if published else (record['source_mib'] * MIB, record['target_mib'] * MIB)
+        active = self._file(self.images, names['active'], sizes)
         candidate = self._file(self.images, names['candidate'], record['target_mib'] * MIB)
         old = self._file(self.images, names['old'], record['source_mib'] * MIB)
         if active == record['source_sha256'] and old is None and candidate == record['candidate_sha256']:
@@ -173,7 +182,8 @@ class Publication:
             state = 'old_retained'
         elif active == record['candidate_sha256'] and old == record['source_sha256'] and candidate is None:
             state = 'candidate_active'
-            self._file(self.images, names['active'], record['target_mib'] * MIB)
+            if not published:
+                self._file(self.images, names['active'], record['target_mib'] * MIB)
         else:
             raise ValueError('Ambiguous image publication state')
         current = self._file(self.meta, names['manifest'], raw=True)
@@ -270,17 +280,7 @@ class Publication:
         if record['phase'] not in ('rolling_back', 'rolled_back') or record['aborted']:
             raise ValueError('Journal does not permit rollback')
         names = self._names(record)
-        for key in ('active', 'candidate', 'old'):
-            path = self.journal.base / 'account-images' / names[key]
-            result = subprocess.run(['losetup', '-j', str(path)], check=True, capture_output=True, timeout=10)
-            if result.stdout.strip():
-                raise ValueError('Rollback image remains attached')
-        try:
-            os.stat('.freeze-' + record['owner'], dir_fd=self.meta, follow_symlinks=False)
-        except FileNotFoundError:
-            pass
-        else:
-            raise ValueError('Freeze recovery required')
+        self.require_detached(record['owner'], [names[key] for key in ('active', 'candidate', 'old')])
         active = self._file(self.images, names['active'], (record['source_mib'] * MIB, record['target_mib'] * MIB))
         candidate = self._file(self.images, names['candidate'], record['target_mib'] * MIB)
         old = self._file(self.images, names['old'], record['source_mib'] * MIB)

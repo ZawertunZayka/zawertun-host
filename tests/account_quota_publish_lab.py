@@ -9,13 +9,15 @@ import sys
 import uuid
 from shared_account_pool import require_lab, command, digest
 from account_pool_shrink_lab import clone, verify_projects
-from account_quota_journal import BatchJournal, QuotaJournal
+from account_quota_journal import BatchJournal
 from account_quota_publication import Publication
 
 
 def run_publication_trial(root, source, staged, records):
     require_lab()
-    base = root / 'publication'
+    home = root / 'publication'
+    home.mkdir(mode=0o700)
+    base = home / 'data'
     base.mkdir(mode=0o700)
     images, meta = base / 'account-images', base / 'account-meta'
     images.mkdir(mode=0o700)
@@ -63,10 +65,11 @@ def run_publication_trial(root, source, staged, records):
               'source_mib': 1200, 'target_mib': 512, 'source_sha256': original_hash,
               'source_manifest_sha256': digest(metadata), 'candidate_sha256': None,
               'phase': 'copying', 'aborted': False}
-    with QuotaJournal(base) as journal:
-        journal.begin(intent)
+    batch = (str(uuid.uuid4()), owner)
+    with BatchJournal(base, *batch) as journal:
+        journal.begin_batch([intent])
         journal.transition(transaction, 'copying', old_generation, 'verified', candidate_sha256=candidate_hash)
-    environment = {**os.environ, 'PYTHONPATH': str(pathlib.Path(__file__).resolve().parents[1] / 'scripts')}
+    environment = {**os.environ, 'LAB_BATCH': batch[0], 'LAB_OWNER': owner, 'PYTHONPATH': str(pathlib.Path(__file__).resolve().parents[1] / 'scripts')}
     rename_child = '''import os,sys
 import account_quota_publication as publication
 real=publication.rename_noreplace
@@ -74,7 +77,7 @@ def abrupt(*args):
  real(*args)
  os._exit(23)
 publication.rename_noreplace=abrupt
-with publication.Publication(sys.argv[1]) as p:p.publish()
+with publication.Publication(sys.argv[1], batch=(os.environ['LAB_BATCH'], os.environ['LAB_OWNER'])) as p:p.publish()
 '''
     # Each child dies after the next image rename. It cannot run __exit__;
     # kernel lock release and fresh-process recovery are tested independently.
@@ -83,7 +86,7 @@ with publication.Publication(sys.argv[1]) as p:p.publish()
                                 capture_output=True, timeout=120)
         if result.returncode != 23:
             raise RuntimeError('Publication rename crash fixture failed')
-        with Publication(base) as publisher:
+        with Publication(base, batch=batch) as publisher:
             view = publisher.inspect()
             assert view['state'] == expected and view['record']['phase'] == 'publishing'
         assert digest(retained) == original_hash
@@ -95,13 +98,13 @@ def abrupt(source,destination,**kwargs):
  real(source,destination,**kwargs)
  if destination==sys.argv[2]:os._exit(23)
 publication.os.replace=abrupt
-with publication.Publication(sys.argv[1]) as p:p.publish()
+with publication.Publication(sys.argv[1], batch=(os.environ['LAB_BATCH'], os.environ['LAB_OWNER'])) as p:p.publish()
 '''
     result = subprocess.run([sys.executable, '-c', metadata_child, str(base), metadata.name],
                             env=environment, capture_output=True, timeout=120)
     if result.returncode != 23:
         raise RuntimeError('Publication manifest crash fixture failed')
-    with Publication(base) as publisher:
+    with Publication(base, batch=batch) as publisher:
         view = publisher.inspect()
         assert view['state'] == 'manifest_published' and view['record']['phase'] == 'publishing'
         assert publisher.publish() == 'published_fenced'
@@ -122,13 +125,14 @@ with publication.Publication(sys.argv[1]) as p:p.publish()
         command('umount', str(mounted))
         assert digest(image) == expected_hash
     assert digest(source) == original_hash and digest(staged) == candidate_hash
+    run_config_trial(home, batch, intent, json.loads(metadata.read_bytes()), environment)
     reverse_child = rename_child.replace('p.publish()', 'p.rollback()')
     for expected in ('candidate_retained', 'source_active'):
         result = subprocess.run([sys.executable, '-c', reverse_child, str(base)], env=environment,
                                 capture_output=True, timeout=120)
         if result.returncode != 23:
             raise RuntimeError('Rollback image crash fixture failed')
-        with Publication(base) as publisher:
+        with Publication(base, batch=batch) as publisher:
             view = publisher.inspect_rollback()
             assert view['state'] == expected and view['record']['phase'] == 'rolling_back'
         assert digest(candidate) == candidate_hash
@@ -138,7 +142,7 @@ with publication.Publication(sys.argv[1]) as p:p.publish()
                             env=environment, capture_output=True, timeout=120)
     if result.returncode != 23:
         raise RuntimeError('Rollback manifest crash fixture failed')
-    with Publication(base) as publisher:
+    with Publication(base, batch=batch) as publisher:
         view = publisher.inspect_rollback()
         assert view['state'] == 'original_manifest_restored' and view['record']['phase'] == 'rolling_back'
         assert publisher.rollback() == 'rolled_back_fenced'
@@ -200,3 +204,52 @@ with BatchJournal(*sys.argv[1:4]) as journal:
         else:
             raise RuntimeError('Incomplete batch allowed publication')
     print('batch_journal_records=300 batch_exit_reopen=true incomplete_batch_refused=true')
+
+
+def run_config_trial(home, batch, intent, manifest, environment):
+    """Real hosted image batch with private config files and declared SQL evidence."""
+    require_lab()
+    import quota_config_snapshot as snapshots
+    from quota_config_plan import plan_quota_config
+    private = home / 'private'
+    private.mkdir(mode=0o700)
+    env, policy = home / '.env', home / 'policy'
+    old = b'STORAGE_MODE=account\nUSER_STORAGE_MB=1200\nMAX_PROJECTS=5\n'
+    for path, data in ((env, old + b'LAB_SETTING=preserved\n'), (policy, old)):
+        path.write_bytes(data)
+        path.chmod(0o600)
+    plan = plan_quota_config(env.read_bytes(), policy.read_bytes())
+    tx, owner = batch
+    digest_value = snapshots.capture(private, tx, env, policy, plan.old_env_sha256, plan.old_policy_sha256)
+    root = {'format': 'quota-root-inventory-v1', 'complete': True, 'owners': [{'owner': owner, 'manifest': manifest}]}
+    row = {'owner': owner, 'kind': 'allocated', 'transaction': intent['transaction'],
+           'targetGeneration': manifest['generation'], 'sourceQuotaMb': 1200, 'targetQuotaMb': 512,
+           'sourceConfigSha256': plan.old_env_sha256, 'sourceAbsenceSha256': None,
+           'planHash': 'a'*64, 'approvedReservations': [],
+           'projects': [{'id': key, 'uid': binding['uid'], 'storageMb': 512}
+                        for key, binding in manifest['projects'].items()]}
+    db = {'format': 'quota-db-summaries-v1', 'complete': True, 'userIds': [owner], 'owners': [row]}
+    child = """import os,sys,pathlib,json
+import quota_config_activation as activation
+home=pathlib.Path(sys.argv[1])
+activation.ENV_PATH=home/'.env'
+activation.POLICY_PATH=home/'policy'
+real=os.replace
+def interrupt(src,dst,**kwargs):
+ real(src,dst,**kwargs)
+ if dst==sys.argv[4]: os._exit(23)
+os.replace=interrupt
+root,db=json.load(sys.stdin)
+activation.activate(home/'data',os.environ['LAB_BATCH'],home/'private',sys.argv[2],
+                    json.dumps(root).encode(),json.dumps(db).encode(),rollback=sys.argv[3]=='reverse')
+"""
+    for direction, first, final in (('forward', env, (plan.new_env, plan.new_policy)),
+                                     ('reverse', policy, (plan.old_env, plan.old_policy))):
+        for stop, code, pair in ((first.name, 23, (plan.new_env, plan.old_policy)), ('', 0, final)):
+            result = subprocess.run([sys.executable, '-c', child, str(home), digest_value, direction, stop],
+                                    env=environment, input=json.dumps([root, db]).encode(), timeout=120)
+            if result.returncode != code or (env.read_bytes(), policy.read_bytes()) != pair:
+                raise RuntimeError('Quota config pair recovery failed')
+            if not (home / 'data' / '.account-migration.pending').is_file():
+                raise RuntimeError('Missing batch fence')
+    print('config_apply_exit_resume=true config_reverse_exit_resume=true config_sql_fixture=declared')

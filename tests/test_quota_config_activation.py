@@ -1,0 +1,194 @@
+"""Offline config pair transitions on private files with mocked host authority."""
+import contextlib
+import hashlib
+import os
+import pathlib
+import sys
+import tempfile
+import unittest
+import uuid
+from types import SimpleNamespace
+from unittest.mock import patch
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'scripts'))
+import account_quota_journal as journal
+import account_quota_publication as publication
+import quota_config_activation as activation
+import quota_config_snapshot as snapshot
+import test_quota_cutover_plan as inventory
+
+
+class ActivationTest(unittest.TestCase):
+    def setUp(self):
+        inventory.QuotaCutoverTest.setUp(self)
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        home = pathlib.Path(temporary.name)
+        self.base, self.snapshots = home / 'data', home / 'private'
+        images, meta = self.base / 'account-images', self.base / 'account-meta'
+        self.env = home / '.env'
+        self.policy = home / 'etc' / 'zawertun-storage-policy.env'
+        for directory in (self.base, images, meta, self.snapshots, self.policy.parent):
+            directory.mkdir(mode=0o700)
+        real_fstat = os.fstat
+
+        def root_info(fd):
+            info = real_fstat(fd)
+            fields = ('st_mode', 'st_nlink', 'st_size', 'st_dev', 'st_ino', 'st_mtime_ns', 'st_ctime_ns')
+            return SimpleNamespace(**{key: getattr(info, key) for key in fields}, st_uid=0, st_gid=0)
+
+        for tool in (patch.object(activation, 'ENV_PATH', self.env),
+                     patch.object(activation, 'POLICY_PATH', self.policy),
+                     patch.object(os, 'geteuid', return_value=0),
+                     patch.object(os, 'fstat', side_effect=root_info),
+                     patch.object(publication, 'require_offline'), patch.object(publication, 'require_static_offline'),
+                     patch.object(publication, 'existing_lock', side_effect=lambda path: contextlib.nullcontext()),
+                     patch.object(publication.subprocess, 'run', return_value=SimpleNamespace(stdout=b'')),
+                     patch.object(publication, 'MIB', 1)):
+            tool.start()
+            self.addCleanup(tool.stop)
+
+        self.batch = str(uuid.uuid4())
+        target = self.root['owners'][0]['manifest']
+        self.owner = target['owner']
+        self.image = images / (self.owner + '.img')
+        self.metadata = meta / (self.owner + '.json')
+        source = dict(target, generation=str(uuid.uuid4()), quota_mib=1200)
+        tx = self.db['owners'][0]['transaction']
+        for path, data in ((self.env, self.config.old_env), (self.policy, self.config.old_policy),
+                           (self.base / '.storage-service.lock', b''), (meta / '.writer.lock', b''),
+                           (self.image, b'n'*512), (self.metadata, inventory.encoded(target)),
+                           (images / ('.quota-old-' + tx + '.img'), b'o'*1200),
+                           (meta / ('.quota-old-' + tx + '.json'), inventory.encoded(source))):
+            path.write_bytes(data)
+            path.chmod(0o600)
+        self.digest = snapshot.capture(self.snapshots, self.batch, self.env, self.policy,
+                                       self.config.old_env_sha256, self.config.old_policy_sha256)
+        old = source['generation']
+        record = {'format': 'account-quota-copy-v1', 'transaction': tx, 'owner': self.owner,
+                  'old_generation': old, 'new_generation': target['generation'],
+                  'source_mib': 1200, 'target_mib': 512, 'source_sha256': hashlib.sha256(b'o'*1200).hexdigest(),
+                  'source_manifest_sha256': hashlib.sha256(inventory.encoded(source)).hexdigest(),
+                  'candidate_sha256': None, 'phase': 'copying', 'aborted': False}
+        with journal.BatchJournal(self.base, self.batch, self.owner) as store:
+            store.begin_batch([record])
+            store.transition(tx, 'copying', old, 'verified', candidate_sha256=hashlib.sha256(b'n'*512).hexdigest())
+            store.transition(tx, 'verified', old, 'publishing')
+            store.transition(tx, 'publishing', old, 'published')
+
+    def activate(self, rollback=False):
+        return activation.activate(self.base, self.batch, self.snapshots, self.digest,
+                                   inventory.encoded(self.root), inventory.encoded(self.db), rollback=rollback)
+
+    def assert_pair(self, env, policy):
+        self.assertEqual(self.env.read_bytes(), env)
+        self.assertEqual(self.policy.read_bytes(), policy)
+        for path in (self.env, self.policy):
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertTrue((self.base / journal.PENDING).is_file())
+        self.assertEqual(snapshot.recover(self.snapshots, self.batch, self.digest), self.config)
+
+    def test_apply_and_reverse_are_idempotent_and_retain_fence(self):
+        for _ in range(2):
+            self.assertEqual(self.activate(), 'activated_fenced')
+            self.assert_pair(self.config.new_env, self.config.new_policy)
+        for _ in range(2):
+            self.assertEqual(self.activate(rollback=True), 'restored_fenced')
+            self.assert_pair(self.config.old_env, self.config.old_policy)
+
+    def interrupt(self, path, rollback=False):
+        replace = os.replace
+
+        def crash(src, dst, **kwargs):
+            replace(src, dst, **kwargs)
+            if pathlib.Path(dst).name == path.name:
+                raise RuntimeError('exit before directory sync')
+
+        with patch.object(os, 'replace', side_effect=crash), self.assertRaisesRegex(RuntimeError, 'exit before'):
+            self.activate(rollback)
+        self.assert_pair(self.config.new_env, self.config.old_policy)
+
+    def test_resume_after_interruption_in_both_directions(self):
+        self.interrupt(self.env)
+        self.assertEqual(self.activate(), 'activated_fenced')
+        self.assert_pair(self.config.new_env, self.config.new_policy)
+        self.interrupt(self.policy, rollback=True)
+        self.assertEqual(self.activate(rollback=True), 'restored_fenced')
+        self.assert_pair(self.config.old_env, self.config.old_policy)
+
+    def test_image_rollback_requires_complete_config_restoration(self):
+        def reverse_image():
+            with journal.BatchJournal(self.base, self.batch, self.owner) as store:
+                row = store.read()
+                return store.begin_rollback(row['transaction'], 'published', row['old_generation'])
+
+        self.interrupt(self.env)
+        with self.assertRaises(ValueError):
+            reverse_image()
+        self.activate()
+        with self.assertRaises(ValueError):
+            reverse_image()
+        self.interrupt(self.policy, rollback=True)
+        with self.assertRaises(ValueError):
+            reverse_image()
+        self.activate(rollback=True)
+        self.assert_pair(self.config.old_env, self.config.old_policy)
+        self.assertEqual(reverse_image()['phase'], 'rolling_back')
+
+    def test_interrupted_apply_can_be_reversed_without_finishing_forward(self):
+        self.interrupt(self.env)
+        self.assertEqual(self.activate(rollback=True), 'restored_fenced')
+        self.assert_pair(self.config.old_env, self.config.old_policy)
+        with self.assertRaises(ValueError):
+            self.activate()
+
+    def test_evidence_change_during_interruption_is_refused(self):
+        self.interrupt(self.env)
+        self.db['owners'][0]['planHash'] = 'e'*64
+        with self.assertRaises(ValueError):
+            self.activate()
+        self.assert_pair(self.config.new_env, self.config.old_policy)
+
+    def test_config_drift_does_not_overwrite_either_file(self):
+        foreign = self.config.old_policy + b'# operator change\n'
+        self.policy.write_bytes(foreign)
+        with self.assertRaises(ValueError):
+            self.activate()
+        self.assert_pair(self.config.old_env, foreign)
+
+    def test_stale_batch_transaction_is_refused_before_changes(self):
+        self.db['owners'][0]['transaction'] = str(uuid.uuid4())
+        with self.assertRaises(ValueError):
+            self.activate()
+        self.assert_pair(self.config.old_env, self.config.old_policy)
+
+    def test_undeclared_pool_or_manifest_blocks_activation(self):
+        for parent, suffix in ((self.image.parent, '.img'), (self.metadata.parent, '.json')):
+            extra = parent / (str(uuid.uuid4()) + suffix)
+            extra.write_bytes(b'undeclared')
+            extra.chmod(0o600)
+            with self.assertRaises(ValueError):
+                self.activate()
+            self.assert_pair(self.config.old_env, self.config.old_policy)
+            extra.unlink()
+
+    def test_rollback_refuses_operator_changes(self):
+        self.activate()
+        foreign = self.config.new_env + b'# operator change\n'
+        self.env.write_bytes(foreign)
+        with self.assertRaises(ValueError):
+            self.activate(rollback=True)
+        self.assert_pair(foreign, self.config.new_policy)
+
+    def test_tampered_image_or_manifest_is_refused(self):
+        for path in (self.image, self.metadata):
+            original = path.read_bytes()
+            path.write_bytes(b'X' * len(original))
+            with self.assertRaises(ValueError):
+                self.activate()
+            self.assert_pair(self.config.old_env, self.config.old_policy)
+            path.write_bytes(original)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -234,7 +234,7 @@ def main():
                 failed = True
         if failed:
             raise RuntimeError('Lab mount remains; refusing recursive cleanup')
-        publication_images = list((root / 'publication' / 'account-images').glob('*.img'))
+        publication_images = list((root / 'publication' / 'data' / 'account-images').glob('*.img'))
         for image in [source, staged, nofit, *publication_images]:
             if image.exists() and run('losetup', '-j', str(image)).stdout.strip():
                 raise RuntimeError('Lab loop remains; refusing image cleanup')

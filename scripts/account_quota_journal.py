@@ -298,3 +298,26 @@ class BatchJournal(QuotaJournal):
         updated = [data if row['owner'] == self.owner else row for row in records]
         document = self._check({'format': 'account-quota-batch-v1', 'batch': self.batch_id, 'records': updated})
         self._write_document(name, document, self.LIMIT)
+
+    def begin_rollback(self, transaction, expected_phase, expected_generation):
+        """Once config activation starts, restore both files before reversing images."""
+        self._held()
+        prefix = '.quota-config-' + self.batch_id
+        receipts = {}
+        for suffix in ('.begin', '.applied', '.reverse', '.restored'):
+            try:
+                file = os.open(prefix + suffix, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=self.fd)
+            except FileNotFoundError:
+                continue
+            with os.fdopen(file, 'rb') as stream:
+                private_file(os.fstat(file))
+                value = stream.read(65)
+                if not re.fullmatch(b'[0-9a-f]{64}', value):
+                    raise ValueError('Invalid quota configuration receipt')
+                receipts[suffix] = value
+                os.fsync(file)
+        if receipts:
+            if not {'.begin', '.reverse', '.restored'} <= receipts.keys() or len(set(receipts.values())) != 1:
+                raise ValueError('Restore quota configuration before image rollback')
+            os.fsync(self.fd)
+        return super().begin_rollback(transaction, expected_phase, expected_generation)
