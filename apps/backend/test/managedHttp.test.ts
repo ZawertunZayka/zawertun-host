@@ -153,3 +153,23 @@ test('route revision changing during connection prevents any HTTP bytes',async t
  await assert.rejects(read(req,async()=>{}),/PHP_ROUTE_UNAVAILABLE/);
  assert.equal(finished,1);
 });
+
+test('owner admission spans multiple hosts and releases on failed wake',async()=>{
+ let release!:()=>void;
+ const wait=new Promise<void>(resolve=>{release=resolve;});
+ const acquired:string[]=[];
+ const read=managedHttpReader({
+  resolve:async host=>({...route,host,project:host,owner:host==='other.example.test'?'other':'same'}),
+  acquire:async({owner})=>{acquired.push(owner);await wait;throw Error('wake failed');},
+  connect:async()=>assert.fail(),
+ });
+ const attempt=(host:string)=>read({...req,host},async()=>{});
+ const blocked=Array.from({length:8},(_,i)=>assert.rejects(attempt('p'+i+'.example.test'),/wake failed/));
+ await assert.rejects(attempt('alias.example.test'),{name:'Error',message:'PHP_ROUTE_UNAVAILABLE'});
+ const other=assert.rejects(attempt('other.example.test'),/wake failed/);
+ release();
+ await Promise.all([...blocked,other]);
+ assert.deepEqual(acquired,[...Array(8).fill('same'),'other']);
+ await assert.rejects(attempt('alias.example.test'),/wake failed/);
+ assert.equal(acquired.length,10);
+});

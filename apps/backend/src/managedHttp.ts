@@ -18,6 +18,9 @@ type Dependencies={
  connect:(binding:Readonly<Binding>,signal:AbortSignal)=>Promise<Socket>;
 };
 
+export class PhpBusy extends Error{
+ constructor(){super('PHP_ROUTE_UNAVAILABLE');}
+}
 function unavailable():never{throw Error('PHP_ROUTE_UNAVAILABLE');}
 function active(route:Binding|null,host:string):route is Binding{
  return route!==null&&route.host===host&&route.eligible===true&&
@@ -40,18 +43,26 @@ async function deliver(signal:AbortSignal,sink:Sink,response:IncomingMessage,chu
 // Private GET/HEAD transport. No browser cookies, panel credentials, redirects
 // or client-selected headers are forwarded. The sink owns downstream policy.
 export function managedHttpReader({acquire,resolve,connect}:Dependencies){
+ const owners=new Map<string,number>();
  let pending=0;
  return async function read({host,path,method,signal}:Read,sink:Sink){
-  if(pending>=32||!['GET','HEAD'].includes(method)||host.length>253||
+  if(pending>=32)throw new PhpBusy();
+  if(!['GET','HEAD'].includes(method)||host.length>253||
     !host.includes('.')||!host.split('.').every(label=>/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))||
     path.length>8192||!/^\/[!-~]*$/.test(path)||path.startsWith('//')||path.includes('\\')||path.includes('#'))unavailable();
   signal.throwIfAborted();
   pending++;
+  let admittedOwner:string|undefined;
   try{
    const first=await resolve(host);
    if(!active(first,host))unavailable();
    const binding=Object.freeze({...first});
    signal.throwIfAborted();
+   // Charge all aliases and projects to the same SQL identity, before wake.
+   const count=owners.get(binding.owner)??0;
+   if(count>=8)throw new PhpBusy();
+   owners.set(binding.owner,count+1);
+   admittedOwner=binding.owner;
    const lease=await acquire({project:binding.project,owner:binding.owner,kind:'http'});
    let socket:Socket|undefined;
    let dispatched=false,finished=false;
@@ -97,6 +108,13 @@ export function managedHttpReader({acquire,resolve,connect}:Dependencies){
     socket?.destroy();
     if(!dispatched||finished)await lease.confirmFinished();
    }
-  }finally{pending--;}
+  }finally{
+   pending--;
+   if(admittedOwner!==undefined){
+    const count=owners.get(admittedOwner)!;
+    if(count===1)owners.delete(admittedOwner);
+    else owners.set(admittedOwner,count-1);
+   }
+  }
  };
 }
