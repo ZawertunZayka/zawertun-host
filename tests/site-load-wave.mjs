@@ -66,3 +66,57 @@ export async function wave(targets,clients,request){
  }
  return {clients,...summarize(outcomes,elapsed),byRuntime};
 }
+
+// Long runs retain one bounded latency histogram, never a list of requests.
+// Bucket upper bounds are in whole milliseconds. Overflow is reported explicitly.
+export function soakOptions(minutes='0',clients='30'){
+ assert.match(minutes,/^(0|[1-9][0-9]{0,2})$/);
+ assert.ok(Number(minutes)<=480,'Soak duration exceeds the fixture session budget');
+ assert.ok(['10','30','50','100','300'].includes(clients));
+ return {durationMs:Number(minutes)*60000,clients:Number(clients)};
+}
+
+export async function soak(targets,{durationMs,clients},request,{
+ now=()=>performance.now(),stop=()=>false,checkpoint=()=>{}
+}={}){
+ assert.ok(targets.length&&Number.isInteger(clients)&&clients>0&&clients<=300);
+ assert.ok(Number.isInteger(durationMs)&&durationMs>0&&durationMs<=480*60000);
+ const histogram=new Float64Array(60001);
+ const statuses=Object.create(null);
+ const start=now(),end=start+durationMs;
+ let next=0,total=0,successful=0,overflow=0,checkpointAt=start+60000,failure;
+ async function worker(){
+  try{
+   while(!failure&&!stop()&&now()<end){
+    const {status,valid,ms}=await request(targets[next++%targets.length]);
+    assert.ok(Number.isFinite(ms)&&ms>=0);
+    if(ms>60000)overflow++;
+    else histogram[Math.ceil(ms)]++;
+    statuses[status]=(statuses[status]??0)+1;
+    total++;
+    if(status===200&&valid)successful++;
+    const time=now();
+    if(time>=checkpointAt){
+     checkpointAt=time+60000;
+     checkpoint({elapsedMs:time-start,total,successful,http503:statuses[503]??0});
+    }
+   }
+  }catch(error){failure=error;}
+ }
+ await Promise.all(Array.from({length:clients},worker));
+ if(failure)throw failure;
+ const totalMs=now()-start;
+ function quantile(p){
+  let remaining=Math.ceil(total*p);
+  if(!remaining)return null;
+  for(let i=0;i<histogram.length;i++){
+   remaining-=histogram[i];
+   if(remaining<=0)return i;
+  }
+  return null;
+ }
+ const http503=statuses[503]??0;
+ return {durationMs,clients,totalMs,total,successful,statuses,http503,otherErrors:total-successful-http503,
+  interrupted:stop(),successRate:total?successful/total:0,rps:totalMs?1000*total/totalMs:0,
+  latencyOverflowAbove60s:overflow,p50Ms:quantile(.5),p95Ms:quantile(.95),p99Ms:quantile(.99)};
+}

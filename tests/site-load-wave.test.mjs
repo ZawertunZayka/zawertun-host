@@ -61,3 +61,43 @@ test('all active targets get whole rounds without exceeding client cap',async()=
  }
  await assert.rejects(wave(targets,301,()=>{}));
 });
+
+test('soak counts all requests across checkpoints and reports latency overflow',async()=>{
+ const {soak,soakOptions}=await import('./site-load-wave.mjs');
+ assert.equal(soakOptions('60').durationMs,3600000);
+ for(const invalid of ['-1','481','1e2','1.5'])assert.throws(()=>soakOptions(invalid));
+ assert.throws(()=>soakOptions('60','301'));
+ let time=0;
+ const snapshots=[];
+ const stats=await soak([1,2],{durationMs:120000,clients:1},async id=>{
+  time+=30000;
+  return id===1?{status:200,valid:true,ms:2.5}:{status:503,valid:false,ms:61000};
+ },{now:()=>time,checkpoint:s=>snapshots.push(s)});
+ assert.deepEqual(snapshots.map(s=>s.total),[2,4]);
+ assert.equal(stats.total,4);
+ assert.equal(stats.http503,2);
+ assert.equal(stats.successRate,.5);
+ assert.equal(stats.p50Ms,3);
+ assert.equal(stats.p99Ms,null);
+ assert.equal(stats.latencyOverflowAbove60s,2);
+});
+
+test('soak drains in-flight requests on stop and checkpoint failure',async()=>{
+ const {soak}=await import('./site-load-wave.mjs');
+ let pending=0,done=0;
+ const request=async()=>{
+  pending++;
+  await new Promise(resolve=>setImmediate(resolve));
+  pending--;done++;
+  return {status:200,valid:false,ms:2};
+ };
+ const stats=await soak([1],{durationMs:60000,clients:10},request,{stop:()=>done>0});
+ assert.equal(stats.interrupted,true);
+ assert.equal(stats.otherErrors,10);
+ assert.equal(pending,0);
+ done=0;
+ await assert.rejects(soak([1],{durationMs:120000,clients:10},request,{
+  now:()=>done*60000,checkpoint:()=>{throw Error('disk full');}
+ }),/disk full/);
+ assert.equal(pending,0);
+});

@@ -2,7 +2,7 @@
 // ZAWERTUN_LOAD_PROFILE=mixed ZAWERTUN_LOAD_ACTIVE_PHP=30 selects 200 static
 // plus 100 PHP, manually stopping 70 PHP fixtures during provisioning.
 // Only project storage mode has verified archive cleanup paths in this script.
-import {probe,wave,workload} from './site-load-wave.mjs';
+import {probe,wave,workload,soak,soakOptions} from './site-load-wave.mjs';
 import assert from 'node:assert/strict';
 import {randomBytes,randomUUID,createHash} from 'node:crypto';
 import {spawn,spawnSync} from 'node:child_process';
@@ -17,6 +17,7 @@ const marker=lstatSync('/etc/zsti-disposable-test');
 assert.ok(marker.isFile()&&marker.uid===0,'The disposable VM marker must be a root-owned regular file');
 const origin='https://localhost:8443';
 const {projects,...plan}=workload(process.env.ZAWERTUN_LOAD_PROFILE,process.env.ZAWERTUN_LOAD_ACTIVE_PHP);
+const longRun=soakOptions(process.env.ZAWERTUN_SOAK_MINUTES,process.env.ZAWERTUN_SOAK_CLIENTS);
 const count=projects.length;
 const tag=randomBytes(6).toString('hex');
 const accounts=Array.from({length:count},(_,i)=>({...projects[i],id:randomUUID(),token:randomBytes(32).toString('hex'),username:`load_${tag}_${i}`,email:`load_${tag}_${i}@example.test`,slug:`load-${tag}-${i}`}));
@@ -25,6 +26,18 @@ const results={plan,target:count,waves:[],created:0,createFailures:[],http:{},sa
 results.fixtureUsers=accounts.map(({id,username,slug,runtime,active})=>({id,username,slug,runtime,active}));
 mkdirSync('/var/lib/zawertun-test-evidence',{recursive:true,mode:0o700});
 const evidence=mkdtempSync('/var/lib/zawertun-test-evidence/php-300-');
+function resources(){
+ const read=name=>readFileSync('/proc/'+name,'utf8');
+ const oomKills=Number(read('vmstat').match(/^oom_kill (\d+)$/m)?.[1]);
+ assert.ok(Number.isSafeInteger(oomKills),'Missing VM OOM counter');
+ return {at:new Date().toISOString(),oomKills,cpu:read('stat').split('\n')[0],
+  availableKiB:Number(read('meminfo').match(/^MemAvailable:\s+(\d+)/m)?.[1]),
+  pressure:['cpu','memory','io'].map(name=>[name,read('pressure/'+name).trim()]),
+  disk:read('diskstats').trim().split('\n').filter(row=>!/^\s*\d+\s+\d+\s+(loop|ram)\d+\s/.test(row)),
+ };
+}
+results.baseline=resources();
+results.soakSamples=[];
 const report=()=>writeFileSync(`${evidence}/results.json`,JSON.stringify(results,null,2)+'\n',{mode:0o600});
 report();
 function docker(args,input){
@@ -102,7 +115,23 @@ try{
   results.http=metrics; // Preserve historical PHP-only report shape.
   report();
  }
+ if(longRun.durationMs){
+  assert.ok(results.waves.every(w=>w.successful===w.total),'Resolve wave failures before soak');
+  results.soak=await soak(targets,longRun,site,{
+   stop:()=>interrupted,
+   checkpoint:progress=>{
+    const current=resources();
+    results.soakSamples.push({...progress,...current});
+    report();
+    assert.equal(current.oomKills,results.baseline.oomKills,'VM OOM during soak');
+   },
+  });
+  assert.ok(!results.soak.interrupted&&results.soak.total>0&&results.soak.totalMs>=longRun.durationMs);
+  assert.equal(results.soak.successful,results.soak.total,'Soak HTTP or site isolation failure');
+ }
  sample('after-concurrent-http');
+ results.final=resources();
+ assert.equal(results.final.oomKills,results.baseline.oomKills,'VM OOM during load');
  assert.ok(!interrupted,'Interrupted during final wave');
  assert.ok(results.waves.every(w=>w.successful===w.total),'HTTP status or project marker mismatch');
  assert.ok(results.samples.every(s=>!s.error),'Missing Docker statistics');

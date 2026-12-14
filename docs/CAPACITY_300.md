@@ -1,14 +1,37 @@
 # Odbiór szkolnej pojemności 200 statycznych + 100 PHP
 
-## Aktualny cel — 4 grudnia 2026
+## Profil mieszany — 14 grudnia 2026
 
-300 kont i 300 umieszczonych stron: 200 statycznych bez własnych kontenerów, 100 PHP, z maksymalnie 30 aktywnymi PHP jako sufitem admission (mniej przy braku budżetu). Nie wymagamy 100 ani300 stale działających PHP. Nowe limity logiczne są transakcyjne; pełne PHP sleep/wake i inventory recovery nadal wymagają integracji. Szczegóły są w ARCHITECTURE.md i STATUS.md.
+Domyślny budżet 160 GiB obejmuje 300 kont po 512 MiB (150 GiB łącznie).
+Pozostałe 10 GiB w tym budżecie nie stanowi rezerwy na kopie zapasowe.
+Przed testem sprawdź rzeczywiste ustawienia instalacji i wolne miejsce.
+30 środowisk po 128 MiB oznacza 3,75 GiB limitów RAM. Suma limitów CPU
+wynosi 7,5 rdzenia. Przy czterech rdzeniach dopuszczenie 30 środowisk
+zależy od obciążenia i rezerwy dla infrastruktury.
 
-30×128MiB to3,75GiB limitów RAM. Przy 0,25CPU suma kwot30 wynosi7,5CPU, więc4CPU wymagają świadomego współdzielenia; ledger nie gwarantuje30 aktywnych przy każdym obciążeniu. Nie zmieniano jego overcommit dla uzyskania liczby30.
+Wyłącznie na jednorazowej VM z 4 CPU i 13 GiB RAM spełniającej warunki
+poniższego testu, uruchom profil mieszany poleceniem
 
-300×500MiB to146,5GiB, ponad obecnym fizycznym budżetem120GiB. Dopóki większy budżet nie zostanie odebrany z HDD/backup/restore, nie ma gwarancji przydzielenia300 pełnych kwot. Wspólna MariaDB nie zapewnia twardej kwoty100MiB per baza.
+```sh
+sudo env ZAWERTUN_DISPOSABLE_STACK=true ZAWERTUN_LOAD_PROFILE=mixed \
+  ZAWERTUN_LOAD_ACTIVE_PHP=30 ZAWERTUN_SOAK_MINUTES=60 \
+  ZAWERTUN_SOAK_CLIENTS=30 node tests/php-300-load.mjs
+```
 
-Odbiór ma obejmować200+100, aktywność10/30/50 i klientów100/300, cold/warm cache,60min/soak, dysk, SFTP/terminal/bazy, awarię managera, reboot i pełne odtworzenie w izolacji4CPU/13GiB. Wymagane są RPS,p50/p95/p99 wszystkich odpowiedzi,503,błędy,OOM i zasoby. Wyniki komponentów/fixture nie potwierdzają tego celu.
+Skrypt tworzy 300 kont z sesjami testowymi w trybie legacy i 300 projektów
+przez API w trybie storage project. Dla 200 stron statycznych i 30 aktywnych
+PHP sprawdza treść właściwą dla każdej domeny przy 10, 30, 50, 100 i 300
+klientach. Pozostałe 70 PHP zatrzymuje ręcznie. Profil nie sprawdza logowania
+Entra, współdzielonych pul ani automatycznego wybudzania. Nie zwiększaj
+limitów, żeby wymusić ukończenie testu. Odmowa przyjęcia projektu to wynik.
+
+Opcjonalny test ciągły trwa od 1 do 480 minut po udanych falach.
+Domyślnie trwa 0 minut. Obsługiwane liczby klientów odpowiadają falom.
+Co minutę zapisuje liczniki CPU i dysku z /proc, PSI, dostępną pamięć i licznik
+OOM całej VM. Zmiana licznika OOM przerywa test. Percentyle fazy ciągłej
+obejmują błędy i są zaokrąglane w górę do 1 ms. Powyżej 60 s histogram
+zwraca null dla percentyla poza skalą i osobną liczbę przekroczeń.
+Raporty komponentów nie potwierdzają wydajności i5 ani HDD.
 
 ## Historyczny scenariusz 300 jednoczesnych PHP — 2 grudnia 2026
 
