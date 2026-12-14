@@ -874,3 +874,8 @@ Nie sprawdzono jeszcze rzeczywistego adresu klienta i anty-spoofingu przez Cloud
 Projekt nie jest jeszcze gotowy do publicznego uruchomienia i wymaga dalszego odbioru P0/P1 z `ROADMAP.md`.
 
 Pierwszy realny CI run47248660709: PHPHTTP/kernel UID/AppArmor/seccomp/cgroups passed, Rust odrzucił Isolation. Przyczyną jest wymaganie jawnego OomKillDisable=false zamiast obsługi null/unset na cgroups v2; opcja nie jest tam wspierana. Walidator odrzuca true, akceptuje unset/default; limity memory/swap i test kernela pozostają obowiązkowe. Dodano regresję i ograniczoną diagnostykę tego pola. Źródło: https://docs.docker.com/engine/containers/runmetrics/ . Dalszy realny test pozostaje wymagany; nie wyłączono joba.
+
+## Private upload follow-up, 2026-12-14
+
+241 local backend checks passed with bounded multipart staging and a route
+change during form collection. See [upload limits](docs/RUNTIME_EXECUTABLE.md#multipart-in-the-private-php-lab).

@@ -219,6 +219,16 @@ if (isset($_GET['session'])) {
         exit;
     }
     session_start(['use_strict_mode' => 1]);
+    if (isset($_GET['upload'])) {
+        $file = $_FILES['lesson'] ?? [];
+        if (($_SESSION['visits'] ?? 0) !== 4 || ($file['error'] ?? null) !== UPLOAD_ERR_OK ||
+            !is_uploaded_file($file['tmp_name']) || file_get_contents($file['tmp_name']) !== 'ZSTI test file') {
+            http_response_code(400);
+            exit;
+        }
+        echo 'file verified';
+        exit;
+    }
     $_SESSION['visits'] = ($_SESSION['visits'] ?? 0) + 1;
     if ($_SESSION['visits'] === 3 && ($_SERVER['REQUEST_METHOD'] !== 'POST' ||
         $_POST !== ['lesson' => 'Gliwice ZSTI'])) {

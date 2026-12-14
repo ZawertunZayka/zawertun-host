@@ -347,7 +347,7 @@ node --import tsx --test test/managedHttp.test.ts
 The Caddy production routes and server entry point are unchanged. This reader
 has no public listener. Production still requires a trusted isolated connector,
 a complete request and response header policy, persistent sessions,
-custom domains, multipart uploads, overload handling and end-to-end testing.
+custom domains, production upload storage, overload handling and end-to-end testing.
 No migration or production activation is needed to roll back the lab.
 
 ### Anonymous gateway in the disposable PHP exercise
@@ -428,7 +428,7 @@ Invalid or duplicate browser tokens start anonymously. The gateway rejects
 other Set-Cookie names, Domain, non-root paths, persistent lifetimes and
 multiple cookies. The in-memory key rotates on reader restart. PHP session
 files live in temporary storage and can disappear on sleep. Persistent login,
-custom cookie policies and multipart uploads still need work.
+custom cookie policies and production upload storage still need work.
 
 The Unix listener defaults to GET and HEAD. Passing true as the third
 argument enables POST for application/x-www-form-urlencoded only. Require
@@ -456,3 +456,24 @@ the standard PHP deletion into expiration of the dedicated host cookie.
 Expiring a cookie alone cannot invalidate server state. The disposable test
 checks a form redirect, a separate GET, logout and a replay of the old
 cookie. Its strict-mode PHP application must issue a new session at visit one.
+
+### Multipart in the private PHP lab
+
+The fourth argument of openManagedGateway enables multipart separately
+when form POST is enabled. Both switches default to false. Only a known
+Content-Length and an unquoted, restricted boundary are accepted. The
+20 MiB limit includes the entire multipart envelope. Two requests per
+listener may hold temporary files. Each gets ten seconds for ingress.
+
+The reader pins the authorized route before collecting either form type,
+checks it again before wake, and repeats the existing checks before dispatch.
+The broker does not allocate a PHP lease during ingress. The listener checks
+for 128 MiB plus two maximum bodies of available space, then creates a 0600
+file in the private socket directory and unlinks it before the first write.
+The file is streamed once to PHP and closed on success or error. If this
+directory is tmpfs, budget up to 40 MiB of temporary pages per listener.
+The availability check does not reserve space against other services.
+
+The disposable PHP fixture checks the session, is_uploaded_file and exact
+file contents. Locally run the managedGateway and managedHttp tests for
+upload capacity, byte preservation and ownership changes during collection.
