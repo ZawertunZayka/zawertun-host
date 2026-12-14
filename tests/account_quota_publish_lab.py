@@ -577,3 +577,53 @@ else:
 
     verify_boot(engine, batch[1], records, environment, quota, check_mounts=check_mounts)
     print(f'quota_close_direction={direction} before_rename_fenced=true after_rename_checked=true lost_commit_replayed=true boot_after_release=true mounts_verified=true broker_verified=true stale_routes_refused=true')
+
+
+def run_worker_trial(root):
+    """Use a fresh real ext4 source and the actual unprivileged systemd worker."""
+    require_lab()
+    import quota_candidate
+    import quota_config_activation as activation
+    import quota_config_snapshot as snapshots
+    import quota_prepare
+    from quota_config_plan import plan_quota_config
+    from quota_inputs import export
+    from shared_account_storage import MIB
+    home = root / 'worker-test'
+    base = home / 'data'
+    meta, images = base / 'account-meta', base / 'account-images'
+    private = home / 'private'
+    owner, project, batch, generation = (str(uuid.uuid4()) for _ in range(4))
+    tree = home / 'fixture' / project
+    for path in (meta, images, private, tree):
+        path.mkdir(mode=0o700, parents=True)
+    (tree / 'index.html').write_bytes(b'isolated quota test')
+    os.chown(tree, 23001, 23001)
+    image = images / (owner + '.img')
+    with image.open('xb') as output:
+        output.truncate(768*MIB)
+    command('mkfs.ext4', '-q', '-F', '-d', str(tree.parent), str(image))
+    original = digest(image)
+    data = dict(owner=owner, generation=generation, quota_mib=768, state='ready',
+                projects={project: dict(uid=23001, state='ready')})
+    env, policy = home / '.env', home / 'policy'
+    settings = b'STORAGE_MODE=account\nUSER_STORAGE_MB=768\nMAX_PROJECTS=5\nPLATFORM_STORAGE_MB=122880\n'
+    for path, raw in ((env, settings), (policy, settings), (base/'.storage-service.lock', b''),
+                      (meta/'.writer.lock', b''), (private/'absence.json', b'{}'),
+                      (meta/(owner+'.json'), json.dumps(data, separators=(',', ':')).encode())):
+        path.write_bytes(raw)
+        path.chmod(0o600)
+    plan = plan_quota_config(settings, settings)
+    snapshot = snapshots.capture(private, batch, env, policy, plan.old_env_sha256, plan.old_policy_sha256)
+    saved = activation.ENV_PATH, activation.POLICY_PATH, quota_candidate.STAGING
+    try:
+        activation.ENV_PATH, activation.POLICY_PATH, quota_candidate.STAGING = env, policy, private
+        result = quota_prepare.prepare(batch, private, snapshot)
+        assert result == quota_prepare.prepare(batch, private, snapshot)
+        assert result['verified'] == 1 and result['fenced']
+        assert result['journal_sha256'] == digest(base / '.account-migration.pending')
+        assert digest(image) == original
+        assert export(batch, private, snapshot, 'postgres', 'verified') == digest(private/'inputs.json')
+        print('quota_systemd_worker=true prepared_journal_replayed=true source_preserved=true')
+    finally:
+        activation.ENV_PATH, activation.POLICY_PATH, quota_candidate.STAGING = saved

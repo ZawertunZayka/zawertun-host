@@ -39,13 +39,13 @@ def verify(output, report):
                                          'target_mib', 'entries_verified', 'image_rollback_verified')}
 
 
-def stage(kind, digest):
+def stage(kind, digest, *, source_fd=0):
     if os.geteuid() != 0 or kind not in ('backup', 'image') or not re.fullmatch('[a-f0-9]{64}', digest):
         raise ValueError('Invalid staging request')
-    source = os.fstat(0)
-    if not stat.S_ISREG(source.st_mode) or os.lseek(0, 0, os.SEEK_CUR) != 0:
+    source = os.fstat(source_fd)
+    if not stat.S_ISREG(source.st_mode) or os.lseek(source_fd, 0, os.SEEK_CUR) != 0:
         raise ValueError('A regular input file is required')
-    if fcntl.fcntl(0, fcntl.F_GETFL) & os.O_ACCMODE != os.O_RDONLY:
+    if fcntl.fcntl(source_fd, fcntl.F_GETFL) & os.O_ACCMODE != os.O_RDONLY:
         raise ValueError('Read-only source required')
     parent = _POLICY.protected_parent(STAGING / 'candidate')
     try:
@@ -67,11 +67,11 @@ def stage(kind, digest):
         command.extend(['/usr/bin/python3', '-I', '-c', WORKER.read_text(), '--from-' + kind, digest])
         flags = os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
         with os.fdopen(os.open('partial', flags, 0o600, dir_fd=work), 'w+b') as output:
-            result = subprocess.run(command, stdin=0, stdout=output, stderr=subprocess.PIPE, timeout=510)
+            result = subprocess.run(command, stdin=source_fd, stdout=output, stderr=subprocess.PIPE, timeout=510)
             if result.returncode:
                 raise ValueError('Isolated preparation failed')
             report = verify(output, json.loads(result.stderr))
-            if source.st_ctime_ns != os.fstat(0).st_ctime_ns or (kind == 'image' and report['source_sha256'] != digest):
+            if source.st_ctime_ns != os.fstat(source_fd).st_ctime_ns or (kind == 'image' and report['source_sha256'] != digest):
                 raise ValueError('Input changed')
             os.fsync(output.fileno())
         report.update(input_kind=kind, input_sha256=digest, ready_for_migration=False)
