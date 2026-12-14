@@ -1,5 +1,20 @@
 # Zawertun Engine — architektura i granice odbioru
 
+## Granice integracji — 14 grudnia 2026
+
+Klient TypeScript może zarezerwować aktywność przez prywatne gniazdo Unix
+i odebrać potwierdzenie od Axum. Po utracie odpowiedzi na rozpoczęcie
+operacji sprawdza stan tego samego identyfikatora. Jedno konto może zajmować
+do 32 wpisów, jeden projekt do 16, a cała platforma do 256. Ograniczenia
+dotyczą rejestru aktywności, niezależnie od limitów kontenerów i kolejki.
+
+Bieżąca trasa terminala sprawdza uprawnienia przed uruchomieniem powłoki
+i przed udostępnieniem strumienia. Kończy dostęp po cofnięciu uprawnień.
+Zamknięcie WebSocket nie dowodzi zakończenia procesu w kontenerze.
+Wdrożenie klienta wymaga obsługi utraty potwierdzeń, zadań w tle oraz
+wyłącznego zarządzania Dockerem przez Runtime Manager. Do tego czasu
+obecne trasy pozostają przy dotychczasowym mechanizmie wykonawczym.
+
 ## Trwała blokada po crash — 7 grudnia 2026
 
 CrashFence jest małym modułem tego samego procesu. Fixed-name marker powstaje w prywatnym katalogu obok writer lock i jest utrwalany przed DB snapshot/Docker work. Kernel lock i marker mają odrębne zadania: pierwszy wyklucza współpracujących writerów, drugi zapobiega traktowaniu śmierci procesu jako dowodu quiescence. Restricted lab zachowuje marker aż do niezależnego teardown; read-only audit nadal jest dostępny.
@@ -192,6 +207,8 @@ Publication owns backup→service→writer locks, refuses attached loops/unknown
 service state and classifies exact image+manifest inventories. Publishing intent
 precedes no-overwrite image renames; raw source manifest and source image remain.
 Resume fsyncs observed names/files before published intent, covering rename/fsync
-crash gaps. Published is still fenced: there is no consumer activation, DB/config
-migration, rollback or clear/finalizer API. Known-service checks are not complete
-namespace quiescence. Root ext4 acceptance is CI48990428728, not production use.
+crash gaps. The batch journal keeps consumers fenced through PostgreSQL reconciliation,
+configuration activation and reverse recovery. The [combined recovery test](docs/test-results/quota-config-recovery.md)
+covers an offline ext4 pool and PostgreSQL restart. Independent verification
+of all writers, restart of the entire host and safe final release of maintenance
+mode remain open.

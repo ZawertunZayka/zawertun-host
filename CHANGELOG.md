@@ -622,3 +622,9 @@ approved reservations. A stale plan aborts the entire batch.
 - Limit concurrent runtime activity per owner across projects.
 - Add mixed site waves, per-domain response verification and optional sustained
   traffic with a bounded latency histogram and VM pressure samples.
+
+## Backend and runtime integration
+
+- Add a private activity client and test its Unix protocol against Axum.
+- Bound terminal setup and reauthorization, preserve split UTF-8 output and
+  coalesce resize requests. Verify normal shell exit in the hosted Docker lab.

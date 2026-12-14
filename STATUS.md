@@ -4,8 +4,13 @@ The terminal route delegates stream ownership to a session handler. It
 rechecks authorization before shell startup and before exposing the stream,
 disposes late streams and coalesces pending resize requests. Local backend
 tests passed 211/211 including a loopback WebSocket with a test duplex stream.
-Real Docker exec termination and subsequent runtime lease release remain
-separate integration work.
+[All 20 CI jobs](https://github.com/ZawertunZayka/zawertun-host/actions/runs/49289761834)
+passed at 053af70. The hosted terminal fixture used a private WebSocket to
+reach a real PHP container. It verified UID 1000 and /var/www/html, then
+confirmed normal shell exit through Docker exec inspection. This does not
+prove process termination after an abrupt disconnect, descendant cleanup
+or safe runtime lease release. The hosted storage test also confirmed both
+configuration crash recoveries with PostgreSQL restart and replay.
 
 ## Private backend activity transport
 
