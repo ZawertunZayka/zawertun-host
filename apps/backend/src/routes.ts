@@ -27,6 +27,7 @@ import {registerProjectMembersApi,type ProjectMemberStore} from './projectMember
 import {registerProjectRequestsApi} from './projectRequestsApi.js';
 import {registerSupportWebApi} from './supportWebApi.js';
 import {visibleProjectAccess} from './projectAccessPolicy.js';
+import {managedTerminal,terminalBindingCurrent,type TerminalRuntime} from './managedTerminal.js';
 import {terminalSession} from './terminalSession.js';
 import {ensureNet2Ftp,net2FtpAvailable,stopNet2Ftp} from './net2ftp.js';
 import {applyBan,liftBan} from './accountAdminRuntime.js';
@@ -43,7 +44,7 @@ async function removeProjectData(p:any){
  for(const d of await db.select().from(databases).where(eq(databases.project_id,p.id))){await maria.query('DROP DATABASE IF EXISTS ??',[d.db_name]);await maria.query('DROP USER IF EXISTS ?@\'%\'',[d.db_user]);}
  await storage({op:'archive',id:p.id,archive_owner:p.user_id,archive_limit_mb:config.USER_STORAGE_MB});await db.delete(projects).where(eq(projects.id,p.id));
 }
-export async function routes(app:FastifyInstance){
+export async function routes(app:FastifyInstance,terminalRuntime?:TerminalRuntime){
  const projectCapacityLimits={total:config.MAX_TOTAL_PROJECTS,static:config.MAX_STATIC_PROJECTS,php:config.MAX_PHP_PROJECTS};
  registerProjectRequestsApi(app,sql,{limits:projectCapacityLimits,userStorageMb:config.USER_STORAGE_MB,projectStorageMb:config.PROJECT_STORAGE_MB});
  app.get('/api/capacity',async()=>readProjectCapacity(sql,projectCapacityLimits));
@@ -200,17 +201,25 @@ export async function routes(app:FastifyInstance){
  app.delete('/api/projects/:id/net2ftp',async(req:any)=>exclusive(async()=>{const p=await owned(req,'sftp');await stopNet2Ftp(p.id);await reloadProxy();await audit(req.user.id,`net2ftp.stop:${p.id}`);return {ok:true};}));
  app.get('/api/projects/:id/net2ftp/authorize',async(req:any,reply)=>{const p=await owned(req,'sftp');if(!net2FtpEnabled)return reply.code(503).send({error:'NET2FTP_UNAVAILABLE'});if(!net2FtpAvailable(p)||!(await inspect(p.id))?.State.Running)return reply.code(404).send();const runtime=await docker.getContainer(`zh-n2f-${p.id}`).inspect().catch(()=>null);if(!runtime?.State?.Running||runtime.Config?.Labels?.['zawertun.project']!==p.id||runtime.Config?.Labels?.['zawertun.net2ftp']!=='app')return reply.code(404).send();return reply.code(204).send();});
  app.get('/api/projects/:id/terminal',{websocket:true,preValidation:async(req:any)=>{if(!allowedOrigin(req.headers.origin,[config.PANEL_ORIGIN,config.LOCAL_ORIGIN]))throw fail(403,'Invalid origin');const p=await owned(req,'terminal');requireProjectContainer(p);await new RuntimeConfigurationStore(sql).assertApplied(p.id,p.user_id);}},(ws,req:any)=>{
+  let initial:Awaited<ReturnType<typeof owned>>|undefined;
+  const actor={id:req.user.id,role:req.user.role};
+  const authorize=async()=>{
+   const current=await authenticatedUser(req.cookies['__Host-zh']??'');
+   if(!current||actor.id!==current.id||actor.role!==current.role)throw fail(403,'Session expired');
+   const p=await owned({params:req.params,user:current},'terminal');
+   if(initial&&!terminalBindingCurrent(actor,current,initial,p))throw fail(403,'Project changed');
+   requireProjectContainer(p);
+   return p;
+  };
   void terminalSession(ws,{
-   authorize:async()=>{
-    const current=await authenticatedUser(req.cookies['__Host-zh']??'');
-    if(!current||current.id!==req.user.id)throw fail(403,'Session expired');
-    await owned(req,'terminal');
-   },
+   authorize,
    prepare:async signal=>{
-    const p=await owned(req,'terminal');
-    requireProjectContainer(p);
+    const p=await authorize();
+    initial=p;
     await new RuntimeConfigurationStore(sql).assertApplied(p.id,p.user_id);
     signal.throwIfAborted();
+    const opened=async()=>{await audit(actor.id,`terminal.open:${p.id}`);};
+    if(terminalRuntime)return managedTerminal(terminalRuntime,{project:p.id,owner:p.user_id},signal,authorize,opened);
     const c=docker.getContainer(cname(p.id));
     if(!(await c.inspect()).State.Running)throw Error('Project is stopped');
     signal.throwIfAborted();
@@ -218,7 +227,7 @@ export async function routes(app:FastifyInstance){
     return {
      start:()=>exec.start({hijack:true,stdin:true,Tty:true}),
      resize:size=>exec.resize(size),
-     audit:async()=>{await audit(req.user.id,`terminal.open:${p.id}`);},
+     audit:opened,
     };
    },
   });

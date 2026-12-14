@@ -11,6 +11,7 @@ import Docker from 'dockerode';
 import {terminalSession} from '../src/terminalSession.js';
 import {projectTerminalOptions} from '../src/security.js';
 
+import {managedTerminal} from '../src/managedTerminal.js';
 import {runtimeActivityClient} from '../src/runtimeActivity.js';
 import {dirname} from 'node:path';
 
@@ -46,9 +47,7 @@ assert.equal(inspect.Config.Labels['zawertun.disposable-test'],'php-adoption-v1'
 assert.ok(inspect.HostConfig.ReadonlyRootfs&&!inspect.HostConfig.Privileged&&inspect.State.Running);
 assert.equal(inspect.Config.User,'1000:1000');
 }
-const lease=managed?await runtimeActivityClient(root+'/control.sock')({
- project:env.ZAWERTUN_TEST_PROJECT!,owner:env.ZAWERTUN_TEST_OWNER!,kind:'terminal',
-}):null;
+const runtime=managed?runtimeActivityClient(root+'/control.sock'):null;
 const directory=await mkdtemp('/tmp/zh-terminal-');
 const app=Fastify();
 const key=randomUUID();
@@ -63,14 +62,9 @@ try{
   void terminalSession(ws,{
    authorize:async()=>{assert.equal(req.headers.authorization,key);},
    prepare:async signal=>{
-    if(lease){
-     let channel:Awaited<ReturnType<typeof lease.attachTerminal>>;
-     return {
-      start:async()=>{channel=await lease.attachTerminal(signal);return channel.io;},
-      resize:size=>channel.resize(size),
-      audit:async()=>{audits++;},
-     };
-    }
+    if(runtime)return managedTerminal(runtime,{
+     project:env.ZAWERTUN_TEST_PROJECT!,owner:env.ZAWERTUN_TEST_OWNER!,
+    },signal,async()=>assert.equal(req.headers.authorization,key),async()=>{audits++;});
     const shell=await container.exec({...projectTerminalOptions('ci-php-lab'),abortSignal:signal});
     exec=shell;
     return {
@@ -98,7 +92,7 @@ try{
  await expectOutput('ready-for-probe');
  socket.send(JSON.stringify({input:"printf 'CHECK=%s:%s\\n' \"$(id -u)\" \"$PWD\"\n"}));
  await expectOutput('CHECK=1000:/var/www/html');
- if(lease){
+ if(runtime){
   await writeFile(root+'/terminal-active','',{flag:'wx',mode:0o600});
   await waitFor(root+'/terminal-draining',35);
   socket.send(JSON.stringify({input:"printf 'DRAIN=%s\\n' \"$(id -u)\"\n"}));
@@ -109,9 +103,8 @@ try{
  assert.equal(code,1000);
  assert.equal(audits,1);
  assert.ok(output.includes('CHECK=1000:/var/www/html'),'Missing unprivileged shell proof');
- if(lease){
+ if(runtime){
   assert.equal(exec,undefined);
-  await assert.rejects(lease.confirmFinished(),/UNAVAILABLE/);
   console.log('terminal_runtime_lease=true manual_drain_preserved_shell=true backend_exec=false');
  }else{
  assert.ok(exec);
