@@ -27,19 +27,28 @@ def _rollback(batch, transaction):
     return str(uuid.uuid5(uuid.UUID(batch), 'quota-rollback-v1/' + transaction))
 
 
-def _build(pub, config, batch, database, absent, phase):
+def _build(pub, config, batch, database, absent, phase, *, unchanged=None):
     source = int(_POLICY.parse_policy(config.old_policy.decode())['USER_STORAGE_MB'])
     plans, existing = [], []
     images, metadata, owners, projects = set(), {'.writer.lock'}, set(), set()
+    phases = (phase,) if isinstance(phase, str) else phase
+    actual_images, actual_meta = set(os.listdir(pub.images)), set(os.listdir(pub.meta))
     for row in pub.journal.read_batch():
-        if row['phase'] != phase or row['source_mib'] != source or row['target_mib'] != 512:
+        if row['phase'] not in phases or row['source_mib'] != source or row['target_mib'] != 512:
             raise ValueError('Batch phase or quota mismatch')
-        view = pub._inspect_record(row)
+        reverse = row['phase'] in ('rolling_back', 'rolled_back')
+        view = pub._inspect_rollback_record(row) if reverse else pub._inspect_record(row)
         names = view['names']
-        images.update((names['active'], names['old' if phase == 'published' else 'candidate']))
+        # The inspector checked each possible file and rejected ambiguous states.
+        # An interrupted rename may temporarily leave no active image.
+        images.update(actual_images.intersection(names[k] for k in ('active', 'old', 'candidate')))
         metadata.add(names['manifest'])
-        if phase == 'published':
+        if row['phase'] in ('published', 'rolling_back', 'rolled_back') or view.get('retained'):
             metadata.add(names['old_manifest'])
+        if view.get('temporary'):
+            metadata.add(names['new_manifest'])
+        if view.get('restore_temporary'):
+            metadata.add(names['restore_manifest'])
         owners.add(row['owner'])
         bindings = view['new_data']['projects']
         if projects.intersection(bindings):
@@ -51,7 +60,7 @@ def _build(pub, config, batch, database, absent, phase):
                           sourceQuotaMb=source, targetQuotaMb=512, sourceManifestRaw=view['old_raw'].decode(),
                           sourceManifestSha256=row['source_manifest_sha256']))
 
-    for name in sorted(set(os.listdir(pub.meta)) - metadata):
+    for name in sorted(actual_meta - metadata):
         if not name.endswith('.json') or len(owners) >= 512:
             raise ValueError('Unexpected metadata')
         owner = name[:-5]
@@ -60,8 +69,11 @@ def _build(pub, config, batch, database, absent, phase):
         pub.require_detached(owner, [image])
         digest, raw = pub._file(pub.meta, name, raw=True)
         data = publication.manifest(raw, {'owner': owner})
-        if data['quota_mib'] != 512 or pub._file(pub.images, image, 512 * publication.MIB) is None:
+        image_hash = pub._file(pub.images, image, 512 * publication.MIB)
+        if data['quota_mib'] != 512 or image_hash is None:
             raise ValueError('Missing or unplanned pool')
+        if unchanged is not None:
+            unchanged[owner] = {'image': image_hash, 'manifest': digest}
         if projects.intersection(data['projects']):
             raise ValueError('Duplicate project')
         projects.update(data['projects'])

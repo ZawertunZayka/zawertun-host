@@ -17,6 +17,14 @@ from quota_retention import _checked, _move
 from quota_config_snapshot import _read
 
 
+def check_sql(batch_id, direction, plan, db_json, sql_check):
+    expected = hashlib.sha256('\n'.join((
+        'quota-verified-v1', batch_id, direction, plan.old_env_sha256,
+        hashlib.sha256(db_json).hexdigest())).encode()).hexdigest()
+    if type(sql_check) is not str or sql_check != expected:
+        raise ValueError('SQL verification does not match batch')
+
+
 def check_budget(plan, db_json, *, reverse):
     if not plan.old_platform_explicit:
         raise ValueError('Explicit rollback budget required')
@@ -65,11 +73,7 @@ def _finish(base, batch_id, snapshots, digest, root_json, db_json, direction, sq
         pub, vault, sequence, parked, plan = checked
         if journal_sha256 is None and (vault is None or len(parked) != len(sequence)):
             raise ValueError('Retention is incomplete')
-        expected = hashlib.sha256('\n'.join((
-            'quota-verified-v1', batch_id, direction, plan.old_env_sha256,
-            hashlib.sha256(db_json).hexdigest())).encode()).hexdigest()
-        if type(sql_check) is not str or sql_check != expected:
-            raise ValueError('SQL verification does not match batch')
+        check_sql(batch_id, direction, plan, db_json, sql_check)
         check_budget(plan, db_json, reverse=reverse)
         _check_boot_paths(Path(base))
         parent = pub.journal.fd

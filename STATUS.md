@@ -1,3 +1,13 @@
+## 2026-12-14 — Sequential image batch publication and reversal
+
+quota_images.py checks the full batch against its verified journal and
+SQL input export before moving files. A retry completes the interrupted
+owner first. Reversal requires a restored configuration, matching receipts
+and PostgreSQL rollback verification. Both directions retain the startup
+fence and both image versions. Local Python tests passed 220 cases.
+This command requires prepared images and a separate maintenance window.
+No production images or quotas changed.
+
 ## 2026-12-14 — Offline configuration activation command
 
 quota_activate.py checks the reviewed SQL plan and committed summary against

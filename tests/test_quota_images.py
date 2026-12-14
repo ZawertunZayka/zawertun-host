@@ -1,0 +1,111 @@
+"""Crash and all-owner preflight checks with small stand-ins for offline files."""
+import hashlib
+import json
+import pathlib
+import sys
+import unittest
+import uuid
+from unittest.mock import patch
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'scripts'))
+from account_quota_journal import PENDING
+import account_quota_publication as publication
+from quota_config_plan import plan_with_verified_budget
+from quota_images import run
+from quota_inputs import export
+from test_quota_config_activation import ActivationFixture
+from test_quota_cutover_plan import encoded
+
+
+class ImageBatchTest(ActivationFixture, unittest.TestCase):
+    def configure_source(self):
+        self.config = plan_with_verified_budget(self.config.old_env, self.config.old_policy, source_mib=122880)
+        self.root['owners'].pop()
+        self.db['owners'].pop()
+        self.db['userIds'].pop()
+        self.db['owners'][0]['sourceConfigSha256'] = self.config.old_env_sha256
+
+    def save(self, name, data):
+        path = self.snapshots / name
+        path.write_bytes(data)
+        path.chmod(0o600)
+
+    def prepare(self, count):
+        self.marker = self.base / PENDING
+        journal = json.loads(self.marker.read_bytes())
+        row = journal['records'][0]
+        tx = row['transaction']
+        row['phase'] = 'verified'
+        self.image.rename(self.image.parent / ('.quota-' + tx + '.img'))
+        (self.image.parent / ('.quota-old-' + tx + '.img')).rename(self.image)
+        (self.metadata.parent / ('.quota-old-' + tx + '.json')).replace(self.metadata)
+        for _ in range(count-1):
+            owner, tx, old, new = (str(uuid.uuid4()) for _ in range(4))
+            raw = encoded(dict(owner=owner, generation=old, quota_mib=1200, state='ready', projects={}))
+            for path, data in ((self.metadata.parent / (owner+'.json'), raw),
+                               (self.image.parent / (owner+'.img'), b'o'*1200),
+                               (self.image.parent / ('.quota-'+tx+'.img'), b'n'*512)):
+                path.write_bytes(data)
+                path.chmod(0o600)
+            journal['records'].append(dict(row, owner=owner, transaction=tx, old_generation=old,
+                                           new_generation=new, source_manifest_sha256=hashlib.sha256(raw).hexdigest()))
+        self.marker.write_bytes(json.dumps(journal, sort_keys=True, separators=(',', ':')).encode())
+        self.save('absence.json', b'{}')
+        inputs = export(self.batch, self.snapshots, self.digest, 'quota_test', 'verified')
+        self.args = (self.batch, self.snapshots, self.digest, hashlib.sha256(self.marker.read_bytes()).hexdigest(), inputs)
+        return journal['records']
+
+    def test_refuse_late_corruption_before_first_move(self):
+        rows = self.prepare(3)
+        last = self.image.parent / ('.quota-'+rows[-1]['transaction']+'.img')
+        last.write_bytes(b'X'*512)
+        with self.assertRaises(ValueError):
+            run('publish', *self.args)
+        self.assertEqual(self.image.read_bytes(), b'o'*1200)
+        self.assertEqual(json.loads(self.marker.read_bytes())['records'], rows)
+
+    def test_resume_interrupted_second_owner_and_skip_completed(self):
+        self.prepare(3)
+        self.assertEqual(run('check-publish', *self.args)['remaining'], 3)
+        with self.assertRaises(ValueError):
+            run('publish', *self.args[:3], '0'*64, self.args[-1])
+        move = publication.rename_noreplace
+        calls = 0
+
+        def interrupt(*args):
+            nonlocal calls
+            move(*args)
+            calls += 1
+            if calls == 3:
+                raise InterruptedError()
+
+        with patch.object(publication, 'rename_noreplace', side_effect=interrupt), self.assertRaises(InterruptedError):
+            run('publish', *self.args)
+        phases = [row['phase'] for row in json.loads(self.marker.read_bytes())['records']]
+        self.assertEqual(phases, ['published', 'publishing', 'verified'])
+        self.assertEqual(run('check-publish', *self.args)['remaining'], 2)
+        self.assertEqual(run('publish', *self.args)['moved'], 2)
+        self.assertEqual(run('publish', *self.args)['moved'], 0)
+        self.assertTrue(self.marker.exists())
+
+    def test_reverse_requires_matching_sql_and_receipts(self):
+        self.prepare(1)
+        run('publish', *self.args)
+        with self.assertRaises(ValueError):
+            run('rollback', *self.args)
+        self.activate()
+        self.activate(rollback=True)
+        db = encoded(self.db)
+        self.save('db-summary.json', db)
+        self.save('root-inventory.json', encoded(self.root))
+        self.save('sql-rollback.sha256', b'0'*64)
+        with self.assertRaises(ValueError):
+            run('rollback', *self.args)
+        token = '\n'.join(['quota-verified-v1', self.batch, 'rollback', self.config.old_env_sha256,
+                           hashlib.sha256(db).hexdigest()])
+        self.save('sql-rollback.sha256', hashlib.sha256(token.encode()).hexdigest().encode())
+        self.assertEqual(run('check-rollback', *self.args)['remaining'], 1)
+        self.assertEqual(run('rollback', *self.args)['moved'], 1)
+        self.assertEqual(run('rollback', *self.args)['moved'], 0)
+        self.assertEqual(self.image.read_bytes(), b'o'*1200)
+        self.assertTrue(self.marker.exists())

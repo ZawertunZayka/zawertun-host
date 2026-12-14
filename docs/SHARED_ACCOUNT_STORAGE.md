@@ -769,3 +769,49 @@ Wycofanie SQL i obrazów pozostaje osobnym etapem. Po przerwaniu powtórz
 ten sam kierunek z tymi samymi plikami i sumami. Brak pierwotnego
 root-inventory.json po rozpoczęciu wymiany plików wymaga odzyskania
 dowodów. Pozostaw usługi zatrzymane do wyjaśnienia rozbieżności.
+
+### Publikacja i wycofanie całej partii obrazów
+
+Narzędzie `quota_images.py` obsługuje gotowe, niezależnie zweryfikowane
+obrazy. Nie tworzy ich i nie zmniejsza aktywnych systemów plików. Wymaga
+wyłączonych usług, odłączonych obrazów, sprawdzonej kopii zapasowej oraz
+blokady startu przez całe okno serwisowe. Przed pierwszym przeniesieniem,
+gdy wszystkie wpisy mają fazę verified, zachowaj sumę SHA-256 dokładnych
+bajtów `data/.account-migration.pending` jako `verified_sha`. Używaj oryginalnej
+sumy także po awarii i przy wycofaniu. Program odtwarza stan verified do
+porównania, zachowując kolejność właścicieli, generacje i sumy obrazów.
+
+Wykonaj eksport quota_inputs.py verified i zachowaj jego sumę jako
+`inputs_sha`. Przygotuj i zatwierdź plan SQL. Ponownie zatrzymaj bazę.
+W zaufanym katalogu instalacji wykonaj sprawdzenie, a po jego powodzeniu
+publikację. Przykład wymaga Bash.
+
+```bash
+image_args=("$batch" "$evidence" --snapshot-sha256 "$digest"
+            --journal-sha256 "$verified_sha" --inputs-sha256 "$inputs_sha")
+sudo python3 -B scripts/quota_images.py check-publish "${image_args[@]}"
+sudo python3 -B scripts/quota_images.py publish "${image_args[@]}"
+```
+
+Każde polecenie sprawdza całą partię pod blokadami. Planując czas na HDD,
+uwzględnij wielokrotny odczyt obrazów. Publikacja zmienia kolejno pliki
+jednego właściciela, pozostawiając oryginały w katalogach roboczych.
+Po wyniku remaining=0 i fenced=true wykonaj eksport published i porównaj
+sumę przed SQL apply. Nie uruchamiaj usług dla użytkowników.
+
+Wycofanie tą komendą dotyczy w pełni opublikowanej partii po aktywacji.
+Przywróć wcześniej pliki z retencji, wycofaj konfigurację i SQL, wykonaj
+verify-rollback i zapisz wynik jako `sql-rollback.sha256`. Zatrzymaj bazę.
+Użyj tych samych trzech sum i katalogu z pierwotnymi dowodami.
+
+```bash
+sudo python3 -B scripts/quota_images.py check-rollback "${image_args[@]}"
+sudo python3 -B scripts/quota_images.py rollback "${image_args[@]}"
+```
+
+Po przerwaniu powtórz ten sam kierunek z zachowanymi argumentami. Narzędzie
+najpierw kończy przerwaną operację, pomija zakończonych właścicieli i nie
+zdejmuje blokady. Nie zmieniaj kierunku w trakcie publikacji. Niezgodność
+danych, niepełny zapis dziennika lub konieczność wycofania przed pełną
+aktywacją wymagają osobnego sprawdzenia stanu. Po odtworzeniu obrazów
+wykonaj procedurę zamknięcia w kierunku rollback.

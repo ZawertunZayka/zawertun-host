@@ -150,6 +150,14 @@ def run_publication_trial(root, source, staged, records):
         journal.begin_batch([intent])
         journal.transition(transaction, 'copying', old_generation, 'verified', candidate_sha256=candidate_hash)
     environment = {**os.environ, 'LAB_BATCH': batch[0], 'LAB_OWNER': owner, 'PYTHONPATH': str(pathlib.Path(__file__).resolve().parents[1] / 'scripts')}
+    prepare_config_trial(home, batch, environment)
+    batch_call = '''import pathlib,quota_images
+home=pathlib.Path(sys.argv[1]).parent
+quota_images.activation.ENV_PATH=home/'.env'
+quota_images.activation.POLICY_PATH=home/'policy'
+quota_images.run('publish',os.environ['LAB_BATCH'],home/'private',os.environ['LAB_SNAPSHOT'],
+                 os.environ['LAB_VERIFIED'],os.environ['LAB_INPUTS'])
+'''
     rename_child = '''import os,sys
 import account_quota_publication as publication
 real=publication.rename_noreplace
@@ -157,8 +165,7 @@ def abrupt(*args):
  real(*args)
  os._exit(23)
 publication.rename_noreplace=abrupt
-with publication.Publication(sys.argv[1], batch=(os.environ['LAB_BATCH'], os.environ['LAB_OWNER'])) as p:p.publish()
-'''
+''' + batch_call
     # Each child dies after the next image rename. It cannot run __exit__;
     # kernel lock release and fresh-process recovery are tested independently.
     for expected in ('old_retained', 'candidate_active'):
@@ -178,8 +185,7 @@ def abrupt(source,destination,**kwargs):
  real(source,destination,**kwargs)
  if destination==sys.argv[2]:os._exit(23)
 publication.os.replace=abrupt
-with publication.Publication(sys.argv[1], batch=(os.environ['LAB_BATCH'], os.environ['LAB_OWNER'])) as p:p.publish()
-'''
+''' + batch_call
     result = subprocess.run([sys.executable, '-c', metadata_child, str(base), metadata.name],
                             env=environment, capture_output=True, timeout=120)
     if result.returncode != 23:
@@ -208,7 +214,12 @@ with publication.Publication(sys.argv[1], batch=(os.environ['LAB_BATCH'], os.env
     boot_copy(home, active, metadata, records, environment, 512)
     with tempfile.TemporaryDirectory(prefix='zh-quota-', dir='/tmp') as cluster:
         digest_value, db, proof = run_config_trial(home, batch, intent, json.loads(metadata.read_bytes()), environment, cluster, old_raw, records)
-    reverse_child = rename_child.replace('p.publish()', 'p.rollback()')
+    with (home / 'private' / 'sql-rollback.sha256').open('xb') as output:
+        os.fchmod(output.fileno(), 0o600)
+        output.write(proof.encode())
+        output.flush()
+        os.fsync(output.fileno())
+    reverse_child = rename_child.replace("run('publish'", "run('rollback'")
     for expected in ('candidate_retained', 'source_active'):
         result = subprocess.run([sys.executable, '-c', reverse_child, str(base)], env=environment,
                                 capture_output=True, timeout=120)
@@ -219,7 +230,7 @@ with publication.Publication(sys.argv[1], batch=(os.environ['LAB_BATCH'], os.env
             assert view['state'] == expected and view['record']['phase'] == 'rolling_back'
         assert digest(candidate) == candidate_hash
         assert (base / '.account-migration.pending').is_file()
-    reverse_metadata = metadata_child.replace('p.publish()', 'p.rollback()')
+    reverse_metadata = metadata_child.replace("run('publish'", "run('rollback'")
     result = subprocess.run([sys.executable, '-c', reverse_metadata, str(base), metadata.name],
                             env=environment, capture_output=True, timeout=120)
     if result.returncode != 23:
@@ -250,7 +261,7 @@ with publication.Publication(sys.argv[1], batch=(os.environ['LAB_BATCH'], os.env
         raise RuntimeError('Image changed during candidate retention')
     boot_copy(home, active, metadata, records, environment, 1200)
     run_batch_trial(root, intent, candidate_hash, environment)
-    print('rollback_image_crash_resume=true rollback_manifest_crash_resume=true rollback_idempotent=true original_manifest_exact=true both_ext4_copies_preserved=true rollback_fence_retained=true')
+    print('quota_image_batch=true verified_inputs_matched=true rollback_image_crash_resume=true rollback_manifest_crash_resume=true rollback_idempotent=true original_manifest_exact=true both_ext4_copies_preserved=true rollback_fence_retained=true')
     print('publication_image_crash_resume=true publication_manifest_crash_resume=true publication_idempotent=true retained_source_manifest=true published_ext4_verified=true publication_fence_retained=true production_ready=false')
 
     exercise_release(home, batch, digest_value, db, environment, proof, 'rollback', records)
@@ -323,8 +334,7 @@ def sql_phase(directory, phase, payload):
         invoke(*ctl, '-m', 'fast', 'stop')
 
 
-def run_config_trial(home, batch, intent, manifest, environment, cluster, old_raw, records):
-    """Stop the disposable database before every config and image transition."""
+def prepare_config_trial(home, batch, environment):
     require_lab()
     import quota_config_snapshot as snapshots
     from quota_config_plan import plan_quota_config, plan_with_verified_budget
@@ -344,18 +354,42 @@ def run_config_trial(home, batch, intent, manifest, environment, cluster, old_ra
     with (private / 'absence.json').open('xb') as stream:
         os.fchmod(stream.fileno(), 0o600)
         stream.write(b'{}')
+    environment['LAB_SNAPSHOT'] = digest_value
+    environment['LAB_VERIFIED'] = digest(home / 'data' / '.account-migration.pending')
+    environment['LAB_INPUTS'] = export_trial(home, environment, 'verified')
+
+
+def export_trial(home, environment, phase):
+    require_lab()
+    private = home / 'private'
+    digest_value = environment['LAB_SNAPSHOT']
     export_child = """import os,sys,pathlib
 import quota_config_activation as activation
 import quota_inputs
 home=pathlib.Path(sys.argv[1])
 activation.ENV_PATH=home/'.env'
 activation.POLICY_PATH=home/'policy'
-print(quota_inputs.export(os.environ['LAB_BATCH'],home/'private',sys.argv[2],'postgres','published'))
+print(quota_inputs.export(os.environ['LAB_BATCH'],home/'private',sys.argv[2],'postgres',sys.argv[3]))
 """
-    checksum = subprocess.check_output([sys.executable, '-c', export_child, str(home), digest_value],
+    checksum = subprocess.check_output([sys.executable, '-c', export_child, str(home), digest_value, phase],
                                        env=environment, timeout=120).decode().strip()
     if checksum != digest(private / 'inputs.json'):
         raise RuntimeError('SQL hand-off digest mismatch')
+    return checksum
+
+
+def run_config_trial(home, batch, intent, manifest, environment, cluster, old_raw, records):
+    """Stop the disposable database before every config and image transition."""
+    require_lab()
+    from quota_config_plan import plan_quota_config
+    env, policy = home / '.env', home / 'policy'
+    plan = plan_quota_config(env.read_bytes(), policy.read_bytes())
+    private = home / 'private'
+    tx, owner = batch
+    digest_value = environment['LAB_SNAPSHOT']
+    checksum = export_trial(home, environment, 'published')
+    if checksum != environment['LAB_INPUTS']:
+        raise RuntimeError('SQL handoff changed during image publication')
     state = json.loads(sql_phase(cluster, 'apply', {
         'inputs': (private / 'inputs.json').read_text(), 'checksum': checksum,
         'intent': intent, 'raw': old_raw.decode(), 'config': plan.old_env_sha256, 'batch': tx}))
@@ -515,6 +549,10 @@ else:
         raise RuntimeError('SQL evidence changed before closure')
     for name, content in (('journal-' + direction + '.json', original),
                           ('sql-' + direction + '.sha256', proof.encode())):
+        if name == 'sql-rollback.sha256':
+            if (home / 'private' / name).read_bytes() != content:
+                raise RuntimeError('Rollback proof changed during image recovery')
+            continue
         with (home / 'private' / name).open('xb') as output:
             os.fchmod(output.fileno(), 0o600)
             output.write(content)
