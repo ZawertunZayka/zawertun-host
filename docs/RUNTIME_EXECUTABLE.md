@@ -320,14 +320,21 @@ finished response alone does not establish that all PHP background tasks ended.
 
 ### Hosted exercise
 
-In rust-docker-adoption the Node fixture uses a fixed lab binding and the
-Rust activity API to wake the initially stopped PHP project. The manager
+In rust-docker-adoption the Node fixture resolves the school hostname over
+a private PostgreSQL socket and uses the Rust activity API to wake the
+initially stopped PHP project. The test role has a single connection, a
+three-second statement timeout and column-specific SELECT grants. The
+fixture checks that it has no table UPDATE privilege on projects or intents.
+This tests SQL grants inside a disposable runner. It does not isolate a
+compromised backend from the host or other Unix socket credentials. The manager
 checks the pinned container and bridge network before sharing the private
 IPv4 address in the protected fixture directory. Node retries connection
 refusals only before sending any HTTP request. The test checks the actual
-PHP response and deliberately presents stale running metadata after manual
-stop. The manager must refuse the request before another connection opens.
-Look for http_woke_php=true and stale_http_after_stop_denied=true.
+PHP response. After manual stop, the live SQL lookup must deny access
+before lease acquisition. A second attempt deliberately reuses the captured
+binding and must be refused by the manager before another connection opens.
+Look for http_woke_php=true, sql_http_after_stop_denied=true and
+stale_http_after_stop_denied=true.
 The restoreAdmission PostgreSQL job tests the live SQL resolver separately.
 The loopback tests run with the backend dependencies installed via
 

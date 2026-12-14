@@ -1,4 +1,12 @@
-## 2026-12-14 — HTTP wake in the disposable PHP lab
+## 2026-12-14 — PostgreSQL-backed cold HTTP read
+
+The [integrated Docker exercise](https://github.com/ZawertunZayka/zawertun-host/actions/runs/49330261852/job/151797162095)
+passed its PHP step with a column-restricted SQL reader. It checks a missing
+hostname before wake, the real PHP response, and two independent refusals
+after manual stop. The stale binding is now only a negative test.
+No production route has changed.
+
+## 2026-12-14 — First HTTP wake in the disposable PHP lab
 
 The [Docker exercise](https://github.com/ZawertunZayka/zawertun-host/actions/runs/49309742442)
 passed its PHP step with a real GET waking the stopped container. The
