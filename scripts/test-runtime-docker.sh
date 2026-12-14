@@ -220,6 +220,11 @@ if (isset($_GET['session'])) {
     }
     session_start();
     $_SESSION['visits'] = ($_SESSION['visits'] ?? 0) + 1;
+    if ($_SESSION['visits'] === 3 && ($_SERVER['REQUEST_METHOD'] !== 'POST' ||
+        $_POST !== ['lesson' => 'Gliwice ZSTI'])) {
+        http_response_code(400);
+        exit;
+    }
     echo 'visits=' . $_SESSION['visits'];
     session_write_close();
     exit;

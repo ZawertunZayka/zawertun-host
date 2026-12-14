@@ -294,7 +294,7 @@ The stop must succeed after background work ends within the test deadline.
 
 ## Private HTTP wake and drain
 
-The experimental backend reader accepts GET and HEAD for an already parsed
+The experimental backend reader accepts GET, HEAD and opt-in form POST for an already parsed
 school hostname and origin-form path. It limits work to 32 simultaneous reads
 per instance, including requests waiting for admission. The PostgreSQL
 resolver accepts a single project slug under the configured base domain.
@@ -308,8 +308,9 @@ before dispatch. It compares project, owner, container, host, epoch and revision
 This is a sequence of checks, not a transaction spanning Docker and SQL.
 The trusted connector must supply a fresh socket to that exact container and
 observe the five-second dial signal. Caller-provided upstream addresses are
-unsupported. The reader sends a single request without forwarding cookies,
-authorization, arbitrary headers or a body. Redirects are never followed.
+unsupported. The reader sends a single request. Only the signed project session and
+validated form data described below can cross the boundary. Authorization
+and raw browser cookies are discarded. Redirects are never followed.
 
 Response reads use a 30-second deadline and a 16 KiB header limit. A slow sink
 applies backpressure. When the client disconnects, the reader drains the
@@ -345,16 +346,16 @@ node --import tsx --test test/managedHttp.test.ts
 
 The Caddy production routes and server entry point are unchanged. This reader
 has no public listener. Production still requires a trusted isolated connector,
-a complete request and response header policy, authenticated site sessions,
-custom domains, request bodies, overload handling and end-to-end testing.
+a complete request and response header policy, persistent sessions,
+custom domains, multipart uploads, overload handling and end-to-end testing.
 No migration or production activation is needed to roll back the lab.
 
 ### Anonymous gateway in the disposable PHP exercise
 
 The lab now opens a temporary Unix socket inside its private directory.
-The gateway streams anonymous GET and HEAD, including empty responses. It
+The gateway streams GET and HEAD, including empty responses. It
 only copies Content-Type, forces no-store and nosniff, and rejects redirects,
-Set-Cookie, encoded and partial replies. It never forwards panel credentials.
+unsupported cookies, encoded and partial replies. It never forwards panel credentials.
 Admission allows 32 simultaneous reads including SQL resolution. After the
 first lookup each owner can hold eight slots across all projects. This bound
 does not protect the initial SQL lookup against a flood. Saturation returns
@@ -417,3 +418,26 @@ Local checks from apps/backend:
 This socket is not a general Caddy endpoint. The fixture uses an isolated
 directory and test connector. No production service should share access to
 the runtime control directory.
+
+### Project sessions and opt-in school forms
+
+The private reader translates one PHPSESSID into a Secure, HttpOnly,
+host-only __Host-zh-php browser cookie with SameSite=Lax or Strict. Its
+HMAC binds the session ID to hostname, owner, project, epoch and container.
+Invalid or duplicate browser tokens start anonymously. The gateway rejects
+other Set-Cookie names, Domain, non-root paths, persistent lifetimes and
+multiple cookies. The in-memory key rotates on reader restart. PHP session
+files live in temporary storage and can disappear on sleep. Persistent login,
+custom cookie policies, logout by cookie expiry and redirects still need work.
+
+The Unix listener defaults to GET and HEAD. Passing true as the third
+argument enables POST for application/x-www-form-urlencoded only. Require
+the exact HTTPS Origin and a known length up to 64 KiB. Buffer one form
+per admitted slot before contacting the manager, with a five-second upload
+deadline. No chunked or compressed forms. Application authors must still
+implement CSRF protection and keep GET free of state-changing actions.
+
+The Docker exercise checks a fresh PHP session, a second GET with the signed
+cookie and a third visit posting a field within that session. Run locally
+from apps/backend with node --import tsx --test test/managed*.test.ts for
+the non-Docker tests. Public routing remains unchanged.
