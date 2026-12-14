@@ -16,6 +16,7 @@ struct Fake {
     inspections: Mutex<Vec<Uuid>>,
     stops: Mutex<Vec<Uuid>>,
     blocked: Mutex<Option<Uuid>>,
+    active_process: Mutex<Option<Uuid>>,
     entered: Notify,
     release: Semaphore,
 }
@@ -26,6 +27,7 @@ impl Default for Fake {
             inspections: Mutex::new(Vec::new()),
             stops: Mutex::new(Vec::new()),
             blocked: Mutex::new(None),
+            active_process: Mutex::new(None),
             entered: Notify::new(),
             release: Semaphore::new(0),
         }
@@ -54,6 +56,9 @@ impl ContainerOperations for Operations {
         Ok(())
     }
     async fn stop(&self, project: Uuid) -> Result<(), ControlError> {
+        if *self.0.active_process.lock().unwrap() == Some(project) {
+            return Err(ControlError::ActiveLeases);
+        }
         self.0.stops.lock().unwrap().push(project);
         let blocked = *self.0.blocked.lock().unwrap() == Some(project);
         if blocked {
@@ -735,4 +740,33 @@ async fn report_observer_is_optional_and_retains_only_the_latest_sweep() {
     assert!(!task.is_finished());
     shutdown.send(true).unwrap();
     task.await.unwrap();
+}
+
+#[tokio::test]
+async fn late_process_veto_defers_only_its_project_and_allows_later_sleep() {
+    let (controller, fake, _directory, targets) = fixture(2).await;
+    let mut supervisor =
+        IdleSupervisor::new(controller, targets.clone(), SupervisorConfig::default()).unwrap();
+    *fake.active_process.lock().unwrap() = Some(targets[0].project);
+    let first = supervisor
+        .sweep_at(Instant::now() + Duration::from_secs(601))
+        .await;
+    assert_eq!(
+        (first.eligible, first.stopped, first.deferred, first.failed),
+        (2, 1, 1, 0)
+    );
+    assert_eq!(*fake.stops.lock().unwrap(), vec![targets[1].project]);
+    *fake.active_process.lock().unwrap() = None;
+    assert_eq!(supervisor.sweep().await.eligible, 0);
+    let retry = supervisor
+        .sweep_at(Instant::now() + Duration::from_secs(601))
+        .await;
+    assert_eq!(
+        (retry.eligible, retry.stopped, retry.deferred, retry.failed),
+        (1, 1, 0, 0)
+    );
+    assert_eq!(
+        *fake.stops.lock().unwrap(),
+        vec![targets[1].project, targets[0].project]
+    );
 }

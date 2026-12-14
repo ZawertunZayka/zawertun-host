@@ -54,7 +54,7 @@ pub struct SweepReport {
     pub eligible: usize,
     pub stopped: usize,
     pub manual_stopped: usize,
-    /// Command-fenced projects; no Docker stop is attempted.
+    /// Command fences and late activity vetoes, including surviving processes.
     pub deferred: usize,
     pub failed: usize,
     pub timed_out: usize,
@@ -172,10 +172,10 @@ impl<O: ContainerOperations, G: StartGuard> IdleSupervisor<O, G> {
                 }
                 // A lease, stop or activity can arrive between candidate and
                 // admission; normal races are skipped, not reported as errors.
-                Ok(Err(
-                    ControlError::IdleTooSoon | ControlError::ActiveLeases | ControlError::Disabled,
-                )) => (),
-                Ok(Err(ControlError::CommandFenced)) => report.deferred += 1,
+                Ok(Err(ControlError::IdleTooSoon | ControlError::Disabled)) => (),
+                Ok(Err(ControlError::CommandFenced | ControlError::ActiveLeases)) => {
+                    report.deferred += 1
+                }
                 Ok(Err(_)) => report.failed += 1,
                 Err(_) => report.timed_out += 1,
             }
