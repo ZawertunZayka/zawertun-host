@@ -11,7 +11,10 @@ use crate::{
     php_profile::{LsmExpectation, PhpPolicy},
 };
 use bollard::models::ImageInspect;
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::Path,
+};
 use zawertun_resource_policy::reservations::Kind;
 use zawertun_runtime_store::{php::PhpRecord, sftp::NativeSftpRecord, Desired};
 
@@ -92,11 +95,32 @@ pub fn collect_trusted_fleet(
     {
         return Err(TrustedFleetError::Policy);
     }
-    for record in native_records {
-        let project = php_records
-            .iter()
-            .find(|p| p.intent.project == record.project)
+    // SQLx and deployment policy rows can arrive in different orders.
+    // Index by project once, rejecting duplicate bindings before assembly.
+    let mut bindings = HashMap::with_capacity(php_records.len());
+    for project in php_records {
+        if bindings
+            .insert(project.intent.project, (project, None, None))
+            .is_some()
+        {
+            return Err(TrustedFleetError::Policy);
+        }
+    }
+    for (index, pin) in php_config.networks.iter().enumerate() {
+        let (_, network, _) = bindings
+            .get_mut(&pin.project)
             .ok_or(TrustedFleetError::Policy)?;
+        if network.replace(index).is_some() {
+            return Err(TrustedFleetError::Policy);
+        }
+    }
+    for (index, record) in native_records.iter().enumerate() {
+        let (project, _, companion) = bindings
+            .get_mut(&record.project)
+            .ok_or(TrustedFleetError::Policy)?;
+        if companion.replace(index).is_some() {
+            return Err(TrustedFleetError::Policy);
+        }
         let status = match project.intent.desired {
             Desired::Enabled => "running",
             Desired::ManualStopped => "stopped",
@@ -168,20 +192,16 @@ pub fn collect_trusted_fleet(
         .iter()
         .map(|env| env.iter().map(String::as_str).collect())
         .collect();
-    let mut policies = Vec::new();
+    let mut policies = Vec::with_capacity(php_records.len());
     for (index, record) in php_records.iter().enumerate() {
-        let (pin_index, pin) = php_config
-            .networks
-            .iter()
-            .enumerate()
-            .find(|(_, pin)| pin.project == record.intent.project)
+        let (_, network, companion) = bindings
+            .remove(&record.intent.project)
             .ok_or(TrustedFleetError::Policy)?;
+        let pin_index = network.ok_or(TrustedFleetError::Policy)?;
+        let pin = &php_config.networks[pin_index];
         let mut companions = Vec::new();
-        for (native_index, record) in native_records
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| r.project == record.intent.project)
-        {
+        if let Some(native_index) = companion {
+            let record = &native_records[native_index];
             let (_, config) = native.ok_or(TrustedFleetError::Policy)?;
             let defaults = native_defaults.as_ref().ok_or(TrustedFleetError::Policy)?;
             let volume = inventory

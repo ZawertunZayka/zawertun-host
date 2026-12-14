@@ -279,14 +279,14 @@ pub fn verify_fleet(
     {
         return Err(FleetError::Policy);
     }
-    let mut projects_seen = HashSet::new();
+    let mut projects_seen = BTreeMap::new();
     let mut ids = HashSet::new();
     let mut roles = HashSet::new();
     let mut infra = HashSet::new();
     for project in &policies {
         if project.project.is_nil()
             || project.owner.is_nil()
-            || !projects_seen.insert(project.project)
+            || projects_seen.insert(project.project, project).is_some()
             || !id(project.container_id)
             || !ids.insert(project.container_id)
             || project.companions.len() > 4
@@ -471,10 +471,7 @@ pub fn verify_fleet(
         match usage {
             NetworkUse::Php(_) => (),
             NetworkUse::Private(project) | NetworkUse::Ingress(project) => {
-                let policy = policies
-                    .iter()
-                    .find(|p| p.project == project)
-                    .ok_or(FleetError::Policy)?;
+                let policy = projects_seen.get(&project).ok_or(FleetError::Policy)?;
                 let purpose = if matches!(usage, NetworkUse::Private(_)) {
                     "private"
                 } else {
