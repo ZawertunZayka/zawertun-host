@@ -1,3 +1,13 @@
+## 2026-12-14 — Manual PHP stop and account quota rehearsal
+
+[CI on e789817](https://github.com/ZawertunZayka/zawertun-host/actions/runs/49366234856)
+passed with a real PHP response and two terminals active during stop.
+Local Python discovery passed 175 tests. An isolated, unmounted copy of
+one daily backup passed a 1200 to 512 MiB trial with 65 entries verified.
+e2fsck created an empty lost+found on the copy. The archive digest matched
+afterwards. Live quotas and routing are unchanged. Restore, rollback and
+full-stack load acceptance remain open. See [trial limits](docs/SHARED_ACCOUNT_STORAGE.md).
+
 ## 2026-12-14 — HTTP transport through the Rust manager
 
 The disposable PHP path now uses a private Unix stream bound to one HTTP

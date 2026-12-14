@@ -600,3 +600,11 @@ failure never replays the POST or confirms completion. See the
 [private session and form contract](RUNTIME_EXECUTABLE.md#project-sessions-and-opt-in-school-forms).
 
 See also [same-origin redirects and logout](RUNTIME_EXECUTABLE.md#local-redirects-and-logout).
+
+### Manual stop during a PHP response
+
+The disposable Docker job holds an authenticated PHP request across manual
+stop with two terminal shells attached. After two supervisor sweeps the
+first shell releases PHP. The lab requires HTTP 200 and another two sweeps
+with only the terminals active. Nine authorized relays must complete.
+Run 49366234856 passed on e789817. This covers the private bridge only.

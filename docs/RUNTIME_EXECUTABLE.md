@@ -496,5 +496,5 @@ stream alone never releases a lease. An uncertain transfer needs reconciliation.
 
 The bridge trusts the backend to send one request, maintain HTTP policy and
 complete leases honestly. It forwards bytes and does not parse HTTP. Keep
-the socket away from Caddy and user containers. The lab checks eight relays
+the socket away from Caddy and user containers. The lab checks nine relays
 including POST and multipart. It does not activate a production listener.
