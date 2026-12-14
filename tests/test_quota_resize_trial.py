@@ -127,3 +127,28 @@ class Trial(unittest.TestCase):
             trial.round_trip(active, candidate, b'', None)
         self.assertEqual(retained.read_bytes(), b'other')
         self.assertEqual(active.read_bytes(), b'old')
+
+    def test_candidate_destination_and_readback(self):
+        import quota_candidate as candidate
+        image = self.root / 'small'
+        image.write_bytes(b'12345678')
+        with patch.object(trial, 'TARGET', 8), patch.object(candidate, 'TARGET', 8), \
+                patch.object(trial.os, 'geteuid', return_value=os.getuid() or 1), \
+                (self.root / 'output').open('x+b') as output:
+            os.fchmod(output.fileno(), 0o644)
+            with self.assertRaises(ValueError):
+                trial.write_candidate(image, output)
+            os.fchmod(output.fileno(), 0o600)
+            digest = trial.write_candidate(image, output)
+            self.assertEqual(digest, hashlib.sha256(image.read_bytes()).hexdigest())
+            with self.assertRaises(ValueError):
+                trial.write_candidate(image, output)
+        with (self.root / 'output').open('r+b') as output, patch.object(candidate, 'TARGET', 8):
+            report = dict(target_mib=0, image_rollback_verified=True, source_sha256='1'*64,
+                          candidate_sha256=digest, entries_verified=1, source_mib=1200)
+            self.assertEqual(candidate.verify(output, report), report)
+            output.seek(0)
+            output.write(b'X')
+            output.flush()
+            with self.assertRaisesRegex(ValueError, 'Read-back'):
+                candidate.verify(output, report)

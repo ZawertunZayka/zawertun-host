@@ -160,7 +160,28 @@ def round_trip(active, candidate, original_digest, target_inventory):
         os.close(parent)
 
 
-def trial_image(source, size, directory):
+def write_candidate(image, output):
+    """Only a private, empty regular file pre-opened by the trusted caller."""
+    fd = output.fileno()
+    info = os.fstat(fd)
+    if (os.geteuid() == 0 or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+            or info.st_size or stat.S_IMODE(info.st_mode) != 0o600 or output.tell() != 0):
+        raise ValueError('unsafe candidate destination')
+    digest = hashlib.sha256()
+    os.posix_fallocate(fd, 0, TARGET)
+    with image.open('rb') as source:
+        for chunk in iter(lambda: source.read(MIB), b''):
+            if output.write(chunk) != len(chunk):
+                raise ValueError('incomplete candidate write')
+            digest.update(chunk)
+    output.flush()
+    os.fsync(fd)
+    if output.tell() != TARGET or os.fstat(fd).st_size != TARGET:
+        raise ValueError('wrong candidate length')
+    return digest.hexdigest()
+
+
+def trial_image(source, size, directory, *, candidate=None, source_sha256=None):
     if not TARGET < size <= 4096 * MIB or size % MIB:
         raise ValueError('unsupported source capacity')
     if shutil.disk_usage(directory).free < 2 * size + 512 * MIB:
@@ -187,6 +208,8 @@ def trial_image(source, size, directory):
                 stream.truncate(size)
                 stream.flush()
                 os.fsync(stream.fileno())
+        if source_sha256 is not None and original.hexdigest() != source_sha256:
+            raise ValueError('source image digest mismatch')
         check('source check', ['/usr/sbin/e2fsck', '-fn', image])
         before, links = fingerprint(image)
         created = prepare_copy(image)
@@ -202,10 +225,14 @@ def trial_image(source, size, directory):
         if before != after or links != new_links:
             raise ValueError('content or ownership changed during rehearsal')
         round_trip(active, image, original.digest(), target_inventory)
+        if candidate is not None:
+            return dict(source_sha256=original.hexdigest(), candidate_sha256=write_candidate(image, candidate),
+                        entries_verified=len(before), source_mib=size // MIB, target_mib=TARGET // MIB,
+                        image_rollback_verified=True, lost_found_created=created)
         return {'image_rollback_verified': True, 'entries_verified': len(before), 'source_mib': size // MIB, 'trial_mib': TARGET // MIB, 'clean': True, 'lost_found_created': created}
 
 
-def rehearse(stream, expected, directory):
+def rehearse(stream, expected, directory, *, candidate=None):
     if os.geteuid() == 0:
         raise ValueError('use a separate unprivileged user')
     info = os.fstat(stream.fileno())
@@ -233,8 +260,17 @@ def rehearse(stream, expected, directory):
             if not IMAGE.fullmatch(member.name) or not member.isfile() or member.name in seen:
                 raise ValueError('unexpected account image')
             seen.add(member.name)
+            if candidate is None:
+                with archive.extractfile(member) as source:
+                    images.append(trial_image(source, member.size, directory))
+            else:
+                images.append(member)
+        if candidate is not None:
+            if len(images) != 1:
+                raise ValueError('single pool backup required')
+            member = images[0]
             with archive.extractfile(member) as source:
-                images.append(trial_image(source, member.size, directory))
+                images = [trial_image(source, member.size, directory, candidate=candidate)]
     end = os.fstat(stream.fileno())
     if not images or (end.st_size, end.st_ctime_ns) != (info.st_size, info.st_ctime_ns):
         raise ValueError('empty or changed backup')
@@ -243,6 +279,22 @@ def rehearse(stream, expected, directory):
 
 if __name__ == '__main__':
     try:
+        if len(sys.argv) == 3 and sys.argv[1] in ('--from-backup', '--from-image'):
+            stream, expected = sys.stdin.buffer, sys.argv[2]
+            if os.geteuid() == 0 or not re.fullmatch('[a-f0-9]{64}', expected):
+                raise ValueError('unprivileged worker and reviewed digest required')
+            if sys.argv[1] == '--from-backup':
+                result = rehearse(stream, expected, '/var/tmp', candidate=sys.stdout.buffer)['images'][0]
+            else:
+                info = os.fstat(stream.fileno())
+                if not stat.S_ISREG(info.st_mode) or stream.tell() != 0:
+                    raise ValueError('detached source file required')
+                result = trial_image(stream, info.st_size, '/var/tmp', candidate=sys.stdout.buffer,
+                                     source_sha256=expected)
+                if info.st_ctime_ns != os.fstat(stream.fileno()).st_ctime_ns:
+                    raise ValueError('source changed')
+            print(json.dumps(result), file=sys.stderr)
+            sys.exit(0)
         if len(sys.argv) != 2:
             raise ValueError('expected SHA-256 argument and redirected account-storage.tar.gz')
         print(json.dumps(rehearse(sys.stdin.buffer, sys.argv[1], '/var/tmp')))
