@@ -394,3 +394,26 @@ One comparison, timing sensitive. Another queued run had 66 refusals at
 zero. A fast refusal lets a worker send another request earlier, so the
 number of errors need not grow monotonically across waves. These numbers
 do not establish production capacity or resolve the static engine benchmark.
+
+### Private listener lifecycle
+
+The isolated PHP exercise starts openManagedGateway in the service's
+canonical 0700 directory. The listener binds gateway.sock with mode 0600.
+It never removes an existing endpoint at startup. Stop new connections and
+await close() before shutting down SQL or the runtime client. A disconnected
+browser may still have a response draining upstream. A failed drain still
+requires lease reconciliation.
+
+The listener caps connections at 128 and request headers at 16 KiB, allows
+five seconds for headers and limits keep-alive to 100 requests per socket.
+It rejects protocol upgrades and CONNECT. The integration checks 404 for
+missing and manually stopped routes and 503 with Retry-After for deliberate
+stale data refused by the manager. Neither refusal may reconnect to PHP.
+
+Local checks from apps/backend:
+
+    node --import tsx --test test/managedGateway*.test.ts test/managedHttp.test.ts
+
+This socket is not a general Caddy endpoint. The fixture uses an isolated
+directory and test connector. No production service should share access to
+the runtime control directory.

@@ -1,3 +1,11 @@
+## 2026-12-14 — Private gateway shutdown and manual stop
+
+The private Unix listener waits for outstanding work after a downstream
+disconnect. Local backend tests passed 234/234. The Docker exercise now
+checks manual-stop and stale-route responses through HTTP as well as the
+existing direct reader tests. No production listener is enabled.
+See [listener lifecycle](docs/RUNTIME_EXECUTABLE.md#private-listener-lifecycle).
+
 ## 2026-12-14 — Private PHP gateway and quota recovery
 
 231 backend suite tests passed locally, including owner admission, streaming,

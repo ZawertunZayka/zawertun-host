@@ -17,8 +17,8 @@ import {dirname} from 'node:path';
 import {createConnection,isIPv4} from 'node:net';
 import postgres from 'postgres';
 import {managedPhpResolver} from '../src/projectProxy.js';
-import {createServer,get} from 'node:http';
-import {managedGateway} from '../src/managedGateway.js';
+import {get} from 'node:http';
+import {openManagedGateway} from '../src/managedGatewaySocket.js';
 import {managedHttpReader} from '../src/managedHttp.js';
 
 const env=process.env;
@@ -86,6 +86,25 @@ const read=runtime&&resolve&&managedHttpReader({
   }
  },
 });
+async function throughGateway(reader:ReturnType<typeof managedHttpReader>,name:string,status:number){
+ const gateway=await openManagedGateway(root,reader);
+ try{
+  const response=await new Promise<import('node:http').IncomingMessage>((accept,reject)=>{
+   get({socketPath:gateway.socketPath,path:httpRequest.path,headers:{Host:name},agent:false,signal:AbortSignal.timeout(45000)},accept)
+    .on('error',reject);
+  });
+  assert.equal(response.statusCode,status);
+  assert.equal(response.headers['cache-control'],'private, no-store');
+  if(status===503)assert.equal(response.headers['retry-after'],'5');
+  let body='';
+  for await(const chunk of response)body+=chunk.toString();
+  assert.ok(response.complete);
+  if(status===200)assert.equal(body,'ZSTI Docker lab OK');
+  else assert.doesNotMatch(body,/ZSTI Docker lab OK/);
+ }finally{
+  await gateway.close();
+ }
+}
 if(read&&resolve&&sql){
  await waitFor(root+'/http-admitted',40);
  const [permissions]=await sql`select current_user as username,
@@ -98,26 +117,9 @@ if(read&&resolve&&sql){
  assert.ok(cached&&cached.project===env.ZAWERTUN_TEST_PROJECT&&cached.owner===env.ZAWERTUN_TEST_OWNER&&cached.container===id);
  await assert.rejects(read({...httpRequest,host:'missing.example.test'},async()=>{}),/PHP_ROUTE_UNAVAILABLE/);
  assert.equal(admissions,0);
- const gateway=createServer(managedGateway(read));
- const socketPath=root+'/gateway.sock';
- gateway.listen(socketPath);
- await once(gateway,'listening');
- try{
-  await chmod(socketPath,0o600);
-  const response=await new Promise<import('node:http').IncomingMessage>((accept,reject)=>{
-   get({socketPath,path:httpRequest.path,headers:{Host:host},agent:false,signal:AbortSignal.timeout(45000)},accept)
-    .on('error',reject);
-  });
-  assert.equal(response.statusCode,200);
-  assert.equal(response.headers['cache-control'],'private, no-store');
-  let body='';
-  for await(const chunk of response)body+=chunk.toString();
-  assert.ok(response.complete);
-  assert.equal(body,'ZSTI Docker lab OK');
- }finally{
-  gateway.closeAllConnections();
-  await new Promise<void>(resolve=>gateway.close(()=>resolve()));
- }
+ await throughGateway(read,'missing.example.test',404);
+ assert.equal(admissions,0);
+ await throughGateway(read,host,200);
  assert.equal(connections,1);
  await writeFile(root+'/http-finished','',{flag:'wx',mode:0o600});
  await waitFor(root+'/terminal-admitted',15);
@@ -181,11 +183,17 @@ try{
   assert.ok(read);
   await assert.rejects(read(httpRequest,async()=>{}),/PHP_ROUTE_UNAVAILABLE/);
   assert.equal(admissions,1);
+  await throughGateway(read,host,404);
+  assert.equal(admissions,1);
   // A stale gateway must still be refused by the manager itself.
   simulateStale=true;
   await assert.rejects(read(httpRequest,async()=>{}),/RUNTIME_ACTIVITY_UNAVAILABLE/);
   assert.equal(connections,1);
   assert.equal(admissions,2);
+  await throughGateway(read,host,503);
+  assert.equal(connections,1);
+  assert.equal(admissions,3);
+  console.log('gateway_stop_404=true gateway_stale_503=true');
   console.log('http_woke_php=true stale_http_after_stop_denied=true sql_http_after_stop_denied=true');
   socket.send(JSON.stringify({input:"printf 'DRAIN=%s\\n' \"$(id -u)\"\n"}));
   await expectOutput('DRAIN=1000');
