@@ -8,6 +8,12 @@ use tokio::{sync::Mutex, time::Instant};
 use uuid::Uuid;
 use zawertun_project_lifecycle::{Lease, LeaseKind};
 
+const GLOBAL_LIMIT: usize = 256;
+const PROJECT_LIMIT: usize = 16;
+// Multiple projects and activity kinds share one owner's allowance. This
+// keeps at least seven eighths of the book out of reach of a single owner.
+const OWNER_LIMIT: usize = GLOBAL_LIMIT / 8;
+
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Kind {
@@ -82,14 +88,19 @@ impl ActivityBook {
     ) -> Result<View, BookError> {
         let mut entries = self.entries.lock().await;
         let now = Instant::now();
-        entries.retain(|_, entry| !entry.expired(now));
-        if entries.len() >= 256
-            || entries
-                .values()
-                .filter(|entry| entry.project == project)
-                .count()
-                >= 16
-        {
+        // Sweep and count under the same lock as insertion. Count uncertain
+        // outcomes until recovery, just as for the global limit.
+        let mut owned = 0;
+        let mut on_project = 0;
+        entries.retain(|_, entry| {
+            if entry.expired(now) {
+                return false;
+            }
+            owned += usize::from(entry.owner == owner);
+            on_project += usize::from(entry.project == project);
+            true
+        });
+        if entries.len() >= GLOBAL_LIMIT || owned >= OWNER_LIMIT || on_project >= PROJECT_LIMIT {
             return Err(BookError::Full);
         }
         let token = loop {
@@ -266,7 +277,7 @@ mod tests {
         for project in 3..18 {
             for _ in 0..16 {
                 assert!(book
-                    .reserve(id(1), id(project), Kind::Terminal)
+                    .reserve(id(project), id(project), Kind::Terminal)
                     .await
                     .is_ok());
             }
@@ -282,6 +293,57 @@ mod tests {
             Err(BookError::Missing)
         ));
         assert_eq!(book.entries.lock().await.len(), 256);
+    }
+    #[tokio::test]
+    async fn concurrent_reservations_cannot_bypass_owner_limit_by_switching_project_or_kind() {
+        let book = std::sync::Arc::new(ActivityBook::default());
+        let mut tasks = Vec::new();
+        for i in 0..64 {
+            let book = book.clone();
+            tasks.push(tokio::spawn(async move {
+                let kind = [Kind::Http, Kind::Terminal, Kind::Sftp, Kind::Background][i % 4];
+                let project = id(10 + (i % 5) as u128);
+                (project, book.reserve(id(1), project, kind).await)
+            }));
+        }
+        let mut accepted = Vec::new();
+        for task in tasks {
+            match task.await.unwrap() {
+                (project, Ok(view)) => accepted.push((project, view.token)),
+                (_, Err(BookError::Full)) => {}
+                _ => panic!("unexpected admission outcome"),
+            }
+        }
+        assert_eq!(accepted.len(), 32);
+        assert!(book.reserve(id(2), id(20), Kind::Http).await.is_ok());
+        let (project, token) = accepted[0];
+        assert!(book.complete(id(1), project, token).await.is_ok());
+        assert!(book.reserve(id(1), id(21), Kind::Http).await.is_ok());
+        assert!(matches!(
+            book.reserve(id(1), id(22), Kind::Sftp).await,
+            Err(BookError::Full)
+        ));
+    }
+    #[tokio::test(start_paused = true)]
+    async fn owner_budget_recovers_only_unstarted_expired_reservations() {
+        let book = ActivityBook::default();
+        for project in 10..42 {
+            let token = book
+                .reserve(id(1), id(project), Kind::Sftp)
+                .await
+                .unwrap_or_else(|_| panic!("reserve"))
+                .token;
+            if project != 41 {
+                assert!(book.start(id(1), id(project), token).await.is_ok());
+                book.finish(token, Err(false)).await;
+            }
+        }
+        tokio::time::advance(Duration::from_secs(60)).await;
+        assert!(book.reserve(id(1), id(42), Kind::Http).await.is_ok());
+        assert!(matches!(
+            book.reserve(id(1), id(43), Kind::Http).await,
+            Err(BookError::Full)
+        ));
     }
     #[tokio::test]
     async fn safe_rejection_can_be_explicitly_completed_but_unknown_tokens_never_recreate() {
