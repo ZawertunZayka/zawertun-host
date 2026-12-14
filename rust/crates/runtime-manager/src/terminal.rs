@@ -160,20 +160,34 @@ async fn pump(
     tokio::select! { _=to_container=>{}, _=to_peer=>{} }
 }
 
-async fn observed_exit(docker: &Docker, container: &str, exec: &str) -> Result<i64, TerminalError> {
-    for _ in 0..30 {
-        let status = docker.inspect_exec(exec).await.map_err(|_| Unconfirmed)?;
-        if status.id.as_deref() != Some(exec) || status.container_id.as_deref() != Some(container) {
-            return Err(Unconfirmed);
-        }
-        if status.running == Some(false) {
-            if let Some(exit) = status.exit_code {
-                return Ok(exit);
+// A disconnected browser can leave Docker exec running. Poll just that
+// immutable identity. A transient daemon outage does not prove process exit.
+async fn observed_exit<
+    F: std::future::Future<Output = Option<bollard::models::ExecInspectResponse>>,
+>(
+    container: &str,
+    exec: &str,
+    mut inspect: impl FnMut() -> F,
+) -> Result<i64, TerminalError> {
+    timeout(Duration::from_secs(60), async {
+        let mut interval = Duration::from_millis(100);
+        loop {
+            if let Some(status) = inspect().await {
+                if status.id.as_deref() != Some(exec)
+                    || status.container_id.as_deref() != Some(container)
+                {
+                    return Err(Unconfirmed);
+                }
+                if let (Some(false), Some(exit)) = (status.running, status.exit_code) {
+                    return Ok(exit);
+                }
             }
+            sleep(interval).await;
+            interval = (interval * 2).min(Duration::from_secs(2));
         }
-        sleep(Duration::from_millis(100)).await;
-    }
-    Err(Unconfirmed)
+    })
+    .await
+    .map_err(|_| Unconfirmed)?
 }
 
 /// Serve one authorized terminal. Only the peer UID and private activity
@@ -250,12 +264,10 @@ pub async fn serve<M: Metrics, G: StartGuard, S: DesiredStore>(
         pump(peer, &docker, &exec, stream),
     )
     .await;
-    let exit = timeout(
-        Duration::from_secs(6),
-        observed_exit(&docker, &container, &exec),
-    )
-    .await
-    .map_err(|_| Unconfirmed)??;
+    let exit = observed_exit(&container, &exec, || async {
+        docker.inspect_exec(&exec).await.ok()
+    })
+    .await?;
     book.terminal_exited(token).await.map_err(|_| Unconfirmed)?;
     Ok(exit)
 }
@@ -263,6 +275,52 @@ pub async fn serve<M: Metrics, G: StartGuard, S: DesiredStore>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test(start_paused = true)]
+    async fn disconnect_requires_both_pinned_ids_and_a_confirmed_exit() {
+        use bollard::models::ExecInspectResponse;
+        let done = ExecInspectResponse {
+            id: Some("exec".into()),
+            container_id: Some("pinned".into()),
+            running: Some(false),
+            exit_code: Some(7),
+            ..Default::default()
+        };
+        let mut calls = 0;
+        let result = observed_exit("pinned", "exec", || {
+            calls += 1;
+            std::future::ready(match calls {
+                1 => None,
+                2 => Some(ExecInspectResponse {
+                    exit_code: None,
+                    ..done.clone()
+                }),
+                3..=10 => Some(ExecInspectResponse {
+                    running: Some(true),
+                    ..done.clone()
+                }),
+                _ => Some(done.clone()),
+            })
+        })
+        .await;
+        assert_eq!(result, Ok(7));
+        assert_eq!(calls, 11);
+        for (container, exec) in [("other", "exec"), ("pinned", "other")] {
+            assert_eq!(
+                observed_exit(container, exec, || std::future::ready(Some(done.clone()))).await,
+                Err(Unconfirmed)
+            );
+        }
+        let mut attempts = 0;
+        assert_eq!(
+            observed_exit("pinned", "exec", || {
+                attempts += 1;
+                std::future::ready(None)
+            })
+            .await,
+            Err(Unconfirmed)
+        );
+        assert!((1..=35).contains(&attempts));
+    }
     #[tokio::test]
     async fn upgrade_preserves_binary_tty_bytes_and_bounds_headers() {
         let (mut peer, mut daemon) = UnixStream::pair().unwrap();

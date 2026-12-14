@@ -107,7 +107,7 @@ try{
   socket.send(JSON.stringify({input:"printf 'DRAIN=%s\\n' \"$(id -u)\"\n"}));
   await expectOutput('DRAIN=1000');
   // Keep the second exec alive briefly after its client disappears.
-  interrupted.send(JSON.stringify({input:"trap '' HUP; printf 'BUSY=%s\\n' \"$(id -u)\"; exec sleep 2\n"}));
+  interrupted.send(JSON.stringify({input:"trap '' HUP; printf 'BUSY=%s\\n' \"$(id -u)\"; exec sleep 5\n"}));
   await expectOutput('BUSY=1000',()=>extra);
   interrupted.terminate();
   await dropped;
