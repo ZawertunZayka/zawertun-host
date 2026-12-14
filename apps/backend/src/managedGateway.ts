@@ -92,7 +92,7 @@ export function managedGateway(read:ReturnType<typeof managedHttpReader>,allowFo
   try{
    leave=await enter(req.headers.host??'',client.signal);
    client.signal.throwIfAborted();
-   const form=post?await collectForm(req,client.signal):undefined;
+   const form=post?()=>collectForm(req,client.signal):undefined;
    const status=await read({form,session:browserSession(req.headers.cookie),host:req.headers.host??'',method:req.method??'',path:req.url??'',signal:client.signal},
     async(_,chunk)=>{
      if(!res.write(chunk))await once(res,'drain',{signal:client.signal});

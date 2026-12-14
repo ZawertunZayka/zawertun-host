@@ -173,3 +173,22 @@ test('owner admission spans multiple hosts and releases on failed wake',async()=
  await assert.rejects(attempt('alias.example.test'),/wake failed/);
  assert.equal(acquired.length,10);
 });
+
+test('forms pin the route before upload and refuse reassignment before lease acquisition',async()=>{
+ for(const change of [{owner:'new'},{project:'other'},{epoch:'new'},{revision:'2'},{status:'stopped'}]){
+  let current={...route},lookups=0,uploads=0;
+  const read=managedHttpReader({
+   resolve:async()=>{lookups++;return current;},
+   acquire:async()=>assert.fail('stale upload must not wake PHP'),
+   connect:async()=>assert.fail(),
+  });
+  const form=async()=>{
+   assert.equal(lookups,1);
+   uploads++;
+   current={...route,...change};
+   return Buffer.from('name=school');
+  };
+  await assert.rejects(read({...req,method:'POST',form},async()=>{}),/PHP_ROUTE_UNAVAILABLE/);
+  assert.deepEqual([lookups,uploads],[2,1]);
+ }
+});

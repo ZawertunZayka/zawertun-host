@@ -9,7 +9,7 @@ type Binding={
  project:string; owner:string; epoch:string; revision:string; container:string; host:string;
  runtime:string; mode:string; status:string; eligible:boolean;
 };
-type Read={form?:Buffer;session?:string;host:string;method:string;path:string;signal:AbortSignal};
+type Read={form?:()=>Promise<Buffer>;session?:string;host:string;method:string;path:string;signal:AbortSignal};
 type Sink=(response:IncomingMessage,chunk:Buffer)=>Promise<void>;
 type Client=ReturnType<typeof runtimeActivityClient>;
 type Dependencies={
@@ -48,11 +48,11 @@ export function managedHttpReader({acquire,resolve,connect}:Dependencies){
  const sessions=managedSessions();
  const owners=new Map<string,number>();
  let pending=0;
- return async function read({form,session,host,path,method,signal}:Read,sink:Sink,onHeaders?:(response:IncomingMessage,cookie?:string)=>void){
+ return async function read({form:collect,session,host,path,method,signal}:Read,sink:Sink,onHeaders?:(response:IncomingMessage,cookie?:string)=>void){
   if(pending>=32)throw new PhpBusy();
   if(method==='POST'){
-   if(!Buffer.isBuffer(form)||form.length>maxFormBytes)unavailable();
-  }else if(!['GET','HEAD'].includes(method)||form!==undefined)unavailable();
+   if(typeof collect!=='function')unavailable();
+  }else if(!['GET','HEAD'].includes(method)||collect!==undefined)unavailable();
   if(host.length>253||
     !host.includes('.')||!host.split('.').every(label=>/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))||
     path.length>8192||!/^\/[!-~]*$/.test(path)||path.startsWith('//')||path.includes('\\')||path.includes('#'))unavailable();
@@ -69,9 +69,6 @@ export function managedHttpReader({acquire,resolve,connect}:Dependencies){
    if(count>=8)throw new PhpBusy();
    owners.set(binding.owner,count+1);
    admittedOwner=binding.owner;
-   const lease=await acquire({project:binding.project,owner:binding.owner,kind:'http'});
-   let socket:Socket|undefined;
-   let dispatched=false,finished=false;
    const check=async()=>{
     signal.throwIfAborted();
     const current=await resolve(host);
@@ -79,6 +76,15 @@ export function managedHttpReader({acquire,resolve,connect}:Dependencies){
        binding.container!==current.container||current.epoch!==binding.epoch||current.revision!==binding.revision)unavailable();
     signal.throwIfAborted();
    };
+   // Bind the owner before accepting form data. No PHP lease during upload.
+   const form=await collect?.();
+   if(collect){
+    if(!Buffer.isBuffer(form)||form.length>maxFormBytes)unavailable();
+    await check();
+   }
+   const lease=await acquire({project:binding.project,owner:binding.owner,kind:'http'});
+   let socket:Socket|undefined;
+   let dispatched=false,finished=false;
    try{
     await check();
     socket=await connect(binding,AbortSignal.any([signal,AbortSignal.timeout(5000)]));
