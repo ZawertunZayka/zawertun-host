@@ -551,3 +551,16 @@ Ten planner tests passed locally. No configuration application, fence removal,
 service activation or production changes. Remaining: protected config publication,
 unallocated-owner reservations, coherent maintenance orchestration and finalizer.
 
+
+## 2026-12-14 — unallocated owner reservation reconciliation (CI pending)
+
+Added a separate version-2 offline PostgreSQL plan/API for owners with no root
+pool and no projects. It requires exact bounded root absence evidence tied to
+owner, transaction, source quota and source config SHA; this supplied evidence
+is not independently attested by SQL. No synthetic empty manifest is created.
+Existing version-1 allocated-owner plans stay compatible. Shared full-set CAS,
+short locked transactions, distinct append-only audit markers and rollback
+preserve terminal history. Active request project links or any new project
+refuse migration. Local TypeScript and malformed-evidence unit test passed;
+extended concurrent PostgreSQL fixture awaits CI. No production changes.
+

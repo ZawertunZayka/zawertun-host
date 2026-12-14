@@ -2,7 +2,7 @@ import {randomUUID,createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import postgres from 'postgres';
-import {planOwnerQuota,applyOwnerQuota,rollbackOwnerQuota,type OwnerQuotaInput} from '../src/accountQuotaReconcile.js';
+import {planOwnerQuota,applyOwnerQuota,rollbackOwnerQuota,type OwnerQuotaInput,planUnallocatedOwnerQuota,applyUnallocatedOwnerQuota,rollbackUnallocatedOwnerQuota,type UnallocatedOwnerQuotaInput} from '../src/accountQuotaReconcile.js';
 
 test('offline owner quota plans use exact CAS, durable replay markers and reversible isolated SQL updates',async()=>{
  assert.equal(process.env.ZAWERTUN_DISPOSABLE_TEST_DB,'true','requires explicitly disposable PostgreSQL');
@@ -94,6 +94,61 @@ CREATE TABLE audit_logs(id uuid PRIMARY KEY,user_id uuid REFERENCES users(id),ac
   });
   await blocked;
   assert.equal((await first`select storage_mb from projects where id=${projects[0]}`)[0].storage_mb,1200,'stale full-set CAS does not partially update quotas');
+
+  // No synthetic root manifest for an owner with reservations but no pool.
+  const emptyOwner=randomUUID(),emptyApproved=randomUUID(),emptyPending=randomUUID(),emptyHistory=randomUUID();
+  await first`insert into users(id) values(${emptyOwner})`;
+  await first`insert into project_requests(id,user_id,status,reserved_storage_mb,expires_at) values(${emptyApproved},${emptyOwner},'approved',1200,now()+interval '24 hours'),(${emptyPending},${emptyOwner},'pending',0,null),(${emptyHistory},${emptyOwner},'fulfilled',1200,null)`;
+  await first`update project_requests set type='php' where id=${emptyPending}`;
+  await first`update project_requests set fulfilled_project_id=${otherProject} where id=${emptyHistory}`;
+  const absenceInput=():UnallocatedOwnerQuotaInput=>{
+   const transaction=randomUUID(),sourceConfigSha256=createHash('sha256').update('synthetic-root-config').digest('hex');
+   const sourceAbsenceRaw=JSON.stringify({format:'account-pool-absent-v1',owner:emptyOwner,transaction,sourceConfigSha256,sourceQuotaMb:1200,poolAbsent:true,manifestAbsent:true,bindingsAbsent:true});
+   return {transaction,rollbackTransaction:randomUUID(),owner:emptyOwner,sourceQuotaMb:1200,targetQuotaMb:512,sourceConfigSha256,sourceAbsenceRaw,sourceAbsenceSha256:createHash('sha256').update(sourceAbsenceRaw).digest('hex')};
+  };
+  const unallocatedOriginal=await first`select to_jsonb(r) as row from project_requests r where user_id=${emptyOwner} order by id`;
+  const emptyPlan=await planUnallocatedOwnerQuota(first,absenceInput());
+  assert.equal(emptyPlan.version,2);assert.deepEqual(emptyPlan.before.projects,[]);
+  assert.ok(!JSON.stringify(emptyPlan).includes('never-export-'));
+  const emptyResults=await Promise.all([applyUnallocatedOwnerQuota(first,emptyPlan),applyUnallocatedOwnerQuota(second,JSON.parse(JSON.stringify(emptyPlan)))]);
+  assert.equal(emptyResults.filter(r=>r.replayed).length,1);
+  assert.equal((await first`select reserved_storage_mb from project_requests where id=${emptyApproved}`)[0].reserved_storage_mb,512);
+  assert.equal((await first`select reserved_storage_mb from project_requests where id=${emptyHistory}`)[0].reserved_storage_mb,1200);
+  const unexpectedProject=randomUUID();
+  await first`insert into projects(id,user_id,runtime_uid,status,storage_mb) values(${unexpectedProject},${emptyOwner},23006,'stopped',512)`;
+  await rejected(rollbackUnallocatedOwnerQuota(second,emptyPlan));
+  await first`delete from projects where id=${unexpectedProject}`;
+  assert.deepEqual(await rollbackUnallocatedOwnerQuota(first,emptyPlan),{replayed:false});
+  assert.deepEqual(await rollbackUnallocatedOwnerQuota(second,emptyPlan),{replayed:true});
+  await rejected(applyUnallocatedOwnerQuota(first,emptyPlan));
+  assert.deepEqual(await first`select to_jsonb(r) as row from project_requests r where user_id=${emptyOwner} order by id`,unallocatedOriginal);
+  assert.deepEqual((await first`select action from audit_logs where id in (${emptyPlan.input.transaction},${emptyPlan.input.rollbackTransaction}) order by action`).map(r=>r.action),['account_quota_unallocated_apply_v1:'+emptyPlan.hash,'account_quota_unallocated_rollback_v1:'+emptyPlan.hash]);
+  assert.throws(()=>applyOwnerQuota(first,emptyPlan as unknown as Parameters<typeof applyOwnerQuota>[1]),/ACCOUNT_QUOTA_RECONCILE_REFUSED/);
+  assert.throws(()=>applyUnallocatedOwnerQuota(first,plan as unknown as Parameters<typeof applyUnallocatedOwnerQuota>[1]),/ACCOUNT_QUOTA_RECONCILE_REFUSED/);
+  const tamperedEmpty=structuredClone(emptyPlan);tamperedEmpty.hash='0'.repeat(64);await rejected(rollbackUnallocatedOwnerQuota(first,tamperedEmpty));
+  for(const field of ['poolAbsent','manifestAbsent','bindingsAbsent','owner','transaction','sourceConfigSha256','sourceQuotaMb','extra'] as const){
+   const invalid=absenceInput(),value=JSON.parse(invalid.sourceAbsenceRaw);
+   value[field]=['owner','transaction'].includes(field)?randomUUID():field==='sourceConfigSha256'?'0'.repeat(64):field==='sourceQuotaMb'?1199:false;
+   invalid.sourceAbsenceRaw=JSON.stringify(value);invalid.sourceAbsenceSha256=createHash('sha256').update(invalid.sourceAbsenceRaw).digest('hex');
+   await rejected(planUnallocatedOwnerQuota(first,invalid));
+  }
+  const duplicateAbsence=absenceInput();duplicateAbsence.sourceAbsenceRaw=duplicateAbsence.sourceAbsenceRaw.replace('"poolAbsent":true','"poolAbsent":false,"poolAbsent":true');duplicateAbsence.sourceAbsenceSha256=createHash('sha256').update(duplicateAbsence.sourceAbsenceRaw).digest('hex');await rejected(planUnallocatedOwnerQuota(first,duplicateAbsence));
+  const sameTransactions=absenceInput();sameTransactions.rollbackTransaction=sameTransactions.transaction;await rejected(planUnallocatedOwnerQuota(first,sameTransactions));
+  const wrongDigest=absenceInput();wrongDigest.sourceAbsenceSha256='0'.repeat(64);await rejected(planUnallocatedOwnerQuota(first,wrongDigest));
+  await first`update project_requests set project_id=${otherProject} where id=${emptyApproved}`;
+  await rejected(planUnallocatedOwnerQuota(first,absenceInput()));
+  await first`update project_requests set project_id=null where id=${emptyApproved}`;
+  const emptyStale=await planUnallocatedOwnerQuota(first,absenceInput());
+  await first`update project_requests set updated_at=updated_at+interval '1 microsecond' where id=${emptyApproved}`;
+  await rejected(applyUnallocatedOwnerQuota(second,emptyStale));
+  await first`update project_requests set updated_at=updated_at-interval '1 microsecond' where id=${emptyApproved}`;
+  await first`insert into projects(id,user_id,runtime_uid,status,storage_mb) values(${unexpectedProject},${emptyOwner},23006,'creating',1200)`;
+  await rejected(planUnallocatedOwnerQuota(first,absenceInput()));
+  await rejected(applyUnallocatedOwnerQuota(second,emptyStale));
+  await first`delete from projects where id=${unexpectedProject}`;
+  const emptyCollision=await planUnallocatedOwnerQuota(first,absenceInput());
+  await first`insert into audit_logs(id,user_id,action) values(${emptyCollision.input.transaction},${emptyOwner},'account_quota_apply_v1:'+emptyCollision.hash)`;
+  await rejected(applyUnallocatedOwnerQuota(second,emptyCollision));
  }finally{
   await first.end();await second.end();await admin`drop schema if exists ${admin(schema)} cascade`;await admin.end();
  }

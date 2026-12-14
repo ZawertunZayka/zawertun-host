@@ -11,6 +11,13 @@ type Row=Record<string,unknown>;
 type Snapshot={user:Row;projects:Row[];requests:Row[]};
 export type OwnerQuotaInput={transaction:string;rollbackTransaction:string;owner:string;sourceGeneration:string;targetGeneration:string;sourceQuotaMb:number;targetQuotaMb:number;sourceManifestSha256:string;sourceManifestRaw:string};
 export type OwnerQuotaPlan={version:1;input:OwnerQuotaInput;before:Snapshot;after:Snapshot;hash:string};
+/** Absence is an external root/offline attestation, never inferred from SQL.
+ * Caller must re-attest it at apply/rollback while all writers remain stopped. */
+export type UnallocatedOwnerQuotaInput={transaction:string;rollbackTransaction:string;owner:string;sourceQuotaMb:number;targetQuotaMb:number;sourceConfigSha256:string;sourceAbsenceSha256:string;sourceAbsenceRaw:string};
+export type UnallocatedOwnerQuotaPlan={version:2;input:UnallocatedOwnerQuotaInput;before:Snapshot;after:Snapshot;hash:string};
+type QuotaInput=OwnerQuotaInput|UnallocatedOwnerQuotaInput;
+type QuotaPlan=OwnerQuotaPlan|UnallocatedOwnerQuotaPlan;
+function unallocated(input:QuotaInput):input is UnallocatedOwnerQuotaInput{return Object.hasOwn(input,'sourceAbsenceRaw');}
 function refuse():never{throw new Error('ACCOUNT_QUOTA_RECONCILE_REFUSED');}
 function uuid(value:unknown):value is string{return typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value)&&value!=='00000000-0000-0000-0000-000000000000';}
 function keys(value:unknown,names:string[]):value is Row{return !!value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).sort().join(',')===names.sort().join(',');}
@@ -38,8 +45,17 @@ function parseManifest(input:OwnerQuotaInput):Row{
  for(const [id,binding] of Object.entries(bindings))if(!uuid(id)||!keys(binding,['uid','state'])||binding.state!=='ready'||!Number.isSafeInteger(binding.uid)||!(binding.uid===1000||Number(binding.uid)>=20000&&Number(binding.uid)<=89999))refuse();
  return bindings;
 }
-function expected(input:OwnerQuotaInput,before:Snapshot):Snapshot{
- const bindings=parseManifest(input);
+function parseAbsence(input:UnallocatedOwnerQuotaInput):Row{
+ if(!keys(input,['transaction','rollbackTransaction','owner','sourceQuotaMb','targetQuotaMb','sourceConfigSha256','sourceAbsenceSha256','sourceAbsenceRaw'])||![input.transaction,input.rollbackTransaction,input.owner].every(uuid)||input.transaction===input.rollbackTransaction)refuse();
+ if(!Number.isSafeInteger(input.sourceQuotaMb)||!Number.isSafeInteger(input.targetQuotaMb)||input.targetQuotaMb<64||input.sourceQuotaMb>4096||input.targetQuotaMb>=input.sourceQuotaMb)refuse();
+ if(!/^[a-f0-9]{64}$/.test(input.sourceConfigSha256)||!/^[a-f0-9]{64}$/.test(input.sourceAbsenceSha256)||typeof input.sourceAbsenceRaw!=='string'||Buffer.byteLength(input.sourceAbsenceRaw)>4096||hash(input.sourceAbsenceRaw)!==input.sourceAbsenceSha256)refuse();
+ let value:unknown;try{value=JSON.parse(input.sourceAbsenceRaw);}catch{return refuse();}
+ if(JSON.stringify(value)!==input.sourceAbsenceRaw||!keys(value,['format','owner','transaction','sourceConfigSha256','sourceQuotaMb','poolAbsent','manifestAbsent','bindingsAbsent']))refuse();
+ if(value.format!=='account-pool-absent-v1'||value.owner!==input.owner||value.transaction!==input.transaction||value.sourceConfigSha256!==input.sourceConfigSha256||value.sourceQuotaMb!==input.sourceQuotaMb||value.poolAbsent!==true||value.manifestAbsent!==true||value.bindingsAbsent!==true)refuse();
+ return {};
+}
+function expected(input:QuotaInput,before:Snapshot):Snapshot{
+ const absent=unallocated(input),bindings=absent?parseAbsence(input):parseManifest(input);
  if(!keys(before,['user','projects','requests'])||!keys(before.user,['id','max_projects','role','disabled','banned','banned_until'])||before.user.id!==input.owner||!Array.isArray(before.projects)||!Array.isArray(before.requests)||before.projects.length>100||before.requests.length>1000)refuse();
  if(!equal(before.projects.map(p=>p.id),Object.keys(bindings).sort()))refuse();
  for(const project of before.projects){
@@ -52,12 +68,13 @@ function expected(input:OwnerQuotaInput,before:Snapshot):Snapshot{
   if(!['pending','waiting','approved','rejected','cancelled','expired','fulfilled'].includes(String(request.status)))refuse();
   if(!Number.isSafeInteger(request.reserved_storage_mb)||Number(request.reserved_storage_mb)<0||Number(request.reserved_storage_mb)>4096)refuse();
   if(request.status==='approved'&&(request.reserved_storage_mb!==input.sourceQuotaMb||!request.expires_at||input.targetQuotaMb>4096))refuse();
+  if(absent&&['pending','waiting','approved'].includes(String(request.status))&&(request.project_id!==null||request.fulfilled_project_id!==null))refuse();
   if(['pending','waiting'].includes(String(request.status))&&request.reserved_storage_mb!==0)refuse();
  }
  return {user:before.user,projects:before.projects.map(p=>({...p,storage_mb:input.targetQuotaMb})),requests:before.requests.map(r=>r.status==='approved'?{...r,reserved_storage_mb:input.targetQuotaMb}:r)};
 }
-function validate(plan:OwnerQuotaPlan){
- if(!keys(plan,['version','input','before','after','hash'])||plan.version!==1||typeof plan.hash!=='string')refuse();
+function validate(plan:QuotaPlan){
+ if(!keys(plan,['version','input','before','after','hash'])||![1,2].includes(plan.version)||typeof plan.hash!=='string'||!plan.input||typeof plan.input!=='object'||(plan.version===2)!==unallocated(plan.input))refuse();
  const after=expected(plan.input,plan.before);
  if(!equal(after,plan.after)||hash(bounded({version:plan.version,input:plan.input,before:plan.before,after:plan.after}))!==plan.hash)refuse();
 }
@@ -82,16 +99,25 @@ export async function planOwnerQuota(connection:Sql,input:OwnerQuotaInput):Promi
   return {...body,hash:hash(bounded(body))};
  });
 }
+export async function planUnallocatedOwnerQuota(connection:Sql,input:UnallocatedOwnerQuotaInput):Promise<UnallocatedOwnerQuotaPlan>{
+ parseAbsence(input);
+ return connection.begin(async tx=>{
+  const before=await locked(tx,input.owner),after=expected(input,before);
+  const body={version:2 as const,input,before,after};
+  return {...body,hash:hash(bounded(body))};
+ });
+}
 async function marker(tx:TransactionSql,id:string,owner:string,action:string){
  const rows=await tx`select user_id,action from audit_logs where id=${id}`;
  if(rows.length&& (rows[0].user_id!==owner||rows[0].action!==action))refuse();
  return rows.length===1;
 }
-async function reconcile(connection:Sql,plan:OwnerQuotaPlan,rollback:boolean){
+async function reconcile(connection:Sql,plan:QuotaPlan,rollback:boolean){
  validate(plan);
  return connection.begin(async tx=>{
   const current=await locked(tx,plan.input.owner);
-  const applyAction='account_quota_apply_v1:'+plan.hash,rollbackAction='account_quota_rollback_v1:'+plan.hash;
+  const prefix=plan.version===1?'account_quota_':'account_quota_unallocated_';
+  const applyAction=prefix+'apply_v1:'+plan.hash,rollbackAction=prefix+'rollback_v1:'+plan.hash;
   const applied=await marker(tx,plan.input.transaction,plan.input.owner,applyAction);
   const reverted=await marker(tx,plan.input.rollbackTransaction,plan.input.owner,rollbackAction);
   if(!rollback&&reverted||rollback&&!applied)refuse();
@@ -106,5 +132,7 @@ async function reconcile(connection:Sql,plan:OwnerQuotaPlan,rollback:boolean){
   return {replayed:false};
  });
 }
-export function applyOwnerQuota(connection:Sql,plan:OwnerQuotaPlan){return reconcile(connection,plan,false);}
-export function rollbackOwnerQuota(connection:Sql,plan:OwnerQuotaPlan){return reconcile(connection,plan,true);}
+export function applyOwnerQuota(connection:Sql,plan:OwnerQuotaPlan){if(plan.version!==1)refuse();return reconcile(connection,plan,false);}
+export function rollbackOwnerQuota(connection:Sql,plan:OwnerQuotaPlan){if(plan.version!==1)refuse();return reconcile(connection,plan,true);}
+export function applyUnallocatedOwnerQuota(connection:Sql,plan:UnallocatedOwnerQuotaPlan){if(plan.version!==2)refuse();return reconcile(connection,plan,false);}
+export function rollbackUnallocatedOwnerQuota(connection:Sql,plan:UnallocatedOwnerQuotaPlan){if(plan.version!==2)refuse();return reconcile(connection,plan,true);}

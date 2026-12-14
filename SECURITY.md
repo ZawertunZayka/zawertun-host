@@ -262,3 +262,13 @@ new images never overwrite an unexpected retained/active destination. Re-fsync
 on resume precedes published intent. No fence removal or consumer activation is
 implemented; complete filesystem, DB/config coherence and actual operational
 rollback remain required before production use.
+
+## Unallocated owner quota plans
+
+No-pool quota reconciliation uses a separate versioned plan, never a fabricated
+manifest. SQL requires an empty project set and null project links for active
+requests. Supplied absence evidence must match the source configuration hash,
+owner, quota and transaction. This is a root caller prerequisite, not filesystem
+proof produced by the database helper; re-attest while writers remain stopped.
+Both variants share exact SQL CAS and cannot cross-use apply/rollback APIs or
+audit markers. Neither clears migration fences or activates services.
