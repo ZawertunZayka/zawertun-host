@@ -724,21 +724,10 @@ pub async fn run(socket: &str) -> Result<(), String> {
             .map_err(|_| "terminal socket bind failed")?;
         std::fs::set_permissions(&term_path, std::fs::Permissions::from_mode(0o600))
             .map_err(|_| "terminal socket permissions failed")?;
-        let terminal_commands = commands.clone();
-        let session = tokio::spawn(async move {
-            let mut sessions = tokio::task::JoinSet::new();
-            for _ in 0..2 {
-                let (peer, _) = listener.accept().await.map_err(|_| "terminal accept failed")?;
-                sessions.spawn(zawertun_runtime_inspector::terminal::serve(
-                    terminal_commands.clone(), peer, unsafe { libc::geteuid() },
-                ));
-            }
-            while let Some(outcome) = sessions.join_next().await {
-                let exit=outcome.map_err(|_|"terminal task failed")?.map_err(|_|"terminal exit unconfirmed")?;
-                if exit!=0 {return Err("unexpected terminal exit");}
-            }
-            Ok::<(),&'static str>(())
-        });
+        let (terminal_shutdown,stop_accepting)=tokio::sync::oneshot::channel();
+        let session=tokio::spawn(zawertun_runtime_inspector::terminal_listener::listen(
+            listener,commands.clone(),unsafe{libc::geteuid()},stop_accepting,
+        ));
         signal_terminal(&lab.join("terminal-admitted"))?;
         wait_for_terminal(&lab.join("terminal-active")).await?;
         stop_over_socket(
@@ -798,11 +787,16 @@ pub async fn run(socket: &str) -> Result<(), String> {
         {
             return Err("manual drain stopped an active terminal".into());
         }
+        terminal_shutdown.send(()).map_err(|_|"terminal listener stopped early")?;
         signal_terminal(&lab.join("terminal-draining"))?;
-        tokio::time::timeout(Duration::from_secs(20), session)
+        let report=tokio::time::timeout(Duration::from_secs(20), session)
             .await
             .map_err(|_| "terminal drain timeout")?
-            .map_err(|_| "terminal task failed")??;
+            .map_err(|_| "terminal task failed")?
+            .map_err(|_|"terminal exit unconfirmed")?;
+        if report.exited!=2||report.nonzero!=0||report.refused!=0||report.overloaded!=0{
+            return Err("unexpected terminal drain report".into());
+        }
         eprintln!("rust_terminal_exec=true terminal_exit_before_release=true terminal_disconnect_recovered=true");
         tokio::time::timeout(Duration::from_secs(40), async {
             loop {
