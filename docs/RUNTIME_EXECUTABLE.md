@@ -260,3 +260,34 @@ the fixture. A final audit checks that stopped state is recoverable again.
 The interruption targets the reader during reconstruction. It does not cover
 a kernel reboot, a manager killed during a Docker mutation or unattended
 reactivation of surviving services.
+
+## Background processes before a PHP stop
+
+The pinned Bollard adapter checks Docker exec sessions first. When a running
+container has no registered exec, it also requests PID, parent PID and command
+name through the Docker top API. This happens only on the stop path. There is
+no periodic process scan of every hosted project. The request uses the
+existing inspection semaphore and a five-second timeout. Process names and
+command lines are never written to the manager log.
+
+The current PHP image runs nginx as PID 1 with one worker and an ondemand
+PHP-FPM master. The guard checks the host PID from container inspection and
+requires those three processes with the expected parent relationships. An
+extra PHP worker, orphaned shell child or unrecognized process layout delays
+shutdown. An unavailable Docker API cannot authorize a stop. A delayed stop
+keeps the existing reservation. The supervisor includes late activity in
+its deferred count and continues to other projects. Automatic sleep waits
+another idle interval before retrying. Manual drain can retry on the next sweep.
+
+The guard is conservative. A changed image, different process names or an
+incompatible ps implementation may prevent sleep. Inspect the approved image
+and process layout before changing policy. A point-in-time process list cannot
+prove quiescence. It cannot cover a fork after observation, processes outside
+the container or tasks that outlive the observed executable by other means.
+Existing activity leases, exclusive writer ownership, and recovery fences
+are still required. The production backend entry point has not changed.
+
+The disposable Docker integration test runs an unprivileged shell that exits
+after starting a six-second child. It checks that ExecIDs is empty and the child
+is visible, attempts a stop, then checks that the container remains running.
+The stop must succeed after background work ends within the test deadline.

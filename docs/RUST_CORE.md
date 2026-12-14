@@ -577,3 +577,10 @@ PHP. Drugi przypadek blokuje aktywację. Po inspekcji kontenerów SQLx ponownie
 sprawdza cały zbiór intencji jednym zapytaniem. Powiązania projektów, sieci
 i SFTP są indeksowane według UUID podczas weryfikacji. Nie zmierzono wpływu
 tej zmiany na czas restartu serwera docelowego.
+
+## Procesy po zamknięciu terminala
+
+Przed zatrzymaniem kontenera PHP Rust sprawdza także
+[procesy w tle](RUNTIME_EXECUTABLE.md#background-processes-before-a-php-stop).
+Odmowa zatrzymania zachowuje przydział zasobów. Pozostałe projekty nadal
+mogą przejść w stan uśpienia. Zmiana dotyczy eksperymentalnego adaptera.

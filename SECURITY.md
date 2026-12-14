@@ -1,5 +1,14 @@
 # Bezpieczeństwo ZSTI Host
 
+## Procesy w tle — 14 grudnia 2026
+
+Przed zatrzymaniem PHP eksperymentalny menedżer sprawdza także procesy
+pozostałe po zakończeniu sesji Docker exec. Nieznany układ procesów
+wstrzymuje operację. Nazwy procesów nie stanowią dowodu tożsamości.
+Kontrola jest chwilowa i nie zastępuje rejestru aktywności, obsługi
+awarii ani wyłączności zarządzania kontenerami. Zmiana obrazu wymaga
+ponownej weryfikacji [profilu procesów](docs/RUNTIME_EXECUTABLE.md#background-processes-before-a-php-stop).
+
 ## Diagnostyka po awarii menedżera — 14 grudnia 2026
 
 Po przerwaniu odtwarzania nowy proces może sprawdzić istniejący znacznik

@@ -1,3 +1,18 @@
+## 2026-12-14 — Detect background work before PHP shutdown
+
+The [initial Docker run](https://github.com/ZawertunZayka/zawertun-host/actions/runs/49306451705)
+confirmed the detached child blocked shutdown and the stop succeeded after
+it exited. A later immediate stop after a fresh start returned ActiveLeases.
+[The updated test](https://github.com/ZawertunZayka/zawertun-host/actions/runs/49307061244)
+waits up to ten seconds for both nginx processes and PHP-FPM before the
+restart snapshot and still requires the first composed stop to succeed.
+
+Local tests of the runtime manager and store reported 236 passed and two
+ignored. PostgreSQL cases require the separate CI job. Formatting and
+Clippy passed. The [process guard](docs/RUNTIME_EXECUTABLE.md#background-processes-before-a-php-stop)
+is limited to the approved PHP image. The process snapshot does not replace
+activity tracking, recovery or a complete writer handoff.
+
 ## 2026-12-14 — Recovery under an existing writer fence
 
 The [stopped-fleet restart](https://github.com/ZawertunZayka/zawertun-host/actions/runs/49297749649)

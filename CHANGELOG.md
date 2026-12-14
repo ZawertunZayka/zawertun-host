@@ -1,3 +1,9 @@
+## 2026-12-14 — Background process checks
+
+- The Rust PHP stop path checks the process tree when Docker reports no exec
+  sessions. A live background process can defer a stop after shell exit.
+- The idle supervisor counts late activity vetoes as deferred stops.
+
 ## 2026-12-14 — Runtime restart checks
 
 - Verify recovery marker contents and identity across process restarts.

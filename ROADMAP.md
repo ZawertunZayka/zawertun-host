@@ -18,7 +18,8 @@
 - [x] Prywatna obsługa terminala w Rust z kontrolą tożsamości procesu i ograniczeniem liczby połączeń w środowisku testowym.
 - [x] Odzyskanie zatrzymanego projektu w środowisku testowym po SIGKILL czytnika z zachowaniem blokady.
 - [ ] Przerwanie podczas zmiany stanu Dockera, pełny restart hosta i przywrócenie obsługi po niezależnej weryfikacji sesji.
-- [ ] Wyłączne zarządzanie Dockerem w instalacji docelowej, obsługa HTTP, SFTP i zadań w tle, wykrywanie procesów potomnych oraz odtworzenie po awarii.
+- [x] Odroczenie zatrzymania przy dodatkowym procesie w kontenerze PHP po zamknięciu terminala w środowisku testowym.
+- [ ] Wyłączne zarządzanie Dockerem w instalacji docelowej, obsługa HTTP, SFTP i zadań w tle, trwałe śledzenie procesów potomnych oraz odtworzenie po awarii.
 - [ ] Pełny stos 200 static + 100 PHP, testy HDD/60min/soak oraz odtworzenie i offsite backup.
 
 Starsze sekcje poniżej dokumentują etapy; wyniki i ograniczenia bieżącego HEAD są w STATUS.md.
