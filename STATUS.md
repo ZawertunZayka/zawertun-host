@@ -1,3 +1,14 @@
+## Offline configuration and SQL recovery
+
+The batch journal now coordinates the two configuration files. Reversal of
+published images is blocked until configuration restoration has completed if
+activation began. The uniform-shrink PostgreSQL helper applies or reverses all
+owner plans in one transaction. See docs/test-results/quota-config-recovery.md
+for the separate hosted ext4 and PostgreSQL checks. The local quota suite passed
+73 tests. All 20 [CI jobs](https://github.com/ZawertunZayka/zawertun-host/actions/runs/49285733848) passed at 6a67fd6.
+Production remains unchanged. Mixed source quotas, complete end-to-end
+recovery after reboot and final maintenance release still need verification.
+
 ## Private configuration recovery
 
 Offline quota migration can now stage and verify both original and planned

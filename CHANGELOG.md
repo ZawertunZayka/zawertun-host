@@ -610,3 +610,8 @@ The hosted fixture adds a child-process exit with 300 journal records. That
 count measures metadata handling only. SQL and config activation, independent
 inventory checks and final service recovery still require integration.
 
+## Offline configuration and SQL recovery
+
+Added resumable quota configuration activation and reversal. PostgreSQL
+can now reconcile a uniform quota reduction in one transaction, including
+approved reservations. A stale plan aborts the entire batch.

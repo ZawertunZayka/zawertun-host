@@ -371,9 +371,7 @@ Unchanged owners are explicit and cannot invent SQL mutation IDs.
 This only proves declared data consistency. It cannot verify freshness, root
 filesystem evidence, actual SQL commit, plan authorization or a caller's
 complete=true assertion. Output always has readiness=false and
-attestation_verified=false. The current single-owner journal cannot implement
-a whole-platform cutover by clearing individual fences early: a batch-wide
-durable fence protocol and verified config publication/recovery are still needed.
+attestation_verified=false. Use the batch journal below to keep the maintenance marker in place across owners.
 
 ## Batch quota journal
 
@@ -400,6 +398,40 @@ Persist the returned digest independently. Calling recover with that digest
 recomputes the plan and verifies both target files before returning it. Preserve
 any partial directory for investigation. Recovery never replaces live files.
 
-The batch journal now coordinates multiple filesystem publications under one
-marker. PostgreSQL-only maintenance, activation of the two config files and
-final validation before removing the marker remain separate integration work.
+## Offline SQL and configuration sequence
+
+The implementation consists of internal libraries. There is no unattended
+production command. Keep service startup inhibited throughout all phases,
+including after a reboot. The storage marker alone cannot stop database writers.
+
+1. With consumers stopped, preserve an independently verified backup, the
+   configuration snapshot keyed by batch UUID, its digest, and the original
+   owner plans. Store all evidence outside user storage. Use the same reviewed
+   source configuration hash throughout.
+2. With Docker and the native reader stopped, publish independently verified
+   candidate images under one BatchJournal. Keep all source images and manifests.
+3. In PostgreSQL-only maintenance, call reconcileQuotaBatch with the full set
+   of plans and direction apply. The uniform-shrink implementation requires a
+   plan per registered account, a common source quota above 512 MiB and at
+   least one allocated pool. A mixed installation with unchanged owners must
+   stay in maintenance until supported. The transaction locks the four affected
+   tables against writes and validates the owner set before applying changes.
+   Save the returned dbJson bytes durably. A lost commit acknowledgement can
+   be replayed with the identical plans. Never regenerate transaction IDs.
+4. Stop PostgreSQL again. Supply the original root inventory bytes and the
+   committed dbJson to quota_config_activation.activate. The function checks
+   each batch member, active and retained images, manifests, and policy snapshot.
+   It pins the evidence with a digest before replacing the environment and
+   then the broker policy. Every replacement has a directory sync barrier.
+   Resume with identical evidence. Unexpected files or stale bytes block progress.
+5. For rollback after activation started, pass rollback=True with the saved
+   evidence before reversing any image. This restores policy first, then the
+   original environment. Next reverse SQL in PostgreSQL-only maintenance using
+   the same plans. Stop PostgreSQL before reversing the image publications.
+   If a phase never started, verify its original state before skipping it.
+
+The files may temporarily disagree between renames. No process may consume
+them during that interval. Interrupted staging with unexpected bytes requires
+manual inspection. Both directions retain the storage marker. Verification of
+complete root evidence, service restart safety and final removal of that marker
+are still outstanding. Do not remove it by hand to bypass a failed check.

@@ -547,3 +547,9 @@ The hosted fixture adds a child-process exit with 300 journal records. That
 count measures metadata handling only. SQL and config activation, independent
 inventory checks and final service recovery still require integration.
 
+## Offline configuration and SQL recovery
+
+Keep the runtime and all other writers offline across image publication,
+SQL reconciliation and config activation. An applied SQL batch alone is
+insufficient to resume serving projects. Follow the [offline sequence](SHARED_ACCOUNT_STORAGE.md#offline-sql-and-configuration-sequence)
+and retain the maintenance marker until independent validation is available.

@@ -11,7 +11,8 @@
 - [x] Pure plan konfiguracji 512/163840 MiB, bez zapisu sekretów lub aktywacji usług.
 - [x] Osobny offline PostgreSQL plan dla kont bez puli: absence evidence, CAS/replay/rollback, bez fikcyjnego manifestu.
 - [x] Pure all-owner cutover consistency i budżet rezerwacji liczony raz na konto; readiness zawsze false.
-- [ ] Chroniona publikacja config, pełna attestation, batch-wide fence/recovery/finalizer i operacyjna migracja.
+- [x] Wspólny dziennik migracji, odwracalna zmiana obu plików konfiguracji i transakcja PostgreSQL dla jednolitych kwot.
+- [ ] Obsługa kont z różnymi kwotami, niezależna weryfikacja kompletu danych, wznowienie po restarcie i końcowy odbiór migracji.
 - [ ] Pełny systemd/SELinux/AppArmor odbiór reader i niezależny backing-image audit przed produkcyjnym przełączeniem.
 - [ ] Runtime single-writer handoff, rzeczywiste leases HTTP/SFTP/terminal/background i recovery.
 - [ ] Pełny stos 200 static + 100 PHP, testy HDD/60min/soak oraz odtworzenie i offsite backup.
