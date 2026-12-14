@@ -681,8 +681,11 @@ mod tests {
             Ok(())
         }
     }
-    #[tokio::test(start_paused = true)]
-    async fn remote_activity_survives_lost_ack_router_drop_and_blocks_manual_drain() {
+    async fn activity_fixture() -> (
+        tempfile::TempDir,
+        ActivityOperations,
+        DurableCommands<ActivityOperations, Store, Store>,
+    ) {
         let directory = tempfile::tempdir().unwrap();
         std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
         let store = Store(
@@ -720,6 +723,55 @@ mod tests {
         let commands = DurableCommands::new(controller, store, CommandConfig::default())
             .await
             .unwrap();
+        (directory, operations, commands)
+    }
+
+    #[tokio::test]
+    #[ignore = "requires Node and backend dependencies, run explicitly by Unix integration CI"]
+    async fn backend_activity_over_unix() {
+        let (directory, operations, commands) = activity_fixture().await;
+        operations.gate.add_permits(1);
+        let path = directory.path().join("control.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let app = router(commands.clone(), unsafe { libc::geteuid() });
+        let server = tokio::spawn(async move {
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<UnixPeer>(),
+            )
+            .await
+            .unwrap()
+        });
+        let result = tokio::task::spawn_blocking(move || {
+            std::process::Command::new("timeout")
+                .current_dir(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../apps/backend"
+                ))
+                .args([
+                    "30",
+                    "node",
+                    "--import",
+                    "tsx",
+                    "test/runtimeActivity.integration.ts",
+                ])
+                .arg(path)
+                .arg(id(1).to_string())
+                .arg(id(2).to_string())
+                .status()
+                .unwrap()
+        })
+        .await
+        .unwrap();
+        server.abort();
+        assert!(result.success());
+        assert_eq!(operations.starts.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn remote_activity_survives_lost_ack_router_drop_and_blocks_manual_drain() {
+        let (_directory, operations, commands) = activity_fixture().await;
         let mut supervisor = commands
             .idle_supervisor(crate::supervisor::SupervisorConfig::default())
             .unwrap();

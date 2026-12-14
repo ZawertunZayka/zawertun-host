@@ -1,3 +1,11 @@
+## Private backend activity transport
+
+48 Rust runtime tests passed locally including the Node-to-Axum Unix test.
+Three backend fault tests covered dropped acknowledgements, mismatched
+tokens, uncertain starts and unsafe sockets. The real public HTTP gateway,
+SSH sessions and terminal have not switched to this adapter. A live handoff
+requires proof of upstream completion and independent crash recovery.
+
 ## Mixed pools, runtime admission and sustained load tooling
 
 Already-sized 512 MiB pools now remain read-only during a batch shrink and

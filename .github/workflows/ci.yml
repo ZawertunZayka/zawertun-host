@@ -69,6 +69,7 @@ jobs:
         run: |
           npm ci
           ZAWERTUN_RUST_STATIC_TEST_BIN="$GITHUB_WORKSPACE/rust/target/debug/zawertun-static-service" node --import tsx --test test/staticRust.integration.ts
+          cargo +1.99.1 test --locked --manifest-path ../../rust/Cargo.toml -p zawertun-runtime-inspector --lib backend_activity_over_unix -- --ignored
   rust-postgres-integration:
     runs-on: ubuntu-latest
     timeout-minutes: 20

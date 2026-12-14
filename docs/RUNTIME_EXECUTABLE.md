@@ -93,7 +93,7 @@ POST /v1/projects/{project}/owners/{owner}/activity/{token}/complete
 Kinds are http, sftp, terminal and background (also applicable to authorized file
 writes/build work). Reserve rechecks the recovered target and fresh durable
 admission before allocating a server-generated UUID. It does not start Docker.
-Limits are256 global entries and16 per project. Only unused Reserved entries
+Limits are 256 global entries, 32 per owner and 16 per project. Only unused Reserved entries
 expire after60seconds. Start accepts an existing token exactly once, detaches an
 owned bounded worker and performs guarded wake followed by lease acquisition.
 The caller must observe active before starting its actual operation.
@@ -144,3 +144,27 @@ The transport now selects a supported local daemon API in 1.44..1.53 after
 GET /version and explicitly prefixes every actual request URI. This addresses
 Bollard 0.21.1 URI joining, which dropped its constructor's version prefix.
 Incompatible API ranges fail before returning a mutable client.
+
+## Backend activity client
+
+Use one runtimeActivityClient instance per trusted backend process with a
+private absolute socket path. The current adapter requires a same-UID socket
+with mode 0600 in a private 0700 directory under a trusted path. It rejects
+symlinks, malformed IDs and more than 32 pending acquisitions per instance.
+The backend must authorize the user and obtain the owner from trusted state.
+
+An uncertain Start is queried using the same token. A handle is returned only
+for a confirmed active lease. Call confirmFinished only after observing that
+the underlying operation finished. Lost completion acknowledgements require
+recovery. No public route, Docker fallback or production activation is added.
+
+Install apps/backend dependencies and run the cross-language check from
+the repository root with
+
+```sh
+cargo test --locked --manifest-path rust/Cargo.toml -p zawertun-runtime-inspector --lib backend_activity_over_unix -- --ignored
+```
+
+This separate CI command requires Node and tsx. The Rust fixture uses the
+real Axum Unix listener and peer credentials with in-memory container and
+desired-state implementations.
