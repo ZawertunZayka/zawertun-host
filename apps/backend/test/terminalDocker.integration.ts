@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {randomUUID} from 'node:crypto';
-import {mkdtemp,rm,chmod,lstat,writeFile} from 'node:fs/promises';
+import {readFile,mkdtemp,rm,chmod,lstat,writeFile} from 'node:fs/promises';
 import {setTimeout as delay} from 'node:timers/promises';
 import {WebSocket} from 'ws';
 import Fastify from 'fastify';
@@ -14,6 +14,8 @@ import {projectTerminalOptions} from '../src/security.js';
 import {managedTerminal} from '../src/managedTerminal.js';
 import {runtimeActivityClient} from '../src/runtimeActivity.js';
 import {dirname} from 'node:path';
+import {createConnection,isIPv4} from 'node:net';
+import {managedHttpReader} from '../src/managedHttp.js';
 
 const env=process.env;
 const managed=process.argv[2]==='--managed';
@@ -34,7 +36,7 @@ const id=env.ZAWERTUN_TEST_CONTAINER_ID;
 assert.ok(id&&/^[a-f0-9]{64}$/.test(id));
 const root=dirname(env.ZAWERTUN_TEST_PROJECTS_ROOT!);
 assert.match(root,/^\/tmp\/zh-php-adoption-[a-zA-Z0-9]{8}$/);
-if(managed)await waitFor(root+'/terminal-admitted',115);
+
 const container=managed?null:new Docker({socketPath:'/var/run/docker.sock'}).getContainer(id);
 if(container){
 const inspect=await container.inspect();
@@ -48,6 +50,46 @@ assert.ok(inspect.HostConfig.ReadonlyRootfs&&!inspect.HostConfig.Privileged&&ins
 assert.equal(inspect.Config.User,'1000:1000');
 }
 const runtime=managed?runtimeActivityClient(root+'/control.sock'):null;
+const host='ci-php-lab.example.test';
+const httpRequest={method:'GET',path:'/',host,signal:new AbortController().signal};
+let connections=0;
+const read=runtime&&managedHttpReader({
+ acquire:runtime,
+ // Fixed private fixture binding. The post-stop attempt intentionally
+ // presents a stale running record to exercise the manager's own refusal.
+ resolve:async()=>({project:env.ZAWERTUN_TEST_PROJECT!,owner:env.ZAWERTUN_TEST_OWNER!,
+  container:id,host,runtime:'php',mode:'docker',status:'running',eligible:true}),
+ connect:async(_,signal)=>{
+  connections++;
+  await writeFile(root+'/http-connected','',{flag:'wx',mode:0o600});
+  await waitFor(root+'/http-ready',5);
+  const ip=await readFile(root+'/http-address','utf8');
+  assert.ok(isIPv4(ip));
+  for(;;){
+   signal.throwIfAborted();
+   const socket=createConnection({host:ip,port:8080});
+   socket.on('error',()=>{});
+   try{
+    await once(socket,'connect',{signal});
+    return socket;
+   }catch(error){
+    socket.destroy();
+    if((error as NodeJS.ErrnoException).code!=='ECONNREFUSED')throw error;
+    await delay(50);
+   }
+  }
+ },
+});
+if(read){
+ await waitFor(root+'/http-admitted',40);
+ let body='';
+ const status=await read(httpRequest,async(_,chunk)=>{body+=chunk.toString();});
+ assert.equal(status,200);
+ assert.equal(body,'ZSTI Docker lab OK');
+ assert.equal(connections,1);
+ await writeFile(root+'/http-finished','',{flag:'wx',mode:0o600});
+ await waitFor(root+'/terminal-admitted',15);
+}
 const directory=await mkdtemp('/tmp/zh-terminal-');
 const app=Fastify();
 const key=randomUUID();
@@ -104,6 +146,10 @@ try{
   await expectOutput('SECOND=1000',()=>extra);
   await writeFile(root+'/terminal-active','',{flag:'wx',mode:0o600});
   await waitFor(root+'/terminal-draining',35);
+  assert.ok(read);
+  await assert.rejects(read(httpRequest,async()=>{}),/RUNTIME_ACTIVITY_UNAVAILABLE/);
+  assert.equal(connections,1);
+  console.log('http_woke_php=true stale_http_after_stop_denied=true');
   socket.send(JSON.stringify({input:"printf 'DRAIN=%s\\n' \"$(id -u)\"\n"}));
   await expectOutput('DRAIN=1000');
   // Keep the second exec alive briefly after its client disappears.

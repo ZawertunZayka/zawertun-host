@@ -237,8 +237,8 @@ fn signal_terminal(path: &Path) -> Result<(), String> {
         .map(|_| ())
         .map_err(|_| "disposable terminal signal failed".into())
 }
-async fn wait_for_terminal(path: &Path) -> Result<(), String> {
-    for _ in 0..400 {
+async fn wait_for_signal(path: &Path, seconds: usize) -> Result<(), String> {
+    for _ in 0..seconds * 10 {
         match std::fs::symlink_metadata(path) {
             Ok(m)
                 if m.is_file()
@@ -806,8 +806,31 @@ pub async fn run(socket: &str, mode: Mode) -> Result<(), String> {
     let (reports, mut observed_sweeps) = tokio::sync::watch::channel(SweepReport::default());
     let supervisor_task = tokio::spawn(supervisor.run_reporting(supervisor_requested, reports));
     let exercise = async {
-        let token = begin_http_activity(control_path.clone(), project, owner).await?;
         let lab = control_path.parent().ok_or("missing lab directory")?;
+        // The backend must wake the initially stopped PHP container through
+        // the HTTP lease alone. Only the lab manager can observe its address.
+        signal_terminal(&lab.join("http-admitted"))?;
+        wait_for_signal(&lab.join("http-connected"),80).await?;
+        let running=docker.inspect_container(&container_id,None).await
+            .map_err(|_|"HTTP wake inspection failed")?;
+        if running.id.as_deref()!=Some(&container_id) || running.state.as_ref().and_then(|s|s.running)!=Some(true) {
+            return Err("HTTP lease did not start pinned PHP".into());
+        }
+        let networks=running.network_settings.and_then(|s|s.networks).ok_or("missing HTTP network")?;
+        let endpoint=networks.get(&format!("zh-net-{project}"))
+            .filter(|n|networks.len()==1 && n.network_id.as_deref()==Some(&network_id))
+            .ok_or("unexpected HTTP network")?;
+        let ip=endpoint.ip_address.as_deref().and_then(|s|s.parse::<std::net::Ipv4Addr>().ok())
+            .filter(|ip|ip.is_private()).ok_or("invalid disposable PHP address")?;
+        {
+            use std::io::Write;
+            let mut file=OpenOptions::new().write(true).create_new(true).mode(0o600)
+                .open(lab.join("http-address")).map_err(|_|"private HTTP address unavailable")?;
+            write!(file,"{ip}").map_err(|_|"private HTTP address write failed")?;
+        }
+        signal_terminal(&lab.join("http-ready"))?;
+        wait_for_signal(&lab.join("http-finished"),15).await?;
+        let token = begin_http_activity(control_path.clone(), project, owner).await?;
         let term_path = lab.join("terminal.sock");
         let listener = tokio::net::UnixListener::bind(&term_path)
             .map_err(|_| "terminal socket bind failed")?;
@@ -818,7 +841,7 @@ pub async fn run(socket: &str, mode: Mode) -> Result<(), String> {
             listener,commands.clone(),unsafe{libc::geteuid()},stop_accepting,
         ));
         signal_terminal(&lab.join("terminal-admitted"))?;
-        wait_for_terminal(&lab.join("terminal-active")).await?;
+        wait_for_signal(&lab.join("terminal-active"),40).await?;
         stop_over_socket(
             control_path.clone(),
             project,
