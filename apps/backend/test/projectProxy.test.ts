@@ -24,3 +24,12 @@ test('stopped, deleting, invalid or incompatible projects generate no route',()=
   {id:'bad-id',slug:'student-site',runtime:'static',execution_mode:'docker',status:'running'}
  ])assert.equal(projectProxySite(project,'zawertun.com'),null);
 });
+
+test('HTTP redirects use the configured host and original URI before any rewrite or proxy',()=>{
+ for(const [runtime,execution_mode] of [['php','docker'],['php','shared_php'],['static','static'],['static','docker']]){
+  const block=projectProxySite({id,slug:'student-site',runtime,execution_mode,status:'running'},'zawertun.com');
+  assert.ok(block);
+  assert.ok(block.startsWith('http://student-site.zawertun.com {\n @insecure header X-Forwarded-Proto http\n redir @insecure https://student-site.zawertun.com{uri} 308\n'));
+  assert.doesNotMatch(block,/\{host\}/);
+ }
+});

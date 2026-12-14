@@ -9,7 +9,7 @@ import {provisionProjectRuntime} from './projectRuntimeProvisioning.js';
 import {writeFile,rename} from 'node:fs/promises';
 import tar from 'tar-stream';
 import {createHash} from 'node:crypto';
-import {projectProxySite,routingProjects} from './projectProxy.js';
+import {edgeRedirect,projectProxySite,routingProjects} from './projectProxy.js';
 import {hasProjectContainer} from './projectLifecycle.js';
 import {net2FtpProxySite} from './net2ftpProxy.js';
 export const cname=(id:string)=>'zh-p-'+id;
@@ -58,8 +58,8 @@ async function applyProxyConfig(){
  site(`http://${config.PANEL_HOST}`,` @insecure header X-Forwarded-Proto http\n redir @insecure https://${config.PANEL_HOST}{uri} permanent\n${headers}\n${panel}`)+
  site(`https://localhost:8443, https://${config.PANEL_HOST}:8443`,` tls internal\n${headers}\n${panel}`)+
  site('http://panel-internal',` redir https://${config.PANEL_HOST}{uri} permanent`)+
- site(`http://db.${config.BASE_DOMAIN}`,' reverse_proxy phpmyadmin:80')+
- site(`http://pgadmin.${config.BASE_DOMAIN}`,' reverse_proxy adminer:8080')+
+ site(`http://db.${config.BASE_DOMAIN}`,edgeRedirect(`db.${config.BASE_DOMAIN}`)+ '\n reverse_proxy phpmyadmin:80')+
+ site(`http://pgadmin.${config.BASE_DOMAIN}`,edgeRedirect(`pgadmin.${config.BASE_DOMAIN}`)+ '\n reverse_proxy adminer:8080')+
  site(`http://${config.BASE_DOMAIN}`,` redir https://${config.PANEL_HOST}{uri} permanent`)+
  rows.map(p=>projectProxySite(p,config.BASE_DOMAIN)??'').join('')+
  site(':80',' respond "Unknown project" 404');
