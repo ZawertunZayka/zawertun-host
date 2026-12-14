@@ -160,3 +160,28 @@ class FinalizationTest(ActivationFixture, unittest.TestCase):
         with self.assertRaises(ValueError):
             quota_close.run('status', *args)
         self.assertTrue(self.marker.is_file())
+
+    def test_boot_requires_closed_batch_and_matching_mounts(self):
+        import json
+        import shared_account_storage as storage
+        args = self.prepare_close()
+        with self.assertRaises(ValueError):
+            quota_close.run('verify-boot', *args)
+        quota_close.run('commit', *args)
+        for name in ('accounts', 'projects'):
+            (self.base / name).mkdir()
+        with (patch('quota_boot.directory'),
+              patch.object(storage, 'regular', side_effect=lambda path: path.stat()),
+              patch.object(storage, 'MIB', 1),
+              patch.object(storage.SharedAccountStorage, 'verify_pool', return_value=self.base / 'accounts' / self.owner),
+              patch.object(storage.SharedAccountStorage, 'verify_binding') as binding):
+            self.assertEqual(quota_close.run('verify-boot', *args), 'mounts_verified')
+            self.assertTrue(binding.called)
+            binding.side_effect = storage.PoolRecoveryRequired('wrong mount')
+            with self.assertRaises(storage.PoolRecoveryRequired):
+                quota_close.run('verify-boot', *args)
+            data = json.loads(self.metadata.read_bytes())
+            data['generation'] = self.batch
+            self.metadata.write_bytes(encoded(data))
+            with self.assertRaisesRegex(ValueError, 'inventory drift'):
+                quota_close.run('verify-boot', *args)

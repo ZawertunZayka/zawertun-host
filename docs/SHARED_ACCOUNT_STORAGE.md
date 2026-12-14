@@ -598,3 +598,21 @@ migrację oraz projekty przypisane do kilku pul przed montowaniem kont.
 Jeśli zatrzyma się na tej kontroli, zachowaj dziennik i wszystkie kopie.
 Nie usuwaj ręcznie znacznika ani obrazów. Test CI uruchamia montowanie
 na osobnych kopiach i nie zwalnia blokady oryginalnej transakcji.
+
+### Kontrola montowań po zamknięciu migracji
+
+Po wyniku `archived` uruchom sam broker w oknie serwisowym. Pozostaw
+Docker, aplikacje i ruch użytkowników wyłączone. W tej samej przestrzeni
+montowań co broker wykonaj polecenie z tymi samymi danymi operacji.
+
+```sh
+sudo python3 -B scripts/quota_close.py verify-boot "$batch" "$direction" "$evidence" --snapshot-sha256 "$digest"
+```
+
+Wynik `mounts_verified` potwierdza zgodność konfiguracji, manifestów,
+generacji, rozmiarów obrazów, montowań ext4 i powiązań projektów z UID
+w chwili kontroli. Przy rollback oczekiwane są pierwotne generacje i limity.
+Kontrola używa istniejącej blokady zapisu i niczego nie montuje. Jeśli
+blokada jest zajęta, poczekaj na zakończenie odtwarzania. W razie błędu
+pozostaw ruch wyłączony. Osobno sprawdź stan brokera, SQL i odpowiedzi
+aplikacji przed otwarciem ruchu. Polecenie nie testuje restartu całego hosta.

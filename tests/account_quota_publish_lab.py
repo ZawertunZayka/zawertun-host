@@ -31,7 +31,7 @@ def boot_copy(home, active, metadata, records, environment, quota):
     print(f'quota_boot_mib={quota} interrupted_bind_recovered=true cold_remount=true')
 
 
-def verify_boot(engine, owner, records, environment, quota, *, synthetic_marker=False):
+def verify_boot(engine, owner, records, environment, quota, *, synthetic_marker=False, check_mounts=None):
     require_lab()
     base = engine.base
     child = """
@@ -82,6 +82,8 @@ for project, owner in bindings.items():
             command('umount', str(target))
         command('umount', str(engine.pool(owner)))
         boot('cold', 0)
+        if check_mounts:
+            check_mounts()
         verify_projects(base / 'projects', records)
     finally:
         for target in [*targets, engine.pool(owner)]:
@@ -451,7 +453,10 @@ def interrupt(*args,**kwargs):
  os._exit(24)
 quota_finalize.publication.rename_noreplace=interrupt
 args=(os.environ['LAB_BATCH'],sys.argv[3],home/'private',sys.argv[2])
-if step=='lost':
+if step=='mounted':
+ if quota_close.run('verify-boot',*args)!='mounts_verified':
+  raise RuntimeError('Mount inventory not verified')
+elif step=='lost':
  if quota_close.run('status',*args)!='archived' or quota_close.run('commit',*args)!='archived':
   raise RuntimeError('Lost acknowledgement was not recognized')
 else:
@@ -482,5 +487,9 @@ else:
     from shared_account_storage import SharedAccountStorage
     quota = 512 if direction == 'apply' else 1200
     engine = SharedAccountStorage(base, max_quota_mib=quota)
-    verify_boot(engine, batch[1], records, environment, quota)
-    print(f'quota_close_direction={direction} before_rename_fenced=true after_rename_checked=true lost_commit_replayed=true boot_after_release=true')
+    def check_mounts():
+        subprocess.run([sys.executable, '-c', child, str(home), digest_value, direction, 'mounted'],
+                       env=environment, stdin=subprocess.DEVNULL, timeout=120, check=True)
+
+    verify_boot(engine, batch[1], records, environment, quota, check_mounts=check_mounts)
+    print(f'quota_close_direction={direction} before_rename_fenced=true after_rename_checked=true lost_commit_replayed=true boot_after_release=true mounts_verified=true')

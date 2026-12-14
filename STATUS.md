@@ -1,3 +1,10 @@
+## 2026-12-14 — Post-closure mount verification
+
+After isolated broker startup, quota_close.py verify-boot compares the
+restored manifests and actual loop and bind mounts against the selected
+apply or rollback evidence. Run before admitting writers. This check is
+read-only and independent of application or database health checks.
+
 ## 2026-12-14 — Resumable offline quota closure
 
 The root-only quota_close.py command checks a saved journal, validates evidence
