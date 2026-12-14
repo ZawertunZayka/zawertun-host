@@ -1,8 +1,10 @@
 import {randomUUID,createHash} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import postgres from 'postgres';
-import {planOwnerQuota,applyOwnerQuota,rollbackOwnerQuota,type OwnerQuotaInput,planUnallocatedOwnerQuota,applyUnallocatedOwnerQuota,rollbackUnallocatedOwnerQuota,type UnallocatedOwnerQuotaInput} from '../src/accountQuotaReconcile.js';
+import {reconcileQuotaBatch,planOwnerQuota,applyOwnerQuota,rollbackOwnerQuota,type OwnerQuotaInput,planUnallocatedOwnerQuota,applyUnallocatedOwnerQuota,rollbackUnallocatedOwnerQuota,type UnallocatedOwnerQuotaInput} from '../src/accountQuotaReconcile.js';
 
 test('offline owner quota plans use exact CAS, durable replay markers and reversible isolated SQL updates',async()=>{
  assert.equal(process.env.ZAWERTUN_DISPOSABLE_TEST_DB,'true','requires explicitly disposable PostgreSQL');
@@ -101,8 +103,9 @@ CREATE TABLE audit_logs(id uuid PRIMARY KEY,user_id uuid REFERENCES users(id),ac
   await first`insert into project_requests(id,user_id,status,reserved_storage_mb,expires_at) values(${emptyApproved},${emptyOwner},'approved',1200,now()+interval '24 hours'),(${emptyPending},${emptyOwner},'pending',0,null),(${emptyHistory},${emptyOwner},'fulfilled',1200,null)`;
   await first`update project_requests set type='php' where id=${emptyPending}`;
   await first`update project_requests set fulfilled_project_id=${otherProject} where id=${emptyHistory}`;
+  const sourceConfig='STORAGE_MODE=account\nUSER_STORAGE_MB=1200\nMAX_PROJECTS=5\n';
   const absenceInput=():UnallocatedOwnerQuotaInput=>{
-   const transaction=randomUUID(),sourceConfigSha256=createHash('sha256').update('synthetic-root-config').digest('hex');
+   const transaction=randomUUID(),sourceConfigSha256=createHash('sha256').update(sourceConfig).digest('hex');
    const sourceAbsenceRaw=JSON.stringify({format:'account-pool-absent-v1',owner:emptyOwner,transaction,sourceConfigSha256,sourceQuotaMb:1200,poolAbsent:true,manifestAbsent:true,bindingsAbsent:true});
    return {transaction,rollbackTransaction:randomUUID(),owner:emptyOwner,sourceQuotaMb:1200,targetQuotaMb:512,sourceConfigSha256,sourceAbsenceRaw,sourceAbsenceSha256:createHash('sha256').update(sourceAbsenceRaw).digest('hex')};
   };
@@ -149,6 +152,54 @@ CREATE TABLE audit_logs(id uuid PRIMARY KEY,user_id uuid REFERENCES users(id),ac
   const emptyCollision=await planUnallocatedOwnerQuota(first,absenceInput());
   await first`insert into audit_logs(id,user_id,action) values(${emptyCollision.input.transaction},${emptyOwner},${'account_quota_apply_v1:'+emptyCollision.hash})`;
   await rejected(applyUnallocatedOwnerQuota(second,emptyCollision));
+  // The earlier phantom-project test intentionally left a new project.
+  await first`delete from projects where id=${extra}`;
+  const otherManifest={...rootManifest,owner:other,generation:randomUUID(),projects:{[otherProject]:{uid:23003,state:'ready'}}};
+  const raw=JSON.stringify(otherManifest);
+  const batch=[
+   await planOwnerQuota(first,input()),
+   await planOwnerQuota(first,{...input(),owner:other,sourceGeneration:otherManifest.generation,
+    sourceManifestRaw:raw,sourceManifestSha256:createHash('sha256').update(raw).digest('hex')}),
+   await planUnallocatedOwnerQuota(first,absenceInput()),
+  ];
+  const configHash=absenceInput().sourceConfigSha256;
+  await rejected(reconcileQuotaBatch(first,batch.slice(0,2),configHash,'apply'));
+  await rejected(reconcileQuotaBatch(first,batch,'0'.repeat(64),'apply'));
+  const lastOwner=batch.map(p=>p.input.owner).sort().at(-1)!;
+  await first`update users set disabled=true where id=${lastOwner}`;
+  await rejected(reconcileQuotaBatch(first,batch,configHash,'apply'));
+  assert.equal((await first`select count(*)::int as n from projects where storage_mb<>1200`)[0].n,0);
+  assert.equal((await first`select reserved_storage_mb from project_requests where id=${emptyApproved}`)[0].reserved_storage_mb,1200);
+  await first`update users set disabled=false where id=${lastOwner}`;
+  const committed=await reconcileQuotaBatch(first,batch,configHash,'apply');
+  assert.equal(committed.replayed,0,'the failed batch also rolled back all audit markers');
+  const replay=await reconcileQuotaBatch(second,[...batch].reverse(),configHash,'apply');
+  assert.equal(replay.replayed,3);
+  assert.equal(replay.dbJson,committed.dbJson);
+  assert.ok(committed.dbJson&&!committed.dbJson.includes('never-export-'));
+  const summary=JSON.parse(committed.dbJson);
+  const root={format:'quota-root-inventory-v1',complete:true,owners:batch.map(({input})=>
+   'sourceManifestRaw' in input
+    ?{owner:input.owner,manifest:{...JSON.parse(input.sourceManifestRaw),quota_mib:512,generation:input.targetGeneration}}
+    :{owner:input.owner,absenceRaw:input.sourceAbsenceRaw})};
+  const check=execFileSync('python3',['-c',`
+import json,sys
+from quota_config_plan import plan_quota_config
+from quota_cutover_plan import validate_cutover
+config,root,db=json.load(sys.stdin)
+plan=plan_quota_config(config.encode(),config.encode())
+print(validate_cutover(plan,json.dumps(root).encode(),db.encode()).total_committed_mib)
+`],{cwd:fileURLToPath(new URL('../../../scripts/',import.meta.url)),input:JSON.stringify([sourceConfig,root,committed.dbJson]),encoding:'utf8'});
+  assert.equal(check.trim(),'1536','Python cutover counts two allocated owners and one reservation owner');
+  assert.equal(summary.format,'quota-db-summaries-v1');
+  assert.deepEqual(summary.userIds,[owner,other,emptyOwner].sort());
+  assert.equal(summary.owners.find((o:{owner:string})=>o.owner===emptyOwner).approvedReservations[0].reservedStorageMb,512);
+  assert.equal((await first`select count(*)::int as n from projects where storage_mb=512`)[0].n,3);
+  assert.deepEqual(await reconcileQuotaBatch(second,batch,configHash,'rollback'),{replayed:0,dbJson:null});
+  assert.equal((await reconcileQuotaBatch(first,batch,configHash,'rollback')).replayed,3);
+  await rejected(reconcileQuotaBatch(first,batch,configHash,'apply'));
+  assert.equal((await first`select count(*)::int as n from projects where storage_mb=1200`)[0].n,3);
+  assert.deepEqual(await first`select to_jsonb(r) as row from project_requests r where user_id=${emptyOwner} order by id`,unallocatedOriginal);
  }finally{
   await first.end();await second.end();await admin`drop schema if exists ${admin(schema)} cascade`;await admin.end();
  }

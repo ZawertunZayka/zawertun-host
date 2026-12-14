@@ -112,9 +112,7 @@ async function marker(tx:TransactionSql,id:string,owner:string,action:string){
  if(rows.length&& (rows[0].user_id!==owner||rows[0].action!==action))refuse();
  return rows.length===1;
 }
-async function reconcile(connection:Sql,plan:QuotaPlan,rollback:boolean){
- validate(plan);
- return connection.begin(async tx=>{
+async function reconcileLocked(tx:TransactionSql,plan:QuotaPlan,rollback:boolean){
   const current=await locked(tx,plan.input.owner);
   const prefix=plan.version===1?'account_quota_':'account_quota_unallocated_';
   const applyAction=prefix+'apply_v1:'+plan.hash,rollbackAction=prefix+'rollback_v1:'+plan.hash;
@@ -130,9 +128,68 @@ async function reconcile(connection:Sql,plan:QuotaPlan,rollback:boolean){
   await tx`insert into audit_logs(id,user_id,action) values(${rollback?plan.input.rollbackTransaction:plan.input.transaction},${plan.input.owner},${rollback?rollbackAction:applyAction})`;
   if(!equal(await locked(tx,plan.input.owner),to))refuse();
   return {replayed:false};
- });
+}
+async function reconcile(connection:Sql,plan:QuotaPlan,rollback:boolean){
+ validate(plan);
+ return connection.begin(tx=>reconcileLocked(tx,plan,rollback));
 }
 export function applyOwnerQuota(connection:Sql,plan:OwnerQuotaPlan){if(plan.version!==1)refuse();return reconcile(connection,plan,false);}
 export function rollbackOwnerQuota(connection:Sql,plan:OwnerQuotaPlan){if(plan.version!==1)refuse();return reconcile(connection,plan,true);}
 export function applyUnallocatedOwnerQuota(connection:Sql,plan:UnallocatedOwnerQuotaPlan){if(plan.version!==2)refuse();return reconcile(connection,plan,false);}
 export function rollbackUnallocatedOwnerQuota(connection:Sql,plan:UnallocatedOwnerQuotaPlan){if(plan.version!==2)refuse();return reconcile(connection,plan,true);}
+
+/** Uniform offline shrink only. Keep the original plans and committed JSON in
+ * protected storage. Return only after COMMIT, including on lost-ACK replay.
+ * No disk operations or service calls are permitted inside the transaction. */
+export async function reconcileQuotaBatch(
+ connection:Sql, supplied:QuotaPlan[], sourceConfigSha256:string, direction:'apply'|'rollback',
+){
+ if(!Array.isArray(supplied)||supplied.length<1||supplied.length>512||
+    typeof sourceConfigSha256!=='string'||!/^[a-f0-9]{64}$/.test(sourceConfigSha256)||
+    !['apply','rollback'].includes(direction))refuse();
+ const plans=structuredClone(supplied);
+ const transactions=new Set<string>(),owners=new Map<string,QuotaPlan>();
+ let reservedOwners=0;
+ for(const plan of plans){
+  validate(plan);
+  const input=plan.input;
+  if(input.targetQuotaMb!==512||input.sourceQuotaMb!==plans[0].input.sourceQuotaMb||
+     owners.has(input.owner)||unallocated(input)&&input.sourceConfigSha256!==sourceConfigSha256)refuse();
+  for(const id of [input.transaction,input.rollbackTransaction]){
+   if(transactions.has(id))refuse();
+   transactions.add(id);
+  }
+  owners.set(input.owner,plan);
+  if(plan.version===1||plan.after.requests.some(row=>row.status==='approved'))reservedOwners++;
+ }
+ if(reservedOwners*512>163840||!plans.some(plan=>plan.version===1))refuse();
+ return connection.begin(async tx=>{
+  await tx`set local lock_timeout='3s'`;
+  await tx`set local statement_timeout='5s'`;
+  await tx`select pg_advisory_xact_lock(${capacityLock})`;
+  // Block new owners and phantom projects for the entire maintenance snapshot.
+  await tx`lock table users,projects,project_requests,audit_logs in share row exclusive mode`;
+  const users=await tx`select id from users order by id limit 513`;
+  const userIds=users.map(row=>String(row.id));
+  if(!equal(userIds,[...owners.keys()].sort()))refuse();
+  const summaries=[];
+  let replayed=0;
+  for(const owner of userIds){
+   const plan=owners.get(owner)!;
+   if((await reconcileLocked(tx,plan,direction==='rollback')).replayed)replayed++;
+   if(direction==='rollback')continue;
+   const input=plan.input;
+   summaries.push({
+    owner,kind:unallocated(input)?'unallocated':'allocated',planHash:plan.hash,
+    transaction:input.transaction,targetGeneration:unallocated(input)?null:input.targetGeneration,
+    sourceQuotaMb:input.sourceQuotaMb,targetQuotaMb:input.targetQuotaMb,sourceConfigSha256,
+    sourceAbsenceSha256:unallocated(input)?input.sourceAbsenceSha256:null,
+    projects:plan.after.projects.map(p=>({id:p.id,uid:p.runtime_uid??1000,storageMb:p.storage_mb})),
+    approvedReservations:plan.after.requests.filter(r=>r.status==='approved')
+     .map(r=>({id:r.id,reservedStorageMb:r.reserved_storage_mb})),
+   });
+  }
+  const dbJson=direction==='rollback'?null:bounded({format:'quota-db-summaries-v1',complete:true,userIds,owners:summaries});
+  return {dbJson,replayed};
+ });
+}
