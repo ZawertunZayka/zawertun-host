@@ -277,6 +277,10 @@ export ZAWERTUN_TEST_PROJECT="$project" ZAWERTUN_TEST_OWNER="$owner"
 export ZAWERTUN_TEST_CONTAINER_ID="$container_id" ZAWERTUN_TEST_NETWORK_ID="$network_id"
 export ZAWERTUN_TEST_IMAGE_ID="$image_id" ZAWERTUN_TEST_PROJECTS_ROOT="$projects_root"
 export ZAWERTUN_TEST_DOCKER_SOCKET=/var/run/docker.sock
+(
+  cd apps/backend
+  timeout --kill-after=5s 30s node --import tsx test/terminalDocker.integration.ts
+)
 timeout --kill-after=10s 600s cargo +1.99.1 test --locked --manifest-path rust/Cargo.toml \
   -p zawertun-runtime-inspector --test docker_lab -- --ignored --nocapture
 probe_php
