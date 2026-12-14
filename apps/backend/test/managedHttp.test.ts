@@ -1,0 +1,104 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+import {createServer,type RequestListener} from 'node:http';
+import {createConnection} from 'node:net';
+import {managedHttpReader} from '../src/managedHttp.js';
+
+const route={project:'p',owner:'o',host:'a.example.test',container:'a'.repeat(64),
+ runtime:'php',mode:'docker',eligible:true,status:'running'};
+const req={method:'GET',path:'/path?q=1',host:route.host,signal:new AbortController().signal};
+
+async function fixture(handler:RequestListener){
+ const server=createServer(handler);
+ server.listen(0,'127.0.0.1');
+ await once(server,'listening');
+ const addr=server.address();
+ assert.ok(addr&&typeof addr!=='string');
+ let current={...route},acquired=0,finished=0,connections=0;
+ const read=managedHttpReader({
+  resolve:async()=>current,
+  acquire:async target=>{
+   assert.deepEqual(target,{project:'p',owner:'o',kind:'http'});
+   acquired++;
+   return {async confirmFinished(){finished++;}};
+  },
+  connect:async()=>{
+   connections++;
+   const socket=createConnection(addr.port,'127.0.0.1');
+   await once(socket,'connect');
+   return socket;
+  },
+ });
+ return {read,stats:()=>[acquired,connections,finished],set:(r:typeof route)=>{current=r;},
+  close(){server.closeAllConnections();server.close();}};
+}
+
+test('managed HTTP keeps the lease through streamed GET and empty HEAD',async t=>{
+ const f=await fixture((request,res)=>{
+  assert.equal(request.headers.host,route.host);
+  assert.equal(request.url,req.path);
+  assert.equal(request.headers.authorization,undefined);
+  assert.equal(request.headers.cookie,undefined);
+  res.write('abc');res.end('def');
+ });
+ t.after(f.close);
+ let body='';
+ assert.equal(await f.read(req,async(_,chunk)=>{
+  assert.deepEqual(f.stats(),[1,1,0]);
+  body+=chunk;
+ }),200);
+ assert.equal(body,'abcdef');
+ assert.equal(await f.read({...req,method:'HEAD'},async()=>assert.fail()),200);
+ assert.deepEqual(f.stats(),[2,2,2]);
+});
+
+test('wrong host, invalid target and unavailable projects cannot wake PHP',async t=>{
+ const f=await fixture(()=>assert.fail());
+ t.after(f.close);
+ for(const change of [{host:'b.example.test'},{method:'POST'},{path:'//evil.test/'},{path:'/a\r\n'}]){
+  await assert.rejects(f.read({...req,...change},async()=>{}));
+ }
+ for(const change of [{eligible:false},{status:'stopped'},{runtime:'static'},{mode:'shared_php'}]){
+  f.set({...route,...change});
+  await assert.rejects(f.read(req,async()=>{}));
+ }
+ assert.deepEqual(f.stats(),[0,0,0]);
+});
+
+test('post-wake permission changes release unused leases without dispatch',async()=>{
+ for(const change of [{project:'other'},{owner:'other'},{eligible:false},{status:'stopped'},
+  {container:'b'.repeat(64)},{host:'b.example.test'}]){
+  let current={...route},finished=0,connections=0;
+  const read=managedHttpReader({
+   resolve:async()=>current,
+   acquire:async()=>{Object.assign(current,change);return {async confirmFinished(){finished++;}};},
+   connect:async()=>{connections++;throw Error();},
+  });
+  await assert.rejects(read(req,async()=>{}),/PHP_ROUTE_UNAVAILABLE/);
+  assert.deepEqual([finished,connections],[1,0]);
+ }
+});
+
+test('downstream disconnect still drains the upstream before completion',async t=>{
+ let finish!:()=>void;
+ const f=await fixture((_,res)=>{finish=()=>res.end('last');res.write('first');});
+ t.after(f.close);
+ const abort=new AbortController();
+ let calls=0;
+ await assert.rejects(f.read({...req,signal:abort.signal},async()=>{
+  calls++;abort.abort();assert.deepEqual(f.stats(),[1,1,0]);finish();
+ }),{name:'AbortError'});
+ assert.equal(calls,1);
+ assert.deepEqual(f.stats(),[1,1,1]);
+});
+
+test('truncated upstream is never replayed or reported complete',async t=>{
+ const f=await fixture((_,res)=>{
+  res.writeHead(200,{'Content-Length':10});
+  res.write('abc',()=>res.destroy());
+ });
+ t.after(f.close);
+ await assert.rejects(f.read(req,async()=>{}));
+ assert.deepEqual(f.stats(),[1,1,0]);
+});
