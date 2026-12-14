@@ -890,3 +890,29 @@ migawki lub rozbieżności pozostaw usługi wyłączone i sprawdź dowody.
 Przy wycofaniu do wersji obsługującej konfigurowalny limit zachowaj
 jawny budżet źródłowy. Przywrócenie starego pliku bez limitu może
 uruchomić nową wartość domyślną.
+
+### Od odłączonych obrazów do dziennika verified
+
+Po pin, przed eksportem verified, wyłącz automatyczny start i zatrzymaj
+wszystkich konsumentów. Wymagana jest świeża, niezależna i sprawdzona
+kopia danych. Odmontuj powiązania projektów i pule zgodnie z procedurą
+serwisową. Potwierdź brak mapowań loop oraz zapisów z innych przestrzeni
+montowań. Katalog /opt/zh-releases musi mieć tryb 0700, należeć do root
+i znajdować się na tym samym systemie plików co account-images.
+
+```bash
+sudo python3 -B scripts/quota_prepare.py "$batch" "$evidence" --snapshot-sha256 "$digest"
+```
+
+Program tworzy dziennik przed uruchomieniem pierwszego procesu kopiowania.
+Weryfikuje sumy źródeł i tworzy osobny obraz dla każdego zmienianego konta.
+Nie podmienia oryginałów. Konto z pulą 512 MiB pozostaje bez zmian. Wynik
+journal_sha256 oraz plik journal-verified.json należy zachować niezależnie.
+Przed publikacją potwierdź zgodność pełnych metadanych projektów i wykonaj
+eksport verified. Wynik verified dotyczy przygotowania obrazów i nie oznacza
+zgody na uruchomienie usług. Kontrola debugfs nie obejmuje ACL i xattr.
+
+Po przerwaniu ponów komendę z tym samym UUID i sumą. Jeśli proces zakończył
+się po przeniesieniu obrazu, program sprawdzi sumę kandydata z potwierdzenia
+i dokończy wpis w dzienniku. Zmiana źródła lub nieznany obraz wymaga kontroli.
+Pozostaw blokadę startu. Nie przenoś ręcznie obrazów próbnych z kopii dziennej.

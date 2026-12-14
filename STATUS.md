@@ -1,3 +1,19 @@
+## 2026-12-14 — Detached batch preparation and SQL recovery trial
+
+[CI on 927a752](https://github.com/ZawertunZayka/zawertun-host/actions/runs/49408434599)
+passed 20 jobs, including actual systemd worker preparation on a disposable
+ext4 pool, journal replay, SQL, publication and reversal. Local discovery
+passed 228 tests. Ubuntu ran 126 isolated quota tests and verified another
+512 MiB candidate from a private 1200 MiB backup copy (65 entries).
+The active Docker unit requires the storage broker. A separate PostgreSQL 17
+trial using the installed image's binaries under systemd restored a daily
+dump and restarted without a network or Docker database service, using
+the same UID 70 as the server image. It found one user, three projects and
+zero unvalidated constraints. The Alpine environment warned of unavailable
+locales. This used a fresh no-locale cluster, not the live PostgreSQL volume.
+Live migration still requires writer isolation, metadata checks, compatible
+service binaries and a fresh offline copy. No customer data was replaced.
+
 ## 2026-12-14 — Verified rollback budget on Ubuntu
 
 The running broker's effective 122880 MiB budget and original configuration
