@@ -156,61 +156,6 @@ async fn stop_over_socket(
     Ok(())
 }
 
-async fn begin_http_activity(socket: PathBuf, project: Uuid, owner: Uuid) -> Result<Uuid, String> {
-    let base = format!("/v1/projects/{project}/owners/{owner}/activity");
-    let reserved = control_request(
-        socket.clone(),
-        "POST",
-        format!("{base}/reserve"),
-        Some(serde_json::json!({"kind":"http"})),
-    )
-    .await?;
-    let token_text = reserved
-        .body
-        .get("token")
-        .and_then(serde_json::Value::as_str)
-        .ok_or("disposable activity reservation invalid")?;
-    let token =
-        Uuid::parse_str(token_text).map_err(|_| "disposable activity reservation invalid")?;
-    if reserved.status != 201
-        || token.is_nil()
-        || token.to_string() != token_text
-        || reserved.body["state"] != "reserved"
-        || reserved.body["kind"] != "http"
-    {
-        return Err("disposable activity reservation not confirmed".into());
-    }
-    let mut response = control_request(
-        socket.clone(),
-        "POST",
-        format!("{base}/{token}/start"),
-        None,
-    )
-    .await?;
-    if response.status != 202 {
-        return Err("disposable activity start not accepted".into());
-    }
-    // The registry can spend up to 60 seconds retrying admission that is known
-    // to have made no mutation. Leave bounded room for Docker and the lease.
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
-    loop {
-        if response.body["token"] != token.to_string() || response.body["kind"] != "http" {
-            return Err("disposable activity identity mismatch".into());
-        }
-        match response.body["state"].as_str() {
-            Some("active") => return Ok(token),
-            Some("starting") if tokio::time::Instant::now() < deadline => (),
-            // Neither failed outcomes nor unknown starts are blindly retried.
-            _ => return Err("disposable activity did not become active".into()),
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        response = control_request(socket.clone(), "GET", format!("{base}/{token}"), None).await?;
-        if response.status != 200 {
-            return Err("disposable activity status unavailable".into());
-        }
-    }
-}
-
 struct PrivateSocket {
     path: PathBuf,
     dev: u64,
@@ -818,13 +763,6 @@ pub async fn run(socket: &str, mode: Mode) -> Result<(), String> {
         let bridge=tokio::spawn(http_bridge::listen(listener,commands.clone(),docker.clone(),pins,unsafe { libc::geteuid() },stop_http));
         signal_terminal(&lab.join("http-admitted"))?;
         wait_for_signal(&lab.join("http-finished"),95).await?;
-        http_shutdown.send(()).map_err(|_|"HTTP bridge stopped early")?;
-        let served=tokio::time::timeout(Duration::from_secs(5),bridge).await
-            .map_err(|_|"HTTP bridge drain timeout")?.map_err(|_|"HTTP bridge failed")??;
-        if served!=8 {return Err(format!("expected eight confirmed HTTP exchanges, got {served}"));}
-        std::fs::remove_file(socket).map_err(|_|"HTTP socket cleanup failed")?;
-        eprintln!("private_http_bridge=true relayed=8");
-        let token = begin_http_activity(control_path.clone(), project, owner).await?;
         let term_path = lab.join("terminal.sock");
         let listener = tokio::net::UnixListener::bind(&term_path)
             .map_err(|_| "terminal socket bind failed")?;
@@ -866,19 +804,12 @@ pub async fn run(socket: &str, mode: Mode) -> Result<(), String> {
         {
             return Err("disposable active lease did not protect running PHP".into());
         }
-        // Observe two actual completed sweeps, rather than assuming a sleep
-        // gave the background task enough CPU time to inspect the active lease.
+        // A live PHP response and both shells must survive two new
+        // supervisor sweeps after the manual stop has committed.
+        observed_sweeps.borrow_and_update();
         verify_active_sweeps(&mut observed_sweeps).await?;
-        let completed = control_request(
-            control_path.clone(),
-            "POST",
-            format!("/v1/projects/{project}/owners/{owner}/activity/{token}/complete"),
-            None,
-        )
-        .await?;
-        if completed.status != 204 || completed.body != serde_json::Value::Null {
-            return Err("disposable activity completion not confirmed".into());
-        }
+        signal_terminal(&lab.join("http-release"))?;
+        wait_for_signal(&lab.join("http-drained"),10).await?;
         // Only the real terminal should now keep the manual drain open.
         // Consume any pre-completion report before waiting for fresh sweeps.
         observed_sweeps.borrow_and_update();
@@ -903,6 +834,12 @@ pub async fn run(socket: &str, mode: Mode) -> Result<(), String> {
         if report.exited!=2||report.nonzero!=0||report.refused!=0||report.overloaded!=0{
             return Err("unexpected terminal drain report".into());
         }
+        http_shutdown.send(()).map_err(|_|"HTTP bridge stopped early")?;
+        let served=tokio::time::timeout(Duration::from_secs(5),bridge).await
+            .map_err(|_|"HTTP bridge drain timeout")?.map_err(|_|"HTTP bridge failed")??;
+        if served!=9 {return Err(format!("expected nine confirmed HTTP exchanges, got {served}"));}
+        std::fs::remove_file(socket).map_err(|_|"HTTP socket cleanup failed")?;
+        eprintln!("private_http_bridge=true relayed=9");
         eprintln!("rust_terminal_exec=true terminal_exit_before_release=true terminal_disconnect_recovered=true");
         tokio::time::timeout(Duration::from_secs(40), async {
             loop {

@@ -219,6 +219,23 @@ if (isset($_GET['session'])) {
         exit;
     }
     session_start(['use_strict_mode' => 1]);
+    if (isset($_GET['drain'])) {
+        if (($_SESSION['visits'] ?? 0) !== 1 || !touch('/tmp/zh-http-active')) {
+            http_response_code(400);
+            exit;
+        }
+        session_write_close();
+        for ($i = 0; $i < 240; $i++) {
+            clearstatcache();
+            if (is_file('/tmp/zh-http-release')) {
+                echo 'completed during drain';
+                exit;
+            }
+            usleep(100000);
+        }
+        http_response_code(504);
+        exit;
+    }
     if (isset($_GET['upload'])) {
         $file = $_FILES['lesson'] ?? [];
         if (($_SESSION['visits'] ?? 0) !== 4 || ($file['error'] ?? null) !== UPLOAD_ERR_OK ||

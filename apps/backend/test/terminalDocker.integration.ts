@@ -61,6 +61,7 @@ const resolve=sql&&managedPhpResolver(sql,'example.test');
 let connections=0,admissions=0;
 let cached:Awaited<ReturnType<ReturnType<typeof managedPhpResolver>>>=null;
 let simulateStale=false;
+let drainSession:string|undefined;
 const read=runtime&&resolve&&managedHttpReader({
  acquire:async target=>{
   admissions++;
@@ -92,6 +93,10 @@ async function throughGateway(reader:ReturnType<typeof managedHttpReader>,name:s
   for await(const chunk of response)body+=chunk.toString();
   assert.ok(response.complete);
   if(visit){
+   if(visit===7){
+    assert.equal(body,'completed during drain');
+    return;
+   }
    if(visit===6){
     assert.equal(body,'file verified');
     return;
@@ -145,6 +150,7 @@ if(read&&resolve&&sql){
  // PHP strict mode must replace a replay of the destroyed session.
  const renewed=await throughGateway(read,host,200,1,session);
  assert.ok(renewed&&renewed!==session);
+ drainSession=renewed;
  console.log('gateway_form_redirect=true gateway_php_logout=true');
  assert.equal(connections,8);
  assert.equal(admissions,8);
@@ -206,21 +212,36 @@ try{
   await expectOutput('ready-for-probe',()=>extra);
   interrupted.send(JSON.stringify({input:"printf 'SECOND=%s\\n' \"$(id -u)\"\n"}));
   await expectOutput('SECOND=1000',()=>extra);
+  assert.ok(read&&drainSession);
+  // Observe the actual PHP worker through its existing unprivileged shell.
+  // Never rely on a fixed sleep to decide whether the request is in flight.
+  let settled=false;
+  const draining=throughGateway(read,host,200,7,drainSession,'/?session=1&drain=1')
+   .finally(()=>{settled=true;});
+  const premature=draining.then(()=>{throw Error('PHP response finished before release');});
+  socket.send(JSON.stringify({input:"while [ ! -f /tmp/zh-http-active ]; do sleep 0.1; done; printf 'HTTP=%s\\n' active\n"}));
+  await Promise.race([expectOutput('HTTP=active'),premature]);
+  assert.equal(connections,9);
   await writeFile(root+'/terminal-active','',{flag:'wx',mode:0o600});
+  await Promise.race([waitFor(root+'/http-release',22),premature]);
+  assert.equal(settled,false);
+  socket.send(JSON.stringify({input:'touch /tmp/zh-http-release\n'}));
+  await draining;
+  await writeFile(root+'/http-drained','',{flag:'wx',mode:0o600});
+  console.log('live_php_survived_manual_stop=true');
   await waitFor(root+'/terminal-draining',35);
-  assert.ok(read);
   await assert.rejects(read(httpRequest,async()=>{}),/PHP_ROUTE_UNAVAILABLE/);
-  assert.equal(admissions,8);
+  assert.equal(admissions,9);
   await throughGateway(read,host,404);
-  assert.equal(admissions,8);
+  assert.equal(admissions,9);
   // A stale gateway must still be refused by the manager itself.
   simulateStale=true;
   await assert.rejects(read(httpRequest,async()=>{}),/RUNTIME_ACTIVITY_UNAVAILABLE/);
-  assert.equal(connections,8);
-  assert.equal(admissions,9);
-  await throughGateway(read,host,503);
-  assert.equal(connections,8);
+  assert.equal(connections,9);
   assert.equal(admissions,10);
+  await throughGateway(read,host,503);
+  assert.equal(connections,9);
+  assert.equal(admissions,11);
   console.log('gateway_stop_404=true gateway_stale_503=true');
   console.log('http_woke_php=true stale_http_after_stop_denied=true sql_http_after_stop_denied=true');
   socket.send(JSON.stringify({input:"printf 'DRAIN=%s\\n' \"$(id -u)\"\n"}));
