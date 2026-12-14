@@ -433,11 +433,28 @@ including after a reboot. The storage marker alone cannot stop database writers.
    It pins the evidence with a digest before replacing the environment and
    then the broker policy. Every replacement has a directory sync barrier.
    Resume with identical evidence. Unexpected files or stale bytes block progress.
-5. For rollback after activation started, pass rollback=True with the saved
+5. After successful activation, while all services are stopped, call
+   `quota_retention.relocate(base, batch_id, snapshots, digest, root_json, db_json)`
+   using the saved bytes. The images and manifests needed for rollback move
+   to the private directory `data/.quota-retained-<batch_id>`. Keep this
+   directory on the same filesystem. The operation never copies over existing
+   files. Repeating the same call resumes a partially completed move. Original
+   images still consume disk space. Keep an independent backup as well.
+6. If relocation started, call the same function with `restore=True` to
+   return retained originals to the publication paths before configuration
+   rollback. An interruption can leave only an ordered prefix of the files in
+   retention. Replay with the saved inventory bytes, never regenerate them.
+   For rollback after activation started, pass rollback=True to activate with the saved
    evidence before reversing any image. This restores policy first, then the
    original environment. Next reverse SQL in PostgreSQL-only maintenance using
    the same plans. Stop PostgreSQL before reversing the image publications.
    If a phase never started, verify its original state before skipping it.
+7. For a fully applied and subsequently reversed batch, after every image is
+   rolled back, call `relocate(..., rolled_back=True)` with the original forward
+   evidence. This retains the unused smaller images and duplicate manifests,
+   leaving restored originals in the active paths. It requires all four
+   configuration receipts. An incomplete forward activation needs separate
+   recovery. These calls do not verify a live SQL server or allow restarts.
 
 The files may temporarily disagree between renames. No process may consume
 them during that interval. Interrupted staging with unexpected bytes requires

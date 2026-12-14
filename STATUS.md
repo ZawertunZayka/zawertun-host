@@ -1,3 +1,13 @@
+## 2026-12-14 — Quota image retention under maintenance lock
+
+The offline retention helper separates rollback files from active mount
+directories using same-filesystem, no-replace renames. It checks hashes,
+batch ownership, configuration receipts and exact file sets before a move.
+Both directions support retries. The rollback path also retains the unused
+smaller images after a fully applied and reversed transaction. Local Python
+discovery passed 199 tests. The broker fence remains mandatory. No production
+images were moved. See [the offline sequence](docs/SHARED_ACCOUNT_STORAGE.md).
+
 ## 2026-12-14 — Broker recovery and legacy budget
 
 [CI on 8ee2df0](https://github.com/ZawertunZayka/zawertun-host/actions/runs/49377491166)

@@ -408,6 +408,33 @@ class ActivationTest(unittest.TestCase):
             self.relocate()
         self.assert_pair(self.config.new_env, self.config.new_policy)
 
+    def test_completed_rollback_retains_candidate_without_replacing_active_files(self):
+        args = (self.base, self.batch, self.snapshots, self.digest,
+                inventory.encoded(self.root), inventory.encoded(self.db))
+        self.activate()
+        with self.assertRaises(ValueError):
+            retention.relocate(*args, rolled_back=True)
+        self.activate(rollback=True)
+        with self.assertRaises(ValueError):
+            retention.relocate(*args, rolled_back=True)
+        with publication.Publication(self.base, batch=(self.batch, self.owner)) as publisher:
+            self.assertEqual(publisher.rollback(), 'rolled_back_fenced')
+        restored = self.metadata.read_bytes()
+        vault = self.base / ('.quota-retained-' + self.batch)
+        for _ in range(2):
+            self.assertEqual(retention.relocate(*args, rolled_back=True), 'candidates_retained_fenced')
+        self.assertEqual(list(self.image.parent.iterdir()), [self.image])
+        self.assertEqual(set(os.listdir(self.metadata.parent)), {self.metadata.name, '.writer.lock'})
+        self.assertEqual(self.image.read_bytes(), b'o' * 1200)
+        self.assertEqual(next(vault.glob('*.img')).read_bytes(), b'n' * 512)
+        self.assertEqual(self.metadata.read_bytes(), restored)
+        self.assertEqual(next(vault.glob('*.json')).read_bytes(), restored)
+        with self.assertRaises(ValueError):
+            self.relocate()
+        self.assertEqual(retention.relocate(*args, rolled_back=True, restore=True), 'candidates_returned_fenced')
+        self.assertEqual(list(vault.iterdir()), [])
+        self.assert_pair(self.config.old_env, self.config.old_policy)
+
 
 if __name__ == '__main__':
     unittest.main()

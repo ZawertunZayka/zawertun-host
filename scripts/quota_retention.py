@@ -20,9 +20,9 @@ def _open_private(parent, name, stack):
     return fd
 
 
-def relocate(base, batch_id, snapshots, digest, root_json, db_json, *, restore=False):
+def relocate(base, batch_id, snapshots, digest, root_json, db_json, *, restore=False, rolled_back=False):
     """Retry with the saved activation bytes. Restore before reversing configuration."""
-    if Path(base) != activation.ENV_PATH.parent / 'data' or type(restore) is not bool:
+    if Path(base) != activation.ENV_PATH.parent / 'data' or type(restore) is not bool or type(rolled_back) is not bool:
         raise ValueError('Invalid retention request')
     plan = recover(snapshots, batch_id, digest)
     summary = validate_cutover(plan, root_json, db_json)
@@ -43,24 +43,29 @@ def relocate(base, batch_id, snapshots, digest, root_json, db_json, *, restore=F
         sequence = []
         for record in pub.journal.read_batch():
             names = pub._names(record)
-            sequence.extend([(pub.images, names['old']), (pub.meta, names['old_manifest'])])
+            sequence.extend([(pub.images, names['candidate' if rolled_back else 'old']), (pub.meta, names['old_manifest'])])
         parked = set() if vault is None else set(os.listdir(vault))
         if parked != {name for _, name in sequence[:len(parked)]}:
             raise ValueError('Unexpected retained inventory')
         records, unchanged = activation._verify_pools(
-            pub, load(root_json), changed, retained_at=dict.fromkeys(parked, vault))
+            pub, load(root_json), changed, retained_at=dict.fromkeys(parked, vault), rolled_back=rolled_back)
+        if rolled_back:
+            # Reconstruct the original activation digest after verified image rollback.
+            records = [dict(record, phase='published') for record in records]
         token = activation._evidence_token(batch_id, digest, summary, records, unchanged)
         prefix = '.quota-config-' + batch_id
         receipts = [activation._optional(parent, prefix + suffix, 64)
                     for suffix in ('.begin', '.applied', '.reverse', '.restored')]
-        if receipts != [token, token, None, None]:
-            raise ValueError('Committed forward configuration required')
+        expected_receipts = [token] * 4 if rolled_back else [token, token, None, None]
+        if receipts != expected_receipts:
+            raise ValueError('Committed configuration for selected direction required')
         files = []
         for path in (activation.ENV_PATH, activation.POLICY_PATH):
             fd = _POLICY.protected_parent(path)
             stack.callback(os.close, fd)
             files.append((fd, path.name))
-        if activation._pair(files) != (plan.new_env, plan.new_policy):
+        settings = (plan.old_env, plan.old_policy) if rolled_back else (plan.new_env, plan.new_policy)
+        if activation._pair(files) != settings:
             raise ValueError('Live configuration drift')
         if vault is None:
             os.mkdir(directory, 0o700, dir_fd=parent)
@@ -76,4 +81,6 @@ def relocate(base, batch_id, snapshots, digest, root_json, db_json, *, restore=F
         expected = set() if restore else {name for _, name in sequence}
         if set(os.listdir(vault)) != expected:
             raise ValueError('Incomplete retained inventory')
+        if rolled_back:
+            return 'candidates_returned_fenced' if restore else 'candidates_retained_fenced'
         return 'originals_returned_fenced' if restore else 'originals_retained_fenced'

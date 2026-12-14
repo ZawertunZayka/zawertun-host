@@ -41,7 +41,7 @@ def collect_root(base, batch_id, snapshots, digest, db_json, absence_json):
         images = set()
         metadata = {'.writer.lock'}
         for record in records:
-            _require_published(record, rows[record['owner']])
+            _require_phase(record, rows[record['owner']], 'published')
             names = publisher._names(record)
             images.add(names['old'])
             metadata.add(names['old_manifest'])
@@ -77,14 +77,14 @@ def _check_names(publisher, images, metadata):
         raise ValueError('Unexpected active inventory')
 
 
-def _require_published(record, row):
-    if (record['phase'] != 'published' or record['transaction'] != row.get('transaction')
+def _require_phase(record, row, phase):
+    if (record['phase'] != phase or record['transaction'] != row.get('transaction')
             or record['source_mib'] != row.get('sourceQuotaMb') or record['target_mib'] != row.get('targetQuotaMb')
             or record['new_generation'] != row.get('targetGeneration')):
         raise ValueError('Uncommitted or unrelated batch member')
 
 
-def _verify_pools(publisher, root, changed, *, retained_at=None):
+def _verify_pools(publisher, root, changed, *, retained_at=None, rolled_back=False):
     retained_at = retained_at or {}
     records = publisher.journal.read_batch()
     if {r['owner'] for r in records} != set(changed):
@@ -96,13 +96,14 @@ def _verify_pools(publisher, root, changed, *, retained_at=None):
     metadata = {owner + '.json' for owner in manifests} | {'.writer.lock'}
     for record in records:
         names = publisher._names(record)
-        images.add(names['old'])
+        images.add(names['candidate' if rolled_back else 'old'])
         metadata.add(names['old_manifest'])
     _check_names(publisher, images - retained_at.keys(), metadata - retained_at.keys())
     for record in records:
         owner = record['owner']
-        _require_published(record, changed[owner])
-        if publisher._inspect_record(record, retained_at=retained_at)['new_data'] != remaining.pop(owner):
+        _require_phase(record, changed[owner], 'rolled_back' if rolled_back else 'published')
+        inspect = publisher._inspect_rollback_record if rolled_back else publisher._inspect_record
+        if inspect(record, retained_at=retained_at)['new_data'] != remaining.pop(owner):
             raise ValueError('Active manifest drift')
     # Unchanged owners have no copy journal. Pin their already-computed
     # hashes to the first intent so retry and reverse detect byte drift.

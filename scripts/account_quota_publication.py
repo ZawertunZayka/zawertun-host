@@ -284,13 +284,20 @@ class Publication:
 
     def inspect_rollback(self):
         self._held()
-        record = self.journal.read()
+        return self._inspect_rollback_record(self.journal.read())
+
+    def _inspect_rollback_record(self, record, *, retained_at=None):
+        self._held()
+        retained_at = retained_at or {}
         if record['phase'] not in ('rolling_back', 'rolled_back') or record['aborted']:
             raise ValueError('Journal does not permit rollback')
         names = self._names(record)
+        if names['candidate'] in retained_at:
+            path = self.journal.base / ('.quota-retained-' + self.batch[0]) / names['candidate']
+            self.require_detached(record['owner'], [path])
         self.require_detached(record['owner'], [names[key] for key in ('active', 'candidate', 'old')])
         active = self._file(self.images, names['active'], (record['source_mib'] * MIB, record['target_mib'] * MIB))
-        candidate = self._file(self.images, names['candidate'], record['target_mib'] * MIB)
+        candidate = self._file(retained_at.get(names['candidate'], self.images), names['candidate'], record['target_mib'] * MIB)
         old = self._file(self.images, names['old'], record['source_mib'] * MIB)
         if active == record['candidate_sha256'] and old == record['source_sha256'] and candidate is None:
             state = 'candidate_active'
@@ -301,7 +308,7 @@ class Publication:
         else:
             raise ValueError('Ambiguous rollback image state')
         current = self._file(self.meta, names['manifest'], raw=True)
-        retained = self._file(self.meta, names['old_manifest'], raw=True)
+        retained = self._file(retained_at.get(names['old_manifest'], self.meta), names['old_manifest'], raw=True)
         if current is None or retained is not None and retained[0] != record['source_manifest_sha256']:
             raise ValueError('Missing or unrelated rollback manifest')
         original = retained if retained is not None else current
@@ -327,7 +334,7 @@ class Publication:
         if record['phase'] == 'rolled_back' and state != 'original_manifest_restored':
             raise ValueError('Completed rollback inventory disagrees')
         return {'state': state, 'record': record, 'names': names, 'old_raw': original[1],
-                'restore_temporary': restore_temp is not None}
+                'restore_temporary': restore_temp is not None, 'new_data': new_data}
 
     def rollback(self):
         self._held()

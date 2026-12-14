@@ -196,7 +196,7 @@ with publication.Publication(sys.argv[1], batch=(os.environ['LAB_BATCH'], os.env
     assert digest(source) == original_hash and digest(staged) == candidate_hash
     boot_copy(home, active, metadata, records, environment, 512)
     with tempfile.TemporaryDirectory(prefix='zh-quota-', dir='/tmp') as cluster:
-        run_config_trial(home, batch, intent, json.loads(metadata.read_bytes()), environment, cluster, old_raw)
+        digest_value, db = run_config_trial(home, batch, intent, json.loads(metadata.read_bytes()), environment, cluster, old_raw)
     reverse_child = rename_child.replace('p.publish()', 'p.rollback()')
     for expected in ('candidate_retained', 'source_active'):
         result = subprocess.run([sys.executable, '-c', reverse_child, str(base)], env=environment,
@@ -234,6 +234,9 @@ with publication.Publication(sys.argv[1], batch=(os.environ['LAB_BATCH'], os.env
         command('umount', str(mounted))
         assert digest(image) == expected_hash
     assert digest(source) == original_hash and digest(staged) == candidate_hash
+    exercise_retention(home, batch, digest_value, db, environment, rolled_back=True)
+    if digest(active) != original_hash or digest(candidate) != candidate_hash:
+        raise RuntimeError('Image changed during candidate retention')
     boot_copy(home, active, metadata, records, environment, 1200)
     run_batch_trial(root, intent, candidate_hash, environment)
     print('rollback_image_crash_resume=true rollback_manifest_crash_resume=true rollback_idempotent=true original_manifest_exact=true both_ext4_copies_preserved=true rollback_fence_retained=true')
@@ -366,8 +369,10 @@ activation.activate(*args,root,db.encode(),rollback=sys.argv[3]=='reverse')
             exercise_retention(home, batch, digest_value, db, environment)
     sql_phase(cluster, 'rollback', state)
     print('config_apply_exit_resume=true config_reverse_exit_resume=true config_sql_fixture=postgresql sql_restart_replay=true')
+    return digest_value, db
 
-def exercise_retention(home, batch, digest_value, db, environment):
+
+def exercise_retention(home, batch, digest_value, db, environment, *, rolled_back=False):
     """Kill the offline mover after each first rename. Restart with saved bytes."""
     require_lab()
     tx, owner = batch
@@ -386,13 +391,14 @@ if sys.argv[4]=='stop':
  retention.publication.rename_noreplace=interrupt
 root,db=json.load(sys.stdin)
 retention.relocate(home/'data',os.environ['LAB_BATCH'],home/'private',sys.argv[2],
-                   root.encode(),db.encode(),restore=sys.argv[3]=='return')
+                   root.encode(),db.encode(),restore=sys.argv[3]=='return',rolled_back=sys.argv[5]=='rollback')
 """
     base = home / 'data'
     directory = base / ('.quota-retained-' + tx)
     for direction, count in (('park', 2), ('return', 0)):
         for mode, code, size in (('stop', 23, 1), ('resume', 0, count)):
-            result = subprocess.run([sys.executable, '-c', child, str(home), digest_value, direction, mode],
+            result = subprocess.run([sys.executable, '-c', child, str(home), digest_value, direction, mode,
+                                     'rollback' if rolled_back else 'forward'],
                                     env=environment, input=json.dumps([evidence, db]).encode(), timeout=120)
             if result.returncode != code or len(list(directory.iterdir())) != size:
                 raise RuntimeError('Unexpected retained file recovery state')
@@ -401,4 +407,4 @@ retention.relocate(home/'data',os.environ['LAB_BATCH'],home/'private',sys.argv[2
         if direction == 'park':
             assert os.listdir(base / 'account-images') == [owner + '.img']
             assert set(os.listdir(base / 'account-meta')) == {owner + '.json', '.writer.lock'}
-    print('retention_rename_crash_resume=true retention_return_crash_resume=true retention_fenced=true')
+    print(f'after_rollback={rolled_back} retention_rename_crash_resume=true retention_return_crash_resume=true retention_fenced=true')
