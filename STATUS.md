@@ -1,3 +1,12 @@
+## Terminal session lifecycle
+
+The terminal route delegates stream ownership to a session handler. It
+rechecks authorization before shell startup and before exposing the stream,
+disposes late streams and coalesces pending resize requests. Local backend
+tests passed 211/211 including a loopback WebSocket with a test duplex stream.
+Real Docker exec termination and subsequent runtime lease release remain
+separate integration work.
+
 ## Private backend activity transport
 
 48 Rust runtime tests passed locally including the Node-to-Axum Unix test.

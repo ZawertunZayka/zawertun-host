@@ -280,3 +280,12 @@ Treat the recovery directory as production secrets. Use a dedicated root-owned
 maintenance locks and pins the returned SHA-256 digest in its separate trusted
 migration record. A digest stored beside a snapshot alone cannot establish
 authenticity. Do not log the recovered plan or export the raw snapshot.
+
+## Terminal revocation and runtime ownership
+
+The backend bounds terminal setup to 15 seconds and the session to 30 minutes.
+A denied session or project check closes the stream. If a periodic check is
+still outstanding at the next five-second interval the session is closed too.
+Audit failure prevents interactive access. The stream may close before the
+underlying process exits. Never use a browser close event as evidence that
+the manager can release a terminal lease or put the project to sleep.

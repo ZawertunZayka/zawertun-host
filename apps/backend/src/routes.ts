@@ -27,7 +27,7 @@ import {registerProjectMembersApi,type ProjectMemberStore} from './projectMember
 import {registerProjectRequestsApi} from './projectRequestsApi.js';
 import {registerSupportWebApi} from './supportWebApi.js';
 import {visibleProjectAccess} from './projectAccessPolicy.js';
-import {enforceTerminalProjectAccess} from './terminalAccess.js';
+import {terminalSession} from './terminalSession.js';
 import {ensureNet2Ftp,net2FtpAvailable,stopNet2Ftp} from './net2ftp.js';
 import {applyBan,liftBan} from './accountAdminRuntime.js';
 import {isUserBlocked} from './accountAccess.js';
@@ -200,15 +200,28 @@ export async function routes(app:FastifyInstance){
  app.delete('/api/projects/:id/net2ftp',async(req:any)=>exclusive(async()=>{const p=await owned(req,'sftp');await stopNet2Ftp(p.id);await reloadProxy();await audit(req.user.id,`net2ftp.stop:${p.id}`);return {ok:true};}));
  app.get('/api/projects/:id/net2ftp/authorize',async(req:any,reply)=>{const p=await owned(req,'sftp');if(!net2FtpEnabled)return reply.code(503).send({error:'NET2FTP_UNAVAILABLE'});if(!net2FtpAvailable(p)||!(await inspect(p.id))?.State.Running)return reply.code(404).send();const runtime=await docker.getContainer(`zh-n2f-${p.id}`).inspect().catch(()=>null);if(!runtime?.State?.Running||runtime.Config?.Labels?.['zawertun.project']!==p.id||runtime.Config?.Labels?.['zawertun.net2ftp']!=='app')return reply.code(404).send();return reply.code(204).send();});
  app.get('/api/projects/:id/terminal',{websocket:true,preValidation:async(req:any)=>{if(!allowedOrigin(req.headers.origin,[config.PANEL_ORIGIN,config.LOCAL_ORIGIN]))throw fail(403,'Invalid origin');const p=await owned(req,'terminal');requireProjectContainer(p);await new RuntimeConfigurationStore(sql).assertApplied(p.id,p.user_id);}},(ws,req:any)=>{
-  let stream:any,timer:any;let closed=false;const finish=()=>{closed=true;clearInterval(timer);stream?.destroy();};ws.on('close',finish);ws.on('error',finish);
-  (async()=>{const p=await owned(req,'terminal');requireProjectContainer(p);await new RuntimeConfigurationStore(sql).assertApplied(p.id,p.user_id);const c=docker.getContainer(cname(p.id));if(!(await c.inspect()).State.Running)throw Error('Project is stopped');
-   const exec=await c.exec(projectTerminalOptions(p.slug));
-   stream=await exec.start({hijack:true,stdin:true,Tty:true});if(closed){stream.destroy();return;}
-   stream.on('data',(b:Buffer)=>{if(ws.bufferedAmount>1024*1024){ws.close(1009);return;}if(ws.readyState===1)ws.send(b.toString());});stream.on('end',()=>ws.close());stream.on('error',()=>ws.close());
-   ws.on('message',data=>{if(data.toString().length>8192){ws.close(1009);return;}try{const b=JSON.parse(data.toString());if(typeof b.input==='string')stream.write(b.input);if(Number.isInteger(b.cols)&&Number.isInteger(b.rows))exec.resize({w:Math.min(300,Math.max(20,b.cols)),h:Math.min(100,Math.max(5,b.rows))}).catch(()=>{});}catch{ws.close(1003);}});
-   timer=setInterval(async()=>{try{const current=await authenticatedUser(req.cookies['__Host-zh']??'');if(!current||current.id!==req.user.id){ws.close(1008);return;}await enforceTerminalProjectAccess(ws,()=>owned(req,'terminal'));}catch{ws.close(1008);}},5000);
-   setTimeout(()=>ws.close(1000),30*60*1000).unref();await audit(req.user.id,`terminal.open:${p.id}`);
-  })().catch(()=>ws.close(1011,'Terminal unavailable'));
+  void terminalSession(ws,{
+   authorize:async()=>{
+    const current=await authenticatedUser(req.cookies['__Host-zh']??'');
+    if(!current||current.id!==req.user.id)throw fail(403,'Session expired');
+    await owned(req,'terminal');
+   },
+   prepare:async signal=>{
+    const p=await owned(req,'terminal');
+    requireProjectContainer(p);
+    await new RuntimeConfigurationStore(sql).assertApplied(p.id,p.user_id);
+    signal.throwIfAborted();
+    const c=docker.getContainer(cname(p.id));
+    if(!(await c.inspect()).State.Running)throw Error('Project is stopped');
+    signal.throwIfAborted();
+    const exec=await c.exec({...projectTerminalOptions(p.slug),abortSignal:signal});
+    return {
+     start:()=>exec.start({hijack:true,stdin:true,Tty:true}),
+     resize:size=>exec.resize(size),
+     audit:async()=>{await audit(req.user.id,`terminal.open:${p.id}`);},
+    };
+   },
+  });
  });
  app.put('/api/admin/theme',async(req:any)=>{admin(req);const {seasonalTheme}=z.object({seasonalTheme:z.enum(['default','halloween','new-year'])}).parse(req.body);await sql`insert into platform_settings(key,value) values('seasonal_theme',${seasonalTheme}) on conflict(key) do update set value=excluded.value,updated_at=now()`;await audit(req.user.id,`platform.theme:${seasonalTheme}`);return {ok:true,seasonalTheme};});
  app.get('/api/admin',async(req:any)=>{admin(req);const us=await db.select({id:users.id,username:users.username,email:users.email,role:users.role,disabled:users.disabled,banned:users.banned,banned_until:users.banned_until,ban_reason:users.ban_reason,supporter:users.supporter,supporter_since:users.supporter_since,max_projects:users.max_projects}).from(users);const ps=await db.select().from(projects);const counts=await sql`select user_id,count(*)::int as count from projects group by user_id`;const countByUser=new Map(counts.map((x:any)=>[x.user_id,x.count]));const userRows=us.map(u=>({...u,project_count:countByUser.get(u.id)||0}));const ds=await db.select({id:databases.id,project_id:databases.project_id,db_name:databases.db_name,db_user:databases.db_user,created_at:databases.created_at,project_name:projects.name,project_slug:projects.slug,owner_id:users.id,owner_username:users.username}).from(databases).innerJoin(projects,eq(databases.project_id,projects.id)).innerJoin(users,eq(projects.user_id,users.id));const info=await docker.info();return {users:userRows,projects:await adminProjectSnapshots(ps,async p=>({...p,status:await projectStatus(p,async()=>(await inspect(p.id))?.State.Status??null),hostname:`${p.slug}.${config.BASE_DOMAIN}`,disk:await storage({op:'usage',id:p.id}).catch(()=>null)})),databases:ds,host:{cpus:info.NCPU,memory:info.MemTotal,containersRunning:info.ContainersRunning,...await storage({op:"host-usage"})},quotas:{memory:config.PROJECT_MEMORY_MB,cpu:config.PROJECT_CPU,storage:config.PROJECT_STORAGE_MB,userStorage:config.USER_STORAGE_MB,maxRunning:config.MAX_RUNNING}};});
