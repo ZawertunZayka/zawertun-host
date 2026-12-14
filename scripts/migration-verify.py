@@ -5,6 +5,8 @@ import hashlib
 import io
 import json
 import pathlib
+import os
+import subprocess
 import re
 import shlex
 import shutil
@@ -236,6 +238,35 @@ def is_archived(name, size, data=None):
 
 def is_key(name, size):
     return name in KEY_FILES and 0 < size <= 65536
+
+
+def check_host_identity(archive, required):
+    """Compare the archived Ed25519 host pair without persisting private bytes."""
+    private = './ssh_host_ed25519_key'
+    public = private + '.pub'
+    names = set(archive.getnames())
+    if not required and names.isdisjoint({private, public}):
+        return
+    if not {private, public} <= names:
+        raise ValueError('Existing SFTP host keys are missing from its volume')
+    saved = archive.extractfile(public).read(65537).strip()
+    if len(saved.splitlines()) != 1 or saved.split()[:1] != [b'ssh-ed25519']:
+        raise ValueError('Invalid SFTP host public key')
+    with os.fdopen(os.memfd_create('sftp-host-check'), 'w+b') as handle:
+        fd = handle.fileno()
+        os.fchmod(fd, 0o600)
+        handle.write(archive.extractfile(private).read(65537))
+        handle.seek(0)
+        try:
+            derived = subprocess.run(
+                ['/usr/bin/ssh-keygen', '-y', '-P', '', '-f', f'/proc/self/fd/{fd}'],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                pass_fds=(fd,), timeout=5, env={'LC_ALL': 'C'},
+            )
+        except subprocess.TimeoutExpired:
+            raise ValueError('SFTP host key verification timed out') from None
+        if derived.returncode or derived.stdout.split()[:2] != saved.split()[:2]:
+            raise ValueError('Invalid or mismatched SFTP host key pair')
 
 
 def tenant_database_names(data):
@@ -516,8 +547,6 @@ def check_shared_entries(path, projects):
 
 def capture_account_storage(root, installation):
     """Quiesced backup assembly; lock broker mutations and freeze each pool once."""
-    import os
-    import subprocess
     from shared_account_storage import SharedAccountStorage
     data = installation / 'data'
     if data.resolve() != data.absolute():
@@ -621,6 +650,12 @@ def check_content(root):
     for relative in files:
         if relative.startswith('sftp-hostkeys/'):
             check_entries(root / relative, '.', is_key)
+            identifier = pathlib.Path(relative).name[len('zh-sshkeys-'):-len('.tar.gz')]
+            runtime = 'zh-sftp-' + identifier
+            with tarfile.open(root / relative, 'r:gz') as archive:
+                if runtime in states and './authorized_keys' not in archive.getnames():
+                    raise ValueError('SFTP public key is missing from its volume')
+                check_host_identity(archive, required=runtime in states and states[runtime] != 'created')
     for name in states:
         identifier = name.removeprefix('zh-sftp-').removeprefix('zh-p-')
         if identifier not in projects or projects[identifier]['execution_mode'] != 'docker':
@@ -631,14 +666,6 @@ def check_content(root):
             volume = 'sftp-hostkeys/zh-sshkeys-' + name.removeprefix('zh-sftp-') + '.tar.gz'
             if volume not in files:
                 raise ValueError(f'Missing SFTP volume for {name}')
-            with tarfile.open(root / volume, 'r:gz') as archive:
-                names = set(archive.getnames())
-                if './authorized_keys' not in names:
-                    raise ValueError('SFTP public key is missing from its volume')
-                if states[name] != 'created' and not {
-                    './ssh_host_ed25519_key', './ssh_host_ed25519_key.pub'
-                } <= names:
-                    raise ValueError('Existing SFTP host keys are missing from its volume')
 
 
 def digest(path):

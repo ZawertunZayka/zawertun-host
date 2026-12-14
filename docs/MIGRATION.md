@@ -112,3 +112,15 @@ także zgodny właściciel. Starsze kopie w trybie project nie zawierają
 właściciela w tym pliku. Rozbieżność zatrzymuje odtwarzanie przed importem
 MariaDB i uruchomieniem środowisk. Zachowaj izolację celu, sprawdź źródło
 kopii i zacznij ponownie na pustym celu. Nie poprawiaj ręcznie manifestu.
+
+### Tożsamość serwera SFTP
+
+Przy aktualizacji sprawdź obecność /usr/bin/ssh-keygen na obu maszynach.
+Instalatory dodają openssh-client na Ubuntu oraz openssh-clients na RHEL.
+Weryfikator korzysta z linuksowego memfd i /proc/self/fd do odczytu klucza
+bez zapisywania dodatkowej kopii na dysku. Sprawdza zgodność zapisanej pary
+Ed25519 także dla woluminów odłączonych od kontenera. Brak obu plików
+jest dopuszczalny tylko dla woluminu bez zapisanego kontenera lub w stanie
+created. Nie zastępuj uszkodzonej pary nową podczas migracji. Porównaj ją
+z wcześniejszą zaufaną kopią. Zgodność pary nie potwierdza jeszcze logowania
+przez SFTP ani zgodności odcisku z zapisem po stronie klienta.

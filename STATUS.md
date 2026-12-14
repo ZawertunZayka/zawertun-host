@@ -926,3 +926,11 @@ The trial uses C locale and UTF-8. Locale-sensitive behavior remains untested.
 All 13 manifest entries verified separately. The empty MariaDB marker matched
 the registry. This does not exercise tenant SQL import, application roles,
 project remounts, user login or complete platform recovery.
+
+### SFTP backup identity
+
+Verified all three detached Ed25519 host pairs from the daily snapshot with
+OpenSSH. The snapshot had no active SFTP runtime records. Repeated the
+private PostgreSQL import and restart successfully. Local discovery passed
+180 Python tests including mismatched pairs, detached volumes and incomplete
+first starts. A live SFTP client roundtrip on a restored host remains open.

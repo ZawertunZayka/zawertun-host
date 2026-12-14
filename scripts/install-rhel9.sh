@@ -202,7 +202,7 @@ prepare() {
   snapshot_dir=$(mktemp -d "$root/backups/system/rhel9-XXXXXXXX")
   temporary_dir=$(mktemp -d)
   dnf -y install dnf-plugins-core firewalld nftables container-selinux selinux-policy-devel \
-    policycoreutils-python-utils e2fsprogs util-linux iproute make python3 gnupg2 tar gzip curl dnf-automatic chrony python3-dnf-plugin-versionlock
+    policycoreutils-python-utils openssh-clients e2fsprogs util-linux iproute make python3 gnupg2 tar gzip curl dnf-automatic chrony python3-dnf-plugin-versionlock
   curl --connect-timeout 15 --max-time 300 --retry 3 --retry-delay 2 -fsSL "https://download.docker.com/linux/$distro/gpg" -o "$temporary_dir/docker.gpg"
   docker_fingerprint=$(gpg --homedir "$temporary_dir" --batch --show-keys --with-colons "$temporary_dir/docker.gpg" | awk -F: '$1=="fpr" && !seen++ {print $10}')
   [[ $docker_fingerprint == 060A61C51B558A7F742B77AAC52FEB6B621E9F35 ]] || die 'Unexpected Docker repository key.'

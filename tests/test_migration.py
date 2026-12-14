@@ -37,8 +37,8 @@ class MigrationSnapshotTest(unittest.TestCase):
         self.keys = base / 'keys'
         self.keys.mkdir()
         (self.keys / 'authorized_keys').write_text('ssh-ed25519 YWJj test\n')
-        (self.keys / 'ssh_host_ed25519_key').write_text('synthetic-fixture-private-host-key\n')
-        (self.keys / 'ssh_host_ed25519_key.pub').write_text('ssh-ed25519 YWJj synthetic-host\n')
+        subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', 'fixture',
+                        '-f', self.keys / 'ssh_host_ed25519_key'], check=True)
         (self.snapshot / 'sftp-hostkeys').mkdir()
         self.volume = self.snapshot / 'sftp-hostkeys' / f'zh-sshkeys-{PROJECT}.tar.gz'
         subprocess.run(['tar', '-czf', str(self.volume), '-C', str(self.keys), '.'], check=True)
@@ -215,6 +215,34 @@ class MigrationSnapshotTest(unittest.TestCase):
         self.checksum()
         with self.assertRaisesRegex(ValueError, 'Existing SFTP host keys'):
             migration.verify(self.snapshot)
+
+    def test_mismatched_host_pair_fails_even_with_valid_manifest(self):
+        other = self.keys.parent / 'other'
+        subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', other], check=True)
+        shutil.copyfile(other.with_suffix('.pub'), self.keys / 'ssh_host_ed25519_key.pub')
+        subprocess.run(['tar', '-czf', self.volume, '-C', self.keys, '.'], check=True)
+        self.checksum()
+        with self.assertRaisesRegex(ValueError, 'mismatched SFTP'):
+            migration.verify(self.snapshot)
+
+        # A detached key volume may survive the container.
+        (self.snapshot / 'runtime-state.txt').write_text(f'zh-p-{PROJECT} running\n')
+        self.checksum()
+        with self.assertRaisesRegex(ValueError, 'mismatched SFTP'):
+            migration.verify(self.snapshot)
+
+    def test_created_sftp_allows_no_host_pair_but_rejects_partial_pair(self):
+        state = self.snapshot / 'runtime-state.txt'
+        state.write_text(state.read_text().replace(' exited', ' created'))
+        (self.keys / 'ssh_host_ed25519_key').unlink()
+        subprocess.run(['tar', '-czf', self.volume, '-C', self.keys, '.'], check=True)
+        self.checksum()
+        with self.assertRaisesRegex(ValueError, 'Existing SFTP host keys'):
+            migration.verify(self.snapshot)
+        (self.keys / 'ssh_host_ed25519_key.pub').unlink()
+        subprocess.run(['tar', '-czf', self.volume, '-C', self.keys, '.'], check=True)
+        self.checksum()
+        migration.verify(self.snapshot)
 
     def test_sftp_mounts_require_the_actual_project_key_volume(self):
         mounts = [

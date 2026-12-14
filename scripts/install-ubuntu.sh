@@ -347,7 +347,7 @@ prepare() {
   systemctl daemon-reload
   apt-get update
   DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-    ca-certificates curl gnupg e2fsprogs util-linux iproute2 iptables apparmor apparmor-utils \
+    ca-certificates curl gnupg openssh-client e2fsprogs util-linux iproute2 iptables apparmor apparmor-utils \
     chrony unattended-upgrades
   # Apply the isolated host INPUT deny before Docker packages can start dockerd.
   systemctl enable --now zawertun-host-guard.service zawertun-storage.service
