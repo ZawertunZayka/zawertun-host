@@ -1,0 +1,107 @@
+import hashlib
+import io
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+import quota_resize_trial as trial
+
+
+class Trial(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def test_refuse_truncated_or_small_and_clean_up(self):
+        with patch.object(trial, 'check') as check, patch.object(trial.shutil, 'disk_usage') as disk:
+            disk.return_value.free = 2 ** 34
+            for size in (trial.TARGET, 1200 * trial.MIB):
+                with self.assertRaises(ValueError):
+                    trial.trial_image(io.BytesIO(b'x'), size, self.root)
+            check.assert_not_called()
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_checksum_before_parsing_and_no_link_extraction(self):
+        archive = self.root / 'archive'
+        with tarfile.open(archive, 'w:gz') as tar:
+            info = tarfile.TarInfo('account-images/00000000-0000-0000-0000-000000000001.img')
+            info.type = tarfile.SYMTYPE
+            info.linkname = 'outside'
+            tar.addfile(info)
+        with archive.open('rb') as stream, patch.object(os, 'geteuid', return_value=1234):
+            with self.assertRaisesRegex(ValueError, 'digest mismatch'):
+                trial.rehearse(stream, '0' * 64, self.root)
+            with self.assertRaisesRegex(ValueError, 'unexpected account image'):
+                trial.rehearse(stream, hashlib.sha256(archive.read_bytes()).hexdigest(), self.root)
+
+    @unittest.skipUnless(all(shutil.which(x) for x in ('mkfs.ext4', 'e2fsck', 'resize2fs', 'debugfs', 'tar')), 'ext4 tools required')
+    def test_actual_sparse_ext4_copy_and_original_hash(self):
+        if os.geteuid() == 0:
+            self.skipTest('rehearsal refuses root')
+        source = self.root / 'account-images'
+        source.mkdir()
+        image = source / '00000000-0000-0000-0000-000000000001.img'
+        with image.open('xb') as f:
+            f.truncate(1200 * trial.MIB)
+        files = self.root / 'files'
+        files.mkdir()
+        (files / 'index.html').write_bytes(b'ZSTI')
+        subprocess.run(['mkfs.ext4', '-q', '-F', '-d', files, image], check=True)
+        backup = self.root / 'archive.tar.gz'
+        subprocess.run(['tar', '--sparse', '-czf', backup, '-C', self.root, 'account-images'], check=True)
+        expected = hashlib.sha256(backup.read_bytes()).hexdigest()
+        with backup.open('rb') as stream:
+            result = trial.rehearse(stream, expected, self.root)
+        self.assertEqual(result['images'], [{'entries_verified': 2, 'source_mib': 1200, 'trial_mib': 512, 'clean': True, 'lost_found_created': False}])
+        self.assertFalse(result['ready_for_migration'])
+        self.assertEqual(hashlib.sha256(backup.read_bytes()).hexdigest(), expected)
+        self.assertEqual(image.stat().st_size, 1200 * trial.MIB)
+        self.assertEqual(list(self.root.glob('quota-trial-*')), [])
+
+    def test_only_exact_lost_found_repair_allowed(self):
+        image = self.root / 'copy.img'
+        prefix = os.fsencode(image) + b': '
+        report = (prefix + b'/lost+found not found.  CREATED.\n' +
+                  prefix + b'11/100 files (0.0% non-contiguous), 55/1024 blocks\n')
+
+        def run(command, **kwargs):
+            kwargs['stdout'].write(message)
+            return subprocess.CompletedProcess(command, status)
+
+        with patch.object(trial.subprocess, 'run', side_effect=run), patch.object(trial, 'check') as check:
+            for status, message in [(1, report + b'other repair\n'), (1, b'fixed\n'), (2, report)]:
+                with self.assertRaises(ValueError):
+                    trial.prepare_copy(image)
+            check.assert_not_called()
+            status, message = 1, report
+            self.assertTrue(trial.prepare_copy(image))
+            check.assert_called_once_with('prepared copy check', ['/usr/sbin/e2fsck', '-fn', image])
+
+    def test_inventory_rejects_alias_special_file_and_malformed_listing(self):
+        dots = b'/2/040755/0/0/.//\n/2/040755/0/0/..//\n'
+        for line in (b'/12/040755/0/0/a//\n/12/040755/0/0/b//',
+                     b'/12/120777/0/0/link/4/', b'unknown'):
+            with patch.object(trial, 'inspect_inode', return_value=dots + line):
+                with self.assertRaises(ValueError):
+                    trial.fingerprint(self.root / 'copy.img')
+
+    def test_inventory_distinguishes_hardlinks_and_ownership(self):
+        def inventory(second, uid):
+            listing = (b'/2/040755/0/0/.//\n/2/040755/0/0/..//\n'
+                       b'/12/100644/1/1/a/1/\n/%d/100644/%d/1/b/1/' % (second, uid))
+            with patch.object(trial, 'inspect_inode', side_effect=[listing, b'hash', b'hash']):
+                return trial.fingerprint(self.root / 'copy.img')
+
+        entries, links = inventory(12, 1)
+        separate, split = inventory(13, 1)
+        self.assertEqual(entries, separate)
+        self.assertNotEqual(links, split)
+        self.assertNotEqual(separate, inventory(13, 2)[0])

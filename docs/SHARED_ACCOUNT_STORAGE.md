@@ -450,3 +450,41 @@ Domyślny tryb bez flagi zachowuje zgodność ze starszymi instalacjami.
 Polecenie odmawia zastąpienia istniejącego pliku. Przy aktualizacji zachowaj
 konfigurację i klucze. Zmniejszanie istniejących obrazów wymaga osobnej
 migracji offline.
+
+## Próba zmniejszenia kopii zapasowej do 512 MiB
+
+Użyj zweryfikowanego archiwum z zaufanym manifestem. Zablokuj rotację
+kopii na czas próby. Przykład dla systemd na Ubuntu, uruchamiany przez
+administratora z katalogu repozytorium z ustawioną ścieżką BACKUP do
+katalogu jednej kopii dziennej.
+
+```bash
+set -euo pipefail
+exec 8</run/zawertun-backup.lock
+flock -sn 8
+cd "${BACKUP:?}"
+digest=$(awk '$2=="./account-storage.tar.gz" {print $1}' SHA256SUMS)
+[[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+systemd-run --quiet --collect --wait --pipe \
+  -p DynamicUser=yes -p PrivateTmp=yes -p PrivateDevices=yes \
+  -p PrivateNetwork=yes -p NoNewPrivileges=yes -p ProtectSystem=strict \
+  -p ProtectHome=yes -p CPUQuota=50% -p IOWeight=10 -p Nice=15 \
+  -p MemoryMax=384M -p TasksMax=10 -p RuntimeMaxSec=240 -p LimitFSIZE=2G \
+  /usr/bin/python3 -I -c "$(cat "$OLDPWD/scripts/quota_resize_trial.py")" \
+  "$digest" <account-storage.tar.gz
+echo "$digest  account-storage.tar.gz" | sha256sum -c -
+```
+
+Skrypt wymaga e2fsprogs. Sprawdza SHA-256 przed odczytem tar, tworzy
+tymczasową kopię bez montowania i porównuje zawartość plików, ścieżki,
+tryby, UID, GID i grupy dowiązań twardych po resize2fs. Dopuszcza
+utworzenie pustego katalogu /lost+found przez e2fsck. Odrzuca inne
+naprawy, pliki specjalne i dowiązania symboliczne. Wynik nie obejmuje
+ACL, xattr, metadanych katalogu głównego ani czasu modyfikacji.
+Próba obsługuje maksymalnie 4096 wpisów na obraz i tylko obrazy powyżej
+512 MiB. Przykładowa jednostka ogranicza rozmiar pliku do 2 GiB.
+Wynik ready_for_migration pozostaje false. Przed zmianą limitów wymagane
+są osobne próby przywrócenia oraz wycofania migracji offline.
+
+Przy wznowieniu migracji starsze potwierdzenia bez sum kontrolnych
+niezmienionych pul wymagają weryfikacji. Nie usuwaj blokady migracji.
