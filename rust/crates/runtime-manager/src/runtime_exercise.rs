@@ -719,6 +719,23 @@ pub async fn run(socket: &str) -> Result<(), String> {
     let exercise = async {
         let token = begin_http_activity(control_path.clone(), project, owner).await?;
         let lab = control_path.parent().ok_or("missing lab directory")?;
+        let term_path = lab.join("terminal.sock");
+        let listener = tokio::net::UnixListener::bind(&term_path)
+            .map_err(|_| "terminal socket bind failed")?;
+        std::fs::set_permissions(&term_path, std::fs::Permissions::from_mode(0o600))
+            .map_err(|_| "terminal socket permissions failed")?;
+        let terminal_commands = commands.clone();
+        let session = tokio::spawn(async move {
+            let (peer, _) = listener
+                .accept()
+                .await
+                .map_err(|_| "terminal accept failed")?;
+            zawertun_runtime_inspector::terminal::serve(terminal_commands, peer, unsafe {
+                libc::geteuid()
+            })
+            .await
+            .map_err(|_| "terminal exit unconfirmed")
+        });
         signal_terminal(&lab.join("terminal-admitted"))?;
         wait_for_terminal(&lab.join("terminal-active")).await?;
         stop_over_socket(
@@ -779,6 +796,14 @@ pub async fn run(socket: &str) -> Result<(), String> {
             return Err("manual drain stopped an active terminal".into());
         }
         signal_terminal(&lab.join("terminal-draining"))?;
+        let exit = tokio::time::timeout(Duration::from_secs(20), session)
+            .await
+            .map_err(|_| "terminal drain timeout")?
+            .map_err(|_| "terminal task failed")??;
+        if exit != 0 {
+            return Err("unexpected terminal exit".into());
+        }
+        eprintln!("rust_terminal_exec=true terminal_exit_before_release=true");
         tokio::time::timeout(Duration::from_secs(40), async {
             loop {
                 observed_sweeps

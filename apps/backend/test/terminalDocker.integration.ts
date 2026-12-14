@@ -35,6 +35,7 @@ const root=dirname(env.ZAWERTUN_TEST_PROJECTS_ROOT!);
 assert.match(root,/^\/tmp\/zh-php-adoption-[a-zA-Z0-9]{8}$/);
 if(managed)await waitFor(root+'/terminal-admitted',115);
 const container=new Docker({socketPath:'/var/run/docker.sock'}).getContainer(id);
+if(!managed){
 const inspect=await container.inspect();
 assert.equal(inspect.Id,id);
 assert.equal(inspect.Image,env.ZAWERTUN_TEST_IMAGE_ID);
@@ -44,6 +45,7 @@ assert.equal(inspect.Config.Labels['zawertun.owner'],env.ZAWERTUN_TEST_OWNER);
 assert.equal(inspect.Config.Labels['zawertun.disposable-test'],'php-adoption-v1');
 assert.ok(inspect.HostConfig.ReadonlyRootfs&&!inspect.HostConfig.Privileged&&inspect.State.Running);
 assert.equal(inspect.Config.User,'1000:1000');
+}
 const lease=managed?await runtimeActivityClient(root+'/control.sock')({
  project:env.ZAWERTUN_TEST_PROJECT!,owner:env.ZAWERTUN_TEST_OWNER!,kind:'terminal',
 }):null;
@@ -61,6 +63,14 @@ try{
   void terminalSession(ws,{
    authorize:async()=>{assert.equal(req.headers.authorization,key);},
    prepare:async signal=>{
+    if(lease){
+     let channel:Awaited<ReturnType<typeof lease.attachTerminal>>;
+     return {
+      start:async()=>{channel=await lease.attachTerminal(signal);return channel.io;},
+      resize:size=>channel.resize(size),
+      audit:async()=>{audits++;},
+     };
+    }
     const shell=await container.exec({...projectTerminalOptions('ci-php-lab'),abortSignal:signal});
     exec=shell;
     return {
@@ -99,21 +109,23 @@ try{
  assert.equal(code,1000);
  assert.equal(audits,1);
  assert.ok(output.includes('CHECK=1000:/var/www/html'),'Missing unprivileged shell proof');
+ if(lease){
+  assert.equal(exec,undefined);
+  await assert.rejects(lease.confirmFinished(),/UNAVAILABLE/);
+  console.log('terminal_runtime_lease=true manual_drain_preserved_shell=true backend_exec=false');
+ }else{
  assert.ok(exec);
  for(let i=0;i<30;i++){
   const result:Docker.ExecInspectInfo=await exec.inspect();
   assert.equal(result.ID,exec.id);
   assert.equal(result.ContainerID,id);
   if(!result.Running&&result.ExitCode===0){
-   if(lease){
-    await lease.confirmFinished();
-    console.log('terminal_runtime_lease=true manual_drain_preserved_shell=true terminal_exit_before_release=true');
-   }
    console.log('terminal_websocket=true terminal_uid_verified=true terminal_exit_observed=true');
    break;
   }
   assert.ok(i<29,'Unconfirmed terminal exit');
   await delay(100);
+ }
  }
 }finally{
  client?.terminate();

@@ -2,13 +2,14 @@
  * A disconnected frontend is not confirmation that upstream work ended. */
 import {request} from 'node:http';
 import {lstat,realpath} from 'node:fs/promises';
+import {connectTerminal} from './runtimeTerminal.js';
 import {dirname} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {performance} from 'node:perf_hooks';
 
 export type ActivityKind='http'|'sftp'|'terminal'|'background';
 type Target={project:string;owner:string;kind:ActivityKind};
-type Handle={confirmFinished:()=>Promise<void>};
+type Handle={confirmFinished:()=>Promise<void>;attachTerminal:(signal:AbortSignal)=>ReturnType<typeof connectTerminal>};
 const identity=(s:unknown):s is string=>typeof s==='string'&&
  /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(s)&&s!=='00000000-0000-0000-0000-000000000000';
 function unavailable():never{throw Error('RUNTIME_ACTIVITY_UNAVAILABLE');}
@@ -64,10 +65,21 @@ export function runtimeActivityClient(socket:string){
    const reservation=view(await send(socket,base+'/reserve','POST',5000,kind),201,kind);
    if(reservation.state!=='reserved')unavailable();
    const token=reservation.token,path=base+'/'+token;
+   let attached=false;
+   const attachTerminal=async(signal:AbortSignal)=>{
+    if(kind!=='terminal'||attached||completion)unavailable();
+    attached=true;
+    const path=dirname(socket)+'/terminal.sock';
+    await checkSocket(path).catch(unavailable);
+    return connectTerminal(path,[project,owner,token],signal);
+   };
    let completion:Promise<void>|undefined;
-   const confirmFinished=()=>completion??=send(socket,path+'/complete','POST',5000).then(r=>{
+   const confirmFinished=async()=>{
+    if(attached)unavailable();
+    return completion??=send(socket,path+'/complete','POST',5000).then(r=>{
     if(r.status!==204)throw new Unconfirmed();
    });
+   };
    const deadline=performance.now()+65000;
    let start=true,backoff=50;
    while(performance.now()<deadline){
@@ -76,7 +88,7 @@ export function runtimeActivityClient(socket:string){
      .catch(error=>{if(error instanceof Unconfirmed)return null;throw error;});
     if(response){
      const {state}=view(response,start?202:200,kind,token);
-     if(state==='active')return {confirmFinished};
+     if(state==='active')return {confirmFinished,attachTerminal};
      if(state==='rejected'){await confirmFinished();unavailable();}
      if(state==='failed')throw new Unconfirmed();
      start=state==='reserved';
