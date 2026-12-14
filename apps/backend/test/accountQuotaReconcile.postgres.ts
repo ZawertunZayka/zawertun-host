@@ -147,7 +147,7 @@ CREATE TABLE audit_logs(id uuid PRIMARY KEY,user_id uuid REFERENCES users(id),ac
   await rejected(applyUnallocatedOwnerQuota(second,emptyStale));
   await first`delete from projects where id=${unexpectedProject}`;
   const emptyCollision=await planUnallocatedOwnerQuota(first,absenceInput());
-  await first`insert into audit_logs(id,user_id,action) values(${emptyCollision.input.transaction},${emptyOwner},'account_quota_apply_v1:'+emptyCollision.hash)`;
+  await first`insert into audit_logs(id,user_id,action) values(${emptyCollision.input.transaction},${emptyOwner},${'account_quota_apply_v1:'+emptyCollision.hash})`;
   await rejected(applyUnallocatedOwnerQuota(second,emptyCollision));
  }finally{
   await first.end();await second.end();await admin`drop schema if exists ${admin(schema)} cascade`;await admin.end();

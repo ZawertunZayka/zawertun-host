@@ -1,3 +1,12 @@
+## 2026-12-14 — PostgreSQL fixture correction (CI pending)
+
+The extended unallocated-owner fixture reached its final audit collision case
+but failed with SQLSTATE 42P01: a test string concatenation was accidentally
+literal SQL rather than a parameter. Corrected parameterization; the wrong-prefix
+collision refusal assertion is retained. This failure is not counted as a pass.
+The preceding config-plan commit c9ddd1d completed CI 20/20 successfully.
+TypeScript validation passes after the fixture fix; new real PG run required.
+
 ## 2026-12-14 — all-owner cutover consistency gate (CI pending)
 
 Added a pure bounded validator comparing complete caller-supplied root and DB
