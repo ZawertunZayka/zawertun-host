@@ -6,14 +6,14 @@ import {managedGateway} from './managedGateway.js';
 
 // One private, service-owned directory per listener. Never unlink an existing
 // socket on startup. A stale endpoint needs separate owner reconciliation.
-export async function openManagedGateway(directory:string,read:Parameters<typeof managedGateway>[0],allowForms=false){
+export async function openManagedGateway(directory:string,read:Parameters<typeof managedGateway>[0],allowForms=false,allowUploads=false){
  const info=await lstat(directory);
  const socketPath=join(directory,'gateway.sock');
  if(!info.isDirectory()||info.uid!==process.geteuid?.()||(info.mode&0o7777)!==0o700||
     await realpath(directory)!==directory||Buffer.byteLength(socketPath)>107){
   throw Error('PHP_GATEWAY_DIRECTORY');
  }
- const handle=managedGateway(read,allowForms);
+ const handle=managedGateway(read,allowForms,allowUploads?directory:undefined);
  const pending=new Set<Promise<void>>();
  let closing=false;
  const server=createServer({

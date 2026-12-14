@@ -1,4 +1,5 @@
-import {formType,maxFormBytes} from './managedForm.js';
+import {pipeline} from 'node:stream/promises';
+import {formType,maxFormBytes,multipartType,maxUpload,type Upload} from './managedForm.js';
 import {managedSessions} from './managedSession.js';
 import {request, type IncomingMessage} from 'node:http';
 import {addAbortListener} from 'node:events';
@@ -9,7 +10,7 @@ type Binding={
  project:string; owner:string; epoch:string; revision:string; container:string; host:string;
  runtime:string; mode:string; status:string; eligible:boolean;
 };
-type Read={form?:()=>Promise<Buffer>;session?:string;host:string;method:string;path:string;signal:AbortSignal};
+type Read={form?:()=>Promise<Buffer|Upload>;session?:string;host:string;method:string;path:string;signal:AbortSignal};
 type Sink=(response:IncomingMessage,chunk:Buffer)=>Promise<void>;
 type Client=ReturnType<typeof runtimeActivityClient>;
 type Dependencies={
@@ -79,7 +80,10 @@ export function managedHttpReader({acquire,resolve,connect}:Dependencies){
    // Bind the owner before accepting form data. No PHP lease during upload.
    const form=await collect?.();
    if(collect){
-    if(!Buffer.isBuffer(form)||form.length>maxFormBytes)unavailable();
+    if(!form)unavailable();
+    if(Buffer.isBuffer(form)){
+     if(form.length>maxFormBytes)unavailable();
+    }else if(!multipartType.test(form.type)||!Number.isSafeInteger(form.length)||form.length<1||form.length>maxUpload)unavailable();
     await check();
    }
    const lease=await acquire({project:binding.project,owner:binding.owner,kind:'http'});
@@ -100,12 +104,15 @@ export function managedHttpReader({acquire,resolve,connect}:Dependencies){
     const cookie=sessions.upstream(binding,session);
     const response=await new Promise<IncomingMessage>((accept,reject)=>{
      const req=request({method,path,host,headers:{Host:host,Connection:'close',...(cookie?{Cookie:cookie}:{}),
-       ...(form?{'Content-Type':formType,'Content-Length':form.length,Origin:'https://'+host}:{})},
+       ...(form?{'Content-Type':Buffer.isBuffer(form)?formType:form.type,'Content-Length':form.length,Origin:'https://'+host}:{})},
       createConnection:()=>upstream,signal:deadline,maxHeaderSize:16384},accept);
      req.on('error',()=>reject(Error('PHP_RESPONSE_UNCONFIRMED')));
      req.on('upgrade',(_r,s)=>{s.destroy();reject(Error('PHP_RESPONSE_UNCONFIRMED'));});
      dispatched=true;
-     req.end(form);
+     if(form&&!Buffer.isBuffer(form)){
+      const source=form.file.createReadStream({start:0,end:form.length-1,autoClose:false});
+      void pipeline(source,req,{signal:deadline}).catch(()=>reject(Error('PHP_RESPONSE_UNCONFIRMED')));
+     }else req.end(form);
     });
     let failed=false;
     if(!delivery.aborted){

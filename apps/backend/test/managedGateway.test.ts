@@ -184,3 +184,48 @@ test('redirects are confined to the same HTTPS project and never followed upstre
  assert.equal(requests,invalid.length+3);
  assert.equal(finished,requests);
 });
+
+test('multipart uses an unlinked file, bounds body size and releases both slots',{timeout:8000},async t=>{
+ const {mkdtemp,readdir,rmdir}=await import('node:fs/promises');
+ const directory=await mkdtemp('/tmp/zh-multipart-');
+ t.after(()=>rmdir(directory));
+ const host='a.example.test';
+ const type='multipart/form-data; boundary=ZSTI1234';
+ const body=Buffer.concat([Buffer.from('--ZSTI1234\r\nContent-Disposition: form-data; name="file"; filename="file.txt"\r\n\r\n'),
+  Buffer.alloc(256*1024,65),Buffer.from('\r\n--ZSTI1234--\r\n')]);
+ let active=0,release!:()=>void,ready!:()=>void;
+ const wait=new Promise<void>(r=>{release=r;});
+ const full=new Promise<void>(r=>{ready=r;});
+ const php=await listen(t,async(req,res)=>{
+  assert.equal(req.headers['content-type'],type);
+  const chunks=[];
+  for await(const chunk of req)chunks.push(chunk);
+  assert.ok(Buffer.concat(chunks).equals(body));
+  if(++active===2)ready();
+  await wait;
+  res.end('ok');
+ });
+ const port=await listen(t,managedGateway(managedHttpReader({
+  resolve:async name=>({host:name,owner:'o',project:'p',epoch:'e',revision:'r',
+   container:'a'.repeat(64),runtime:'php',mode:'docker',status:'running',eligible:true}),
+  acquire:async()=>({async confirmFinished(){}}),
+  connect:async()=>{const s=createConnection(php,'127.0.0.1');await once(s,'connect');return s;},
+ }),true,directory));
+ const submit=(length=body.length,contentType=type)=>new Promise<number|undefined>((resolve,reject)=>{
+  const req=request({host:'127.0.0.1',port,path:'/submit',method:'POST',agent:false,headers:{
+   Host:host,Origin:'https://'+host,'Content-Type':contentType,'Content-Length':length,
+  }},res=>{res.resume();res.on('end',()=>resolve(res.statusCode));});
+  req.on('error',reject);req.end(body);
+ });
+ assert.equal(await submit(20*1024*1024+1),413);
+ assert.equal(await submit(body.length,'multipart/form-data; boundary='),415);
+ const pair=Promise.all([submit(),submit()]);
+ try{
+  await full;
+  assert.deepEqual(await readdir(directory),[]);
+  assert.equal(await submit(),503);
+ }finally{release();}
+ assert.deepEqual(await pair,[200,200]);
+ assert.equal(await submit(),200);
+ assert.equal(active,3);
+});

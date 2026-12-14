@@ -1,4 +1,4 @@
-import {collectForm,validateForm} from './managedForm.js';
+import {collectForm,validateForm,multipartType,spoolForm,UploadBusy,type Upload} from './managedForm.js';
 import {browserSession} from './managedSession.js';
 import {once} from 'node:events';
 import type {RequestListener} from 'node:http';
@@ -54,8 +54,9 @@ function redirect(code:number,post:boolean,host:string,path:string,locations?:st
 
 // Private adapter for PHP reads. Never register on the panel host.
 // The server creating this listener must enforce its own connection limits.
-export function managedGateway(read:ReturnType<typeof managedHttpReader>,allowForms=false):RequestListener{
+export function managedGateway(read:ReturnType<typeof managedHttpReader>,allowForms=false,uploadDir?:string):RequestListener{
  const enter=admission();
+ let uploads=0;
  return async (req,res)=>{
   const client=new AbortController();
   res.once('close',()=>client.abort());
@@ -81,18 +82,28 @@ export function managedGateway(read:ReturnType<typeof managedHttpReader>,allowFo
    res.shouldKeepAlive=false;
    return error(400,'Nieprawidłowe żądanie.');
   }
+  const multipart=post&&!!uploadDir&&multipartType.test(req.headers['content-type']??'');
   if(post){
-   const refusal=validateForm(req);
+   const refusal=validateForm(req,multipart);
    if(refusal){
     res.shouldKeepAlive=false;
     return error(refusal,'Nie można przyjąć formularza. Sprawdź adres i rozmiar danych.');
    }
   }
+  let upload:Upload|undefined;
+  let reserved=false;
   let leave:(()=>void)|undefined;
   try{
    leave=await enter(req.headers.host??'',client.signal);
    client.signal.throwIfAborted();
-   const form=post?()=>collectForm(req,client.signal):undefined;
+   const form=post?async()=>{
+    if(!multipart)return collectForm(req,client.signal);
+    if(uploads>=2)throw new UploadBusy();
+    uploads++;
+    reserved=true;
+    upload=await spoolForm(req,client.signal,uploadDir!);
+    return upload;
+   }:undefined;
    const status=await read({form,session:browserSession(req.headers.cookie),host:req.headers.host??'',method:req.method??'',path:req.url??'',signal:client.signal},
     async(_,chunk)=>{
      if(!res.write(chunk))await once(res,'drain',{signal:client.signal});
@@ -113,10 +124,16 @@ export function managedGateway(read:ReturnType<typeof managedHttpReader>,allowFo
   }catch(e){
    if(client.signal.aborted)return;
    if(!req.complete)res.shouldKeepAlive=false;
-   if(e instanceof PhpBusy)return error(503,'Serwer jest zajęty. Spróbuj ponownie za chwilę.');
+   if(e instanceof PhpBusy||e instanceof UploadBusy)return error(503,'Serwer jest zajęty. Spróbuj ponownie za chwilę.');
    if(e instanceof Error&&e.message==='PHP_ROUTE_UNAVAILABLE')return error(404,'Projekt jest niedostępny.');
    if(e instanceof Error&&e.message==='RUNTIME_ACTIVITY_UNAVAILABLE')return error(503,'Środowisko PHP jest chwilowo niedostępne.');
    error(502,'Nie udało się pobrać odpowiedzi projektu.');
-  }finally{leave?.();}
+  }finally{
+   try{await upload?.file.close();}
+   finally{
+    if(reserved)uploads--;
+    leave?.();
+   }
+  }
  };
 }
