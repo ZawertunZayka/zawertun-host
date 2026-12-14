@@ -7,7 +7,9 @@
 - [x] Root-only trwały journal intent, abrupt exit/reopen/partial-temp refusal; CI48989261712.
 - [x] Backup capture ponownie sprawdza fence pod writer lock; odtworzona regresja naprawiona.
 - [x] Fenced publikacja obrazu/manifestu i resume po rename; real ext4 CI48990428728, bez aktywacji konsumentów.
-- [ ] Rollback publikacji, DB/config coherence, pełny recovery/finalizer, potem operacyjna migracja kont z weryfikacją.
+- [x] Filesystem-only rollback z realnym reverse crash/resume i PostgreSQL CAS apply/rollback; CI48991922139 (20/20).
+- [x] Pure plan konfiguracji 512/163840 MiB, bez zapisu sekretów lub aktywacji usług.
+- [ ] Unallocated reservations, DB/config coherence, protected config publication, pełny recovery/finalizer i operacyjna migracja.
 - [ ] Pełny systemd/SELinux/AppArmor odbiór reader i niezależny backing-image audit przed produkcyjnym przełączeniem.
 - [ ] Runtime single-writer handoff, rzeczywiste leases HTTP/SFTP/terminal/background i recovery.
 - [ ] Pełny stos 200 static + 100 PHP, testy HDD/60min/soak oraz odtworzenie i offsite backup.

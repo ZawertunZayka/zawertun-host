@@ -1,4 +1,4 @@
-## Filesystem rollback and database phase — pending acceptance
+## Filesystem rollback and database phase — CI acceptance
 
 `Publication.rollback()` records rolling_back intent before reverse mutations.
 It retains the candidate, restores the old image with no-overwrite rename and
@@ -10,7 +10,9 @@ partially written artifacts are not deleted/repaired automatically.
 
 The hosted fixture now abruptly exits after each reverse image rename and old
 manifest replacement, resumes from fresh processes and verifies both real ext4
-copies. Local34quota tests pass; real results pending CI. This rollback changes
+copies. CI 48991922139 at eb940e7 passed all 20 jobs, including the real
+reverse crash/resume lab and PostgreSQL reconciliation fixture. Local 34 quota
+tests also pass. This rollback changes
 no PostgreSQL rows or application/root policy settings and starts no services.
 
 `apps/backend/src/accountQuotaReconcile.ts` is an offline pure SQL library. It
@@ -58,8 +60,8 @@ journal, covering process exit between a rename and its fsync. Published intent
 is accepted only with the complete expected inventory; a repeated call verifies
 and leaves the fence in place.
 
-There is no resize, rollback, deletion, finalizer, service startup or DB/config
-migration here. Database quota rows and explicit installation policy still need
+There is no resize, deletion, finalizer, service startup or DB/config
+migration here. Filesystem-only rollback is described above. Database quota rows and explicit installation policy still need
 coordinated maintenance and recovery before consumers can restart. There is no
 public endpoint/production CLI and no automatic use by the installed broker.
 The original image/manifest are always retained; no space is freed automatically.
@@ -326,3 +328,25 @@ jako archiwum pojedynczego projektu. Parser odrzuca mixed legacy/account,
 linki/traversal, pending states, drift właściciela/quota i niezgodne SHA-256.
 `restore-migration.sh` jest operacją wyłącznie na pustym celu; odtwarza świeży
 broker i weryfikuje bind mounts przed uruchomieniem runtime.
+
+## Configuration planning — 14 December 2026
+
+`quota_config_plan.plan_quota_config(old_env, old_root_policy)` is a pure
+byte-preserving environment planner. It changes only account quota to 512 MiB
+and platform budget to 163840 MiB; non-target environment bytes stay intact.
+It renders the bounded nonsecret root policy separately. Secret-bearing raw
+bytes are excluded from repr and errors, but the returned object must still be
+protected as a secret. No file is written and no process configuration changes.
+
+Both sources must explicitly select account mode and the same old account
+quota. Effective project/reserve settings must agree. Legacy omitted reserve
+means 5120 MiB; provenance records which source omitted it. If both old platform
+limits are absent, the old running budget remains unknown. A single explicit
+platform limit is refused instead of guessing the other process's historical
+default. Ambiguous multiline syntax, duplicate policy keys and unsupported
+control characters are refused before transformation.
+
+This planner is not migration admission: a global quota switch while any
+allocated pool or approved reservation remains at 1200 MiB is unsafe. Complete
+root inventory, PostgreSQL CAS plans, protected configuration publication and
+verified operational rollback are required before consumers can resume.
