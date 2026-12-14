@@ -97,7 +97,8 @@ class Trial(unittest.TestCase):
         def inventory(second, uid):
             listing = (b'/2/040755/0/0/.//\n/2/040755/0/0/..//\n'
                        b'/12/100644/1/1/a/1/\n/%d/100644/%d/1/b/1/' % (second, uid))
-            with patch.object(trial, 'inspect_inode', side_effect=[listing, b'hash', b'hash']):
+            with (patch.object(trial, 'inspect_inode', side_effect=[listing, b'hash', b'hash']),
+                  patch.object(trial, 'inode_times', return_value=dict.fromkeys([2, 12, 13], b'time'))):
                 return trial.fingerprint(self.root / 'copy.img')
 
         entries, links = inventory(12, 1)
@@ -164,3 +165,19 @@ class Trial(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'source image digest mismatch'):
                     trial.trial_image(io.BytesIO(b'x'*1024), 1024, self.root, candidate=out, source_sha256='0'*64)
             self.assertEqual(os.fstat(out.fileno()).st_size, 0)
+
+    @unittest.skipUnless(shutil.which('mkfs.ext4') and shutil.which('debugfs'), 'ext4 tools required')
+    def test_metadata_batches_timestamp_and_inline_attribute(self):
+        image = self.root / 'metadata.img'
+        files = self.root / 'tree'
+        files.mkdir()
+        for i in range(70):
+            (files / str(i)).touch()
+        subprocess.run(['mkfs.ext4', '-q', '-F', '-d', files, image, '32M'], check=True)
+        before = trial.fingerprint(image)
+        subprocess.run(['debugfs', '-w', '-R', 'set_inode_field /69 mtime 12345', image], check=True)
+        after = trial.fingerprint(image)
+        self.assertNotEqual(before[0][(b'69',)], after[0][(b'69',)])
+        subprocess.run(['debugfs', '-w', '-R', 'ea_set /69 user.test value', image], check=True)
+        with self.assertRaisesRegex(ValueError, 'extended attributes'):
+            trial.fingerprint(image)

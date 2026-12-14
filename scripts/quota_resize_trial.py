@@ -79,10 +79,39 @@ def inspect_inode(image, command, inode, size=None):
                 proc.kill()
 
 
+def inode_times(image, numbers):
+    """Read ext4 mtime including extra timestamp bits. Refuse unverified ACLs/xattrs."""
+    ordered = sorted(numbers)
+    result = {}
+    for start in range(0, len(ordered), 64):
+        batch = ordered[start:start + 64]
+        commands = b''.join(b'stat <%d>\n' % n for n in batch)
+        with tempfile.TemporaryFile(dir=image.parent) as output:
+            proc = subprocess.run(['/usr/sbin/debugfs', '-f', '-', image], input=commands,
+                                  stdout=output, stderr=subprocess.PIPE, timeout=15,
+                                  env={'PATH': '/usr/sbin:/usr/bin', 'LC_ALL': 'C'})
+            if (proc.returncode or output.tell() > 1024 * 1024 or
+                    not re.fullmatch(rb'debugfs [^\n]{1,128}\n', proc.stderr)):
+                raise ValueError('filesystem metadata reader failed')
+            output.seek(0)
+            prefix, *records = output.read().split(b'debugfs: ')
+        if prefix or len(records) != len(batch):
+            raise ValueError('incomplete inode metadata')
+        for inode, record in zip(batch, records):
+            stamp = re.findall(rb'^ *mtime: (0x[0-9a-f]{8}(?::[0-9a-f]{8})?) -- ', record, re.M)
+            if (not record.startswith(b'stat <%d>\nInode: %d ' % (inode, inode))
+                    or len(stamp) != 1 or b'\nFile ACL: 0\n' not in record
+                    or b'Extended attributes:' in record):
+                raise ValueError('unsupported inode metadata or extended attributes')
+            result[inode] = stamp[0]
+    return result
+
+
 def fingerprint(image):
     """Compare paths, modes, numeric ownership, data and hardlink groups."""
     pending = [((), 2, 2)]
     entries, links, directories = {}, {}, {2}
+    numbers = {(): 2}
     total = 0
     while pending:
         parent, current, previous = pending.pop()
@@ -99,13 +128,16 @@ def fingerprint(image):
             if name in (b'.', b'..'):
                 if name in dots:
                     raise ValueError('duplicate directory reference')
+                if not parent and name == b".":
+                    entries[()] = (mode, uid, gid)
                 dots[name] = inode
                 continue
             path = parent + (name,)
-            if inode < 11 or len(path) > 64 or len(entries) >= 4096 or path in entries:
+            if inode < 11 or len(path) > 64 or len(entries) > 4096 or path in entries:
                 raise ValueError('directory inventory limit or conflict')
             if parent == (b'lost+found',):
                 raise ValueError('nonempty recovery directory')
+            numbers[path] = inode
             metadata = (mode, uid, gid)
             if mode.startswith(b'04') and not size:
                 if inode in directories or inode in links:
@@ -127,7 +159,8 @@ def fingerprint(image):
         if dots != {b'.': current, b'..': previous}:
             raise ValueError('invalid directory references')
     groups = frozenset(frozenset(paths) for paths, _ in links.values())
-    return entries, groups
+    times = inode_times(image, directories | links.keys())
+    return {path: (value, times[numbers[path]]) for path, value in entries.items()}, groups
 
 
 def round_trip(active, candidate, original_digest, target_inventory):
@@ -221,16 +254,16 @@ def trial_image(source, size, directory, *, candidate=None, source_sha256=None):
         after, new_links = fingerprint(image)
         target_inventory = after.copy(), new_links
         if created and (b'lost+found',) not in before:
-            if after.pop((b'lost+found',), None) != (b'040700', b'0', b'0'):
+            if after.pop((b'lost+found',), (None,))[0] != (b'040700', b'0', b'0'):
                 raise ValueError('unexpected recovery directory')
         if before != after or links != new_links:
-            raise ValueError('content or ownership changed during rehearsal')
+            raise ValueError('content or metadata changed during rehearsal')
         round_trip(active, image, original.digest(), target_inventory)
         if candidate is not None:
             return dict(source_sha256=original.hexdigest(), candidate_sha256=write_candidate(image, candidate),
-                        entries_verified=len(before), source_mib=size // MIB, target_mib=TARGET // MIB,
+                        entries_verified=len(before) - 1, source_mib=size // MIB, target_mib=TARGET // MIB,
                         image_rollback_verified=True, lost_found_created=created)
-        return {'image_rollback_verified': True, 'entries_verified': len(before), 'source_mib': size // MIB, 'trial_mib': TARGET // MIB, 'clean': True, 'lost_found_created': created}
+        return {'image_rollback_verified': True, 'entries_verified': len(before) - 1, 'source_mib': size // MIB, 'trial_mib': TARGET // MIB, 'clean': True, 'lost_found_created': created}
 
 
 def rehearse(stream, expected, directory, *, candidate=None):
