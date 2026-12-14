@@ -1,3 +1,11 @@
+## 2026-12-14 — Resumable offline quota closure
+
+The root-only quota_close.py command checks a saved journal, validates evidence
+and completes retention and closure in a single locked pass per commit.
+Status recognizes a lost acknowledgement without moving files again.
+The operator still isolates writers and supplies fresh SQL evidence. No
+service startup or live quota change is part of this command.
+
 ## 2026-12-14 — Offline quota finalization
 
 The SQL verifier now requires previously committed operations and checks the

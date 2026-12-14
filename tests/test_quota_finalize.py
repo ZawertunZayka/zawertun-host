@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'scripts'))
+import quota_close
 import account_quota_publication as publication
 from account_quota_journal import PENDING
 from quota_config_plan import plan_with_verified_budget
@@ -98,3 +99,64 @@ class FinalizationTest(ActivationFixture, unittest.TestCase):
         self.assertEqual(archive.read_bytes(), original)
         self.assertFalse(self.marker.exists())
         self.assertEqual(self.image.read_bytes(), b'o' * 1200)
+
+    def prepare_close(self, direction='apply'):
+        data = {
+            'journal-' + direction + '.json': self.marker.read_bytes(),
+            'root-inventory.json': self.args[-2],
+            'db-summary.json': self.args[-1],
+            'sql-' + direction + '.sha256': self.check(direction).encode() + b'\n',
+        }
+        for name, raw in data.items():
+            path = self.snapshots / name
+            path.write_bytes(raw)
+            path.chmod(0o600)
+        tool = patch.object(quota_close, 'BASE', self.base)
+        tool.start()
+        self.addCleanup(tool.stop)
+        return self.batch, direction, self.snapshots, self.digest
+
+    def test_check_is_nonmutating_and_lost_commit_can_be_replayed(self):
+        args = self.prepare_close()
+        vault = self.base / ('.quota-retained-' + self.batch)
+        self.assertEqual(quota_close.run('status', *args), 'pending')
+        self.assertEqual(quota_close.run('check', *args), 'checked_fenced')
+        self.assertFalse(vault.exists())
+        move = publication.rename_noreplace
+
+        def interrupted(*values, **kwargs):
+            move(*values, **kwargs)
+            raise InterruptedError()
+
+        for expected in ('pending', 'pending', 'archived'):
+            with patch.object(publication, 'rename_noreplace', side_effect=interrupted):
+                with self.assertRaises(InterruptedError):
+                    quota_close.run('commit', *args)
+            self.assertEqual(quota_close.run('status', *args), expected)
+        with patch.object(quota_close, 'close_batch') as close:
+            self.assertEqual(quota_close.run('commit', *args), 'archived')
+            close.assert_not_called()
+        self.assertEqual(len(list(vault.iterdir())), 2)
+
+    def test_close_rejects_bad_evidence_without_moving_first_file(self):
+        args = self.prepare_close()
+        for name in ('sql-apply.sha256', 'db-summary.json', 'journal-apply.json', 'root-inventory.json'):
+            path = self.snapshots / name
+            old = path.read_bytes()
+            path.write_bytes(old + b' ')
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                quota_close.run('commit', *args)
+            path.write_bytes(old)
+        self.assertFalse((self.base / ('.quota-retained-' + self.batch)).exists())
+        self.assertTrue(self.marker.exists())
+
+    def test_rollback_close_and_conflicting_journal(self):
+        self.activate(rollback=True)
+        with publication.Publication(self.base, batch=(self.batch, self.owner)) as publisher:
+            publisher.rollback()
+        args = self.prepare_close('rollback')
+        self.assertEqual(quota_close.run('commit', *args), 'archived')
+        self.marker.write_bytes((self.snapshots / 'journal-rollback.json').read_bytes())
+        with self.assertRaises(ValueError):
+            quota_close.run('status', *args)
+        self.assertTrue(self.marker.is_file())

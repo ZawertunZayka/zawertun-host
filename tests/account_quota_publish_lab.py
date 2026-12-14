@@ -360,6 +360,7 @@ if json.loads(root)['owners'] != [{'owner':expected['owner'],'manifest':expected
 saved=home/'private'/'root-inventory.json'
 if not saved.exists():
  with saved.open('xb') as stream:
+  os.fchmod(stream.fileno(),0o600)
   stream.write(root)
   stream.flush()
   os.fsync(stream.fileno())
@@ -435,30 +436,43 @@ def exercise_release(home, batch, digest_value, db, environment, proof, directio
     require_lab()
     child = """import os,sys,pathlib,json
 import quota_config_activation as activation
-import quota_finalize,quota_retention
+import quota_close,quota_finalize
 home=pathlib.Path(sys.argv[1])
 activation.ENV_PATH=home/'.env'
 activation.POLICY_PATH=home/'policy'
-db,proof=json.load(sys.stdin)
-root=(home/'private'/'root-inventory.json').read_bytes()
-args=(home/'data',os.environ['LAB_BATCH'],home/'private',sys.argv[2],root,db.encode())
-if sys.argv[3]=='rollback' and sys.argv[4]=='before':
- quota_retention.relocate(*args,rolled_back=True)
+quota_close.BASE=home/'data'
+step=sys.argv[4]
 rename=quota_finalize.publication.rename_noreplace
 def interrupt(*args,**kwargs):
- if sys.argv[4]=='before':os._exit(23)
+ if args[1]!=quota_finalize.PENDING:
+  return rename(*args,**kwargs)
+ if step=='before':os._exit(23)
  rename(*args,**kwargs)
  os._exit(24)
 quota_finalize.publication.rename_noreplace=interrupt
-quota_finalize.finalize(*args,direction=sys.argv[3],sql_check=proof)
+args=(os.environ['LAB_BATCH'],sys.argv[3],home/'private',sys.argv[2])
+if step=='lost':
+ if quota_close.run('status',*args)!='archived' or quota_close.run('commit',*args)!='archived':
+  raise RuntimeError('Lost acknowledgement was not recognized')
+else:
+ if quota_close.run('status',*args)!='pending':
+  raise RuntimeError('Pending transaction not recognized')
+ quota_close.run('commit',*args)
 """
     base = home / 'data'
     marker = base / '.account-migration.pending'
     original = marker.read_bytes()
+    for name, content in (('journal-' + direction + '.json', original),
+                          ('db-summary.json', db.encode()), ('sql-' + direction + '.sha256', proof.encode())):
+        with (home / 'private' / name).open('xb') as output:
+            os.fchmod(output.fileno(), 0o600)
+            output.write(content)
+            output.flush()
+            os.fsync(output.fileno())
     archived = base / ('.quota-closed-' + batch[0] + '-' + direction)
-    for step, expected in [('before', 23), ('after', 24)]:
+    for step, expected in [('before', 23), ('after', 24), ('lost', 0)]:
         result = subprocess.run([sys.executable, '-c', child, str(home), digest_value, direction, step],
-                                env=environment, input=json.dumps([db, proof]).encode(), timeout=120)
+                                env=environment, stdin=subprocess.DEVNULL, timeout=120)
         if result.returncode != expected:
             raise RuntimeError('Quota finalization did not reach expected interruption')
         if step == 'before':
@@ -469,4 +483,4 @@ quota_finalize.finalize(*args,direction=sys.argv[3],sql_check=proof)
     quota = 512 if direction == 'apply' else 1200
     engine = SharedAccountStorage(base, max_quota_mib=quota)
     verify_boot(engine, batch[1], records, environment, quota)
-    print(f'quota_close_direction={direction} before_rename_fenced=true after_rename_checked=true boot_after_release=true')
+    print(f'quota_close_direction={direction} before_rename_fenced=true after_rename_checked=true lost_commit_replayed=true boot_after_release=true')

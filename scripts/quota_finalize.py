@@ -9,11 +9,12 @@ import os
 from pathlib import Path
 
 import account_quota_publication as publication
-from account_quota_journal import PENDING
+from account_quota_journal import PENDING, BatchJournal
 from quota_config_activation import _seal
 from quota_config_plan import _POLICY
 from quota_cutover_plan import load
-from quota_retention import _checked
+from quota_retention import _checked, _move
+from quota_config_snapshot import _read
 
 
 def _check_boot_paths(base):
@@ -31,13 +32,27 @@ def _check_boot_paths(base):
 
 def finalize(base, batch_id, snapshots, digest, root_json, db_json, *, direction, sql_check):
     """Atomically archive the pending journal. No service starts or file deletion."""
+    return _finish(base, batch_id, snapshots, digest, root_json, db_json, direction, sql_check, None, False)
+
+
+def close_batch(base, batch_id, snapshots, digest, root_json, db_json, *, direction, sql_check,
+                journal_sha256, dry_run=True):
+    """Validate first, then optionally finish retention and release under one lock."""
+    if type(dry_run) is not bool or not isinstance(journal_sha256, str) or len(journal_sha256) != 64:
+        raise ValueError('Explicit journal digest and boolean dry run required')
+    return _finish(base, batch_id, snapshots, digest, root_json, db_json, direction, sql_check,
+                   journal_sha256, dry_run)
+
+
+def _finish(base, batch_id, snapshots, digest, root_json, db_json, direction, sql_check,
+            journal_sha256, dry_run):
     if direction not in ('apply', 'rollback'):
         raise ValueError('Explicit final direction required')
     reverse = direction == 'rollback'
     with _checked(base, batch_id, snapshots, digest, root_json, db_json,
                   restore=False, rolled_back=reverse) as checked:
         pub, vault, sequence, parked, plan = checked
-        if vault is None or len(parked) != len(sequence):
+        if journal_sha256 is None and (vault is None or len(parked) != len(sequence)):
             raise ValueError('Retention is incomplete')
         expected = hashlib.sha256('\n'.join((
             'quota-verified-v1', batch_id, direction, plan.old_env_sha256,
@@ -61,11 +76,22 @@ def finalize(base, batch_id, snapshots, digest, root_json, db_json, *, direction
             pass
         else:
             raise ValueError('Opposite direction already completed')
-        for fd in (vault, pub.images, pub.meta):
+        archive = '.quota-closed-' + batch_id + '-' + direction
+        if journal_sha256 is not None:
+            if archive in os.listdir(parent):
+                raise FileExistsError('Archive already exists')
+            raw = _read(parent, PENDING, BatchJournal.LIMIT)
+            if hashlib.sha256(raw).hexdigest() != journal_sha256:
+                raise ValueError('Unexpected quota journal')
+            if dry_run:
+                return 'checked_fenced'
+            _move(checked, batch_id, False)
+            if _read(parent, PENDING, BatchJournal.LIMIT) != raw:
+                raise ValueError('Journal changed during retention')
+        if vault is not None:
+            os.fsync(vault)
+        for fd in (pub.images, pub.meta):
             os.fsync(fd)
         _seal(parent, PENDING)
-        # One same-directory rename is the release point. No other state
-        # needs to be written afterwards, even if the caller loses its reply.
-        archive = '.quota-closed-' + batch_id + '-' + direction
         publication.rename_noreplace(parent, PENDING, archive)
         return archive

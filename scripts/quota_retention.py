@@ -74,7 +74,16 @@ def _checked(base, batch_id, snapshots, digest, root_json, db_json, *, restore, 
 def relocate(base, batch_id, snapshots, digest, root_json, db_json, *, restore=False, rolled_back=False):
     """Retry with the saved activation bytes. Restore before reversing configuration."""
     with _checked(base, batch_id, snapshots, digest, root_json, db_json,
-                  restore=restore, rolled_back=rolled_back) as checked, contextlib.ExitStack() as stack:
+                  restore=restore, rolled_back=rolled_back) as checked:
+        _move(checked, batch_id, restore)
+        if rolled_back:
+            return 'candidates_returned_fenced' if restore else 'candidates_retained_fenced'
+        return 'originals_returned_fenced' if restore else 'originals_retained_fenced'
+
+
+def _move(checked, batch_id, restore):
+    """Reuse the verified inventory without a second full HDD scan."""
+    with contextlib.ExitStack() as stack:
         pub, vault, sequence, parked, _ = checked
         parent = pub.journal.fd
         directory = '.quota-retained-' + batch_id
@@ -92,6 +101,4 @@ def relocate(base, batch_id, snapshots, digest, root_json, db_json, *, restore=F
         expected = set() if restore else {name for _, name in sequence}
         if set(os.listdir(vault)) != expected:
             raise ValueError('Incomplete retained inventory')
-        if rolled_back:
-            return 'candidates_returned_fenced' if restore else 'candidates_retained_fenced'
-        return 'originals_returned_fenced' if restore else 'originals_retained_fenced'
+        os.fsync(vault)

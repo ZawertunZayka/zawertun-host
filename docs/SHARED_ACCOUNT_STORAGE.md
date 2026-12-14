@@ -472,8 +472,34 @@ katalogu operatora. Jest to suma kontrolna powiązana z transakcją. Nie jest
 podpisem ani gwarancją aktualności stanu SQL. Źródłem musi być zaufany proces
 w tej samej sesji serwisowej. Jeśli wznowiono zapisy, powtórz kontrolę.
 
-Po zatrzymaniu PostgreSQL, zakończeniu przenoszenia plików i sprawdzeniu
-niezależnej kopii użyj biblioteki
+Po sprawdzeniu niezależnej kopii i zatrzymaniu wszystkich usług, w tym
+PostgreSQL i Docker, można połączyć retencję i zamknięcie w jednym przebiegu.
+W katalogu operatora (root, 0700) obok migawki `quota-<batch>` zachowaj
+pliki root 0600. Zapisz je trwale wraz z katalogiem (fsync).
+
+- `root-inventory.json` zawiera dokładne bajty wyniku collect_root.
+- `db-summary.json` zawiera dokładne bajty originalDbJson.
+- `journal-<direction>.json` jest kopią końcowego .account-migration.pending.
+- `sql-<direction>.sha256` zawiera świeży wynik verifyQuotaBatch.
+
+Ustaw direction na apply albo rollback zgodnie z zakończonym etapem.
+Użyj wcześniej sprawdzonej sumy migawki. Polecenia dotyczą wyłącznie
+`/opt/zawertun-host/data`. Uruchom je z zaufanego katalogu instalacji.
+
+```sh
+sudo python3 -B scripts/quota_close.py check "$batch" "$direction" "$evidence" --snapshot-sha256 "$digest"
+# Dopiero po wyniku checked_fenced i potwierdzeniu izolacji
+sudo python3 -B scripts/quota_close.py commit "$batch" "$direction" "$evidence" --snapshot-sha256 "$digest"
+# Po utracie odpowiedzi
+sudo python3 -B scripts/quota_close.py status "$batch" "$direction" "$evidence"
+```
+
+Check pozostawia blokadę migracji. Commit ponownie sprawdza dane, kończy
+przenoszenie pozostałych kopii i archiwizuje dziennik pod wspólną blokadą.
+Status porównuje jedynie dziennik. Wynik archived oznacza zakończenie
+operacji w dzienniku. Stan usług i aktualność SQL sprawdź osobno.
+Po wyniku pending ponów weryfikację przed wznowieniem commit.
+Jeśli retencję ukończono osobno, można też użyć biblioteki
 `quota_finalize.finalize(base, batch_id, snapshots, digest, root_json, db_json, direction=direction, sql_check=result)`.
 Wymaga jawnego poprzedniego budżetu, wyłączonych usług, pustych punktów
 montowania i kompletnej retencji. Funkcja ponownie sprawdza obrazy, manifesty
