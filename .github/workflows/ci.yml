@@ -26,12 +26,17 @@ jobs:
         env:
           ZAWERTUN_DISPOSABLE_DOCKER_TESTS: '1'
         run: bash scripts/test-native-sftp.sh
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/site-load-wave.test.mjs
+      - run: npm ci --ignore-scripts --prefix apps/backend
       - name: Shared account disk pool and kernel quota isolation
         run: |
           sudo env GITHUB_ACTIONS="$GITHUB_ACTIONS" CI="$CI" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" ZAWERTUN_DISPOSABLE_SHARED_STORAGE_TEST=1 python3 tests/shared_account_pool.py
           python3 tests/shared_account_migration_unit.py
           sudo env GITHUB_ACTIONS="$GITHUB_ACTIONS" CI="$CI" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" ZAWERTUN_DISPOSABLE_SHARED_STORAGE_TEST=1 python3 tests/shared_account_migration_lab.py
-          sudo env GITHUB_ACTIONS="$GITHUB_ACTIONS" CI="$CI" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" ZAWERTUN_DISPOSABLE_SHARED_STORAGE_TEST=1 python3 tests/account_pool_shrink_lab.py
+          sudo env GITHUB_ACTIONS="$GITHUB_ACTIONS" CI="$CI" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" ZAWERTUN_DISPOSABLE_SHARED_STORAGE_TEST=1 LAB_NODE="$(command -v node)" LAB_PG_BIN="$(pg_config --bindir)" python3 tests/account_pool_shrink_lab.py
           sudo env GITHUB_ACTIONS="$GITHUB_ACTIONS" CI="$CI" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" ZAWERTUN_DISPOSABLE_SHARED_STORAGE_TEST=1 python3 tests/shared_backup_roundtrip.py
           cargo +1.99.1 build --locked --manifest-path rust/Cargo.toml -p zawertun-static-service --bin zawertun-static-service
           sudo env GITHUB_ACTIONS="$GITHUB_ACTIONS" CI="$CI" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" ZAWERTUN_DISPOSABLE_SHARED_STORAGE_TEST=1 ZAWERTUN_RUST_STATIC_TEST_BIN="$GITHUB_WORKSPACE/rust/target/debug/zawertun-static-service" python3 tests/rust_shared_static_lab.py

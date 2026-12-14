@@ -4,6 +4,8 @@ import json
 import os
 import pathlib
 import stat
+import tempfile
+import pwd
 import subprocess
 import sys
 import uuid
@@ -48,7 +50,7 @@ def run_publication_trial(root, source, staged, records):
     metadata = meta / (owner + '.json')
     original_manifest = {'owner': owner, 'generation': old_generation, 'quota_mib': 1200, 'state': 'ready',
                          'projects': {name: {'uid': value['attributes'][0], 'state': 'ready'} for name, value in records.items()}}
-    old_raw = json.dumps(original_manifest).encode()
+    old_raw = json.dumps(original_manifest, separators=(',', ':')).encode()
     with metadata.open('xb') as stream:
         os.fchmod(stream.fileno(), 0o600)
         stream.write(old_raw)
@@ -125,7 +127,8 @@ with publication.Publication(sys.argv[1], batch=(os.environ['LAB_BATCH'], os.env
         command('umount', str(mounted))
         assert digest(image) == expected_hash
     assert digest(source) == original_hash and digest(staged) == candidate_hash
-    run_config_trial(home, batch, intent, json.loads(metadata.read_bytes()), environment)
+    with tempfile.TemporaryDirectory(prefix='zh-quota-', dir='/tmp') as cluster:
+        run_config_trial(home, batch, intent, json.loads(metadata.read_bytes()), environment, cluster, old_raw)
     reverse_child = rename_child.replace('p.publish()', 'p.rollback()')
     for expected in ('candidate_retained', 'source_active'):
         result = subprocess.run([sys.executable, '-c', reverse_child, str(base)], env=environment,
@@ -206,8 +209,37 @@ with BatchJournal(*sys.argv[1:4]) as journal:
     print('batch_journal_records=300 batch_exit_reopen=true incomplete_batch_refused=true')
 
 
-def run_config_trial(home, batch, intent, manifest, environment):
-    """Real hosted image batch with private config files and declared SQL evidence."""
+def sql_phase(directory, phase, payload):
+    """Run PostgreSQL and Node as the unprivileged hosted runner, never as root."""
+    require_lab()
+    runner = pwd.getpwnam('runner')
+    if not runner.pw_uid:
+        raise RuntimeError('Unprivileged lab user required')
+    binary = pathlib.Path(os.environ['LAB_PG_BIN'])
+    data = directory + '/data'
+    backend = pathlib.Path(__file__).resolve().parents[1] / 'apps/backend'
+
+    def invoke(*args, **kwargs):
+        return subprocess.run(['runuser', '-u', runner.pw_name, '--', *args], cwd=backend,
+                              check=True, timeout=60, stdout=subprocess.PIPE, **kwargs).stdout
+
+    if phase == 'apply':
+        os.chown(directory, runner.pw_uid, runner.pw_gid)
+        invoke(binary / 'initdb', '-D', data, '-U', 'quota_lab', '--auth-local=trust',
+               '--auth-host=reject', '--no-locale', '--encoding=UTF8')
+    ctl = (binary / 'pg_ctl', '-D', data, '-w', '-t', '30')
+    invoke(*ctl, '-l', directory + '/pg.log', '-o',
+           f"-c listen_addresses='' -k {directory} -p 5432", 'start')
+    try:
+        return invoke('env', 'ZAWERTUN_DISPOSABLE_SHARED_STORAGE_TEST=1', os.environ['LAB_NODE'],
+                      '--import', 'tsx', 'test/quotaImageLab.ts', phase, directory,
+                      input=json.dumps(payload).encode())
+    finally:
+        invoke(*ctl, '-m', 'fast', 'stop')
+
+
+def run_config_trial(home, batch, intent, manifest, environment, cluster, old_raw):
+    """Stop the disposable database before every config and image transition."""
     require_lab()
     import quota_config_snapshot as snapshots
     from quota_config_plan import plan_quota_config
@@ -222,13 +254,9 @@ def run_config_trial(home, batch, intent, manifest, environment):
     tx, owner = batch
     digest_value = snapshots.capture(private, tx, env, policy, plan.old_env_sha256, plan.old_policy_sha256)
     root = {'format': 'quota-root-inventory-v1', 'complete': True, 'owners': [{'owner': owner, 'manifest': manifest}]}
-    row = {'owner': owner, 'kind': 'allocated', 'transaction': intent['transaction'],
-           'targetGeneration': manifest['generation'], 'sourceQuotaMb': 1200, 'targetQuotaMb': 512,
-           'sourceConfigSha256': plan.old_env_sha256, 'sourceAbsenceSha256': None,
-           'planHash': 'a'*64, 'approvedReservations': [],
-           'projects': [{'id': key, 'uid': binding['uid'], 'storageMb': 512}
-                        for key, binding in manifest['projects'].items()]}
-    db = {'format': 'quota-db-summaries-v1', 'complete': True, 'userIds': [owner], 'owners': [row]}
+    state = json.loads(sql_phase(cluster, 'apply', {
+        'intent': intent, 'raw': old_raw.decode(), 'config': plan.old_env_sha256}))
+    db = state['db']
     child = """import os,sys,pathlib,json
 import quota_config_activation as activation
 home=pathlib.Path(sys.argv[1])
@@ -241,7 +269,7 @@ def interrupt(src,dst,**kwargs):
 os.replace=interrupt
 root,db=json.load(sys.stdin)
 activation.activate(home/'data',os.environ['LAB_BATCH'],home/'private',sys.argv[2],
-                    json.dumps(root).encode(),json.dumps(db).encode(),rollback=sys.argv[3]=='reverse')
+                    json.dumps(root).encode(),db.encode(),rollback=sys.argv[3]=='reverse')
 """
     for direction, first, final in (('forward', env, (plan.new_env, plan.new_policy)),
                                      ('reverse', policy, (plan.old_env, plan.old_policy))):
@@ -252,4 +280,5 @@ activation.activate(home/'data',os.environ['LAB_BATCH'],home/'private',sys.argv[
                 raise RuntimeError('Quota config pair recovery failed')
             if not (home / 'data' / '.account-migration.pending').is_file():
                 raise RuntimeError('Missing batch fence')
-    print('config_apply_exit_resume=true config_reverse_exit_resume=true config_sql_fixture=declared')
+    sql_phase(cluster, 'rollback', state)
+    print('config_apply_exit_resume=true config_reverse_exit_resume=true config_sql_fixture=postgresql sql_restart_replay=true')

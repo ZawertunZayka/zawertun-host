@@ -1,3 +1,4 @@
+import {quotaSchema} from './quotaFixture.js';
 import {randomUUID,createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
@@ -18,10 +19,7 @@ test('offline owner quota plans use exact CAS, durable replay markers and revers
  const rejected=(promise:Promise<unknown>)=>assert.rejects(promise,/ACCOUNT_QUOTA_RECONCILE_REFUSED/);
  try{
   await admin`create schema ${admin(schema)}`;
-  await first.unsafe(`CREATE TABLE users(id uuid PRIMARY KEY,max_projects integer NOT NULL DEFAULT 5,role text NOT NULL DEFAULT 'user',disabled boolean NOT NULL DEFAULT false,banned boolean NOT NULL DEFAULT false,banned_until timestamptz,password_hash text DEFAULT 'never-export-password',email text DEFAULT 'never-export-email');
-CREATE TABLE projects(id uuid PRIMARY KEY,user_id uuid NOT NULL REFERENCES users(id),runtime_uid integer,status text NOT NULL,storage_mb integer NOT NULL,runtime text NOT NULL DEFAULT 'static',execution_mode text NOT NULL DEFAULT 'static',slug text NOT NULL DEFAULT 'unchanged-domain',sftp_port integer DEFAULT 22000);
-CREATE TABLE project_requests(id uuid PRIMARY KEY,user_id uuid NOT NULL REFERENCES users(id),type text NOT NULL DEFAULT 'static',status text NOT NULL,reserved_storage_mb integer NOT NULL,expires_at timestamptz,updated_at timestamptz NOT NULL DEFAULT '2026-01-01T00:00:00.123456Z',project_id uuid,fulfilled_project_id uuid,user_comment text NOT NULL DEFAULT 'never-export-private-comment');
-CREATE TABLE audit_logs(id uuid PRIMARY KEY,user_id uuid REFERENCES users(id),action text NOT NULL,created_at timestamptz DEFAULT now());`);
+  await first.unsafe(quotaSchema);
   await first`insert into users(id) values(${owner}),(${other})`;
   await first`insert into projects(id,user_id,runtime_uid,status,storage_mb) values(${projects[0]},${owner},23001,'running',1200),(${projects[1]},${owner},null,'stopped',1200),(${otherProject},${other},23003,'running',1200)`;
   await first`insert into project_requests(id,user_id,status,reserved_storage_mb,expires_at) values(${approved},${owner},'approved',1200,now()+interval '24 hours'),(${historical},${owner},'fulfilled',1200,null),(${pending},${owner},'pending',0,null)`;
