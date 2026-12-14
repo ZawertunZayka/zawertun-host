@@ -1,3 +1,13 @@
+## 2026-12-14 — Verified rollback budget on Ubuntu
+
+The running broker's effective 122880 MiB budget and original configuration
+were saved and read back privately. A scratch copy of the server settings
+passed source budget pinning, snapshot recovery, 512 MiB / five projects /
+163840 MiB configuration and exact rollback to the pinned pair. The server
+passed 123 quota tests and local discovery passed 225 tests. The live
+configuration is unchanged. The production pin requires offline locks
+before creating an image journal. No public traffic was stopped.
+
 ## 2026-12-14 — Server-side candidate preparation
 
 On Ubuntu 26.04, the isolated e37c3e9 worker prepared a 512 MiB candidate

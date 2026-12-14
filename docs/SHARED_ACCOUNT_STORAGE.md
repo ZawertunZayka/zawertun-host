@@ -853,3 +853,40 @@ do prób. Nie podmieniaj nim bieżącego obrazu. Przed publikacją wymagane są
 aktualne dane źródłowe, pełna weryfikacja metadanych i powiązanie kopii
 z dziennikiem pod blokadami. Skrypt nie przenosi obrazów do katalogu produkcji,
 nie zmienia limitów i nie uruchamia usług użytkowników.
+
+### Zachowanie rzeczywistego limitu starego brokera
+
+Przed etapem verified utwórz nowy UUID partii i prywatny katalog dowodów
+root 0700 poza danymi klientów, repozytorium i katalogami publicznymi.
+W działającej instalacji uruchom poniższe polecenie z zaufanego wydania.
+
+```bash
+sudo python3 -B scripts/quota_baseline.py prepare "$batch" "$evidence"
+```
+
+Zachowaj wynik baseline_sha256 niezależnie od kopii. Pliki źródłowe w
+katalogu dowodów zawierają sekrety i wymagają takiej samej ochrony jak
+konfiguracja produkcyjna. Operacja prepare zachowuje oryginalne bajty
+i limit odczytany przez gniazdo brokera. Nie zmienia aktywnych plików.
+Tuż przed oknem serwisowym potwierdź zgodność z bieżącym stanem.
+
+```bash
+sudo python3 -B scripts/quota_baseline.py check "$batch" "$evidence" --baseline-sha256 "$baseline_sha"
+```
+
+Po potwierdzeniu niezależnej kopii, zatrzymaniu wszystkich usług i
+zablokowaniu ich automatycznego startu, przed utworzeniem dziennika
+obrazów wykonaj następujące polecenie.
+
+```bash
+sudo python3 -B scripts/quota_baseline.py pin "$batch" "$evidence" --baseline-sha256 "$baseline_sha"
+```
+
+Pin zapisuje jawny limit źródłowy w obu plikach i tworzy migawkę dla
+kolejnych etapów. Zachowaj snapshot_sha256 jako digest. Na tym etapie
+instalacja nadal używa starego limitu. Po przerwaniu wymiany plików
+można powtórzyć pin z tym samym UUID i sumą. W przypadku niepełnej
+migawki lub rozbieżności pozostaw usługi wyłączone i sprawdź dowody.
+Przy wycofaniu do wersji obsługującej konfigurowalny limit zachowaj
+jawny budżet źródłowy. Przywrócenie starego pliku bez limitu może
+uruchomić nową wartość domyślną.
