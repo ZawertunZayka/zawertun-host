@@ -8,7 +8,7 @@ of the real components, not another fake operations/recovery implementation and
 not a production deployment mode. It requires the GitHub-hosted disposable lab,
 its private canonical `/tmp/zh-php-adoption-*` directory and marker, exact approved
 image/container/network IDs and labels, one initially stopped PHP project,
-no other managed companions, and the named lab PostgreSQL database over its
+one stopped native SFTP companion, and the named lab PostgreSQL database over its
 private Unix socket. A missing or mismatching guard rejects before mutations.
 
 The existing `scripts/test-runtime-docker.sh` owns the disposable resources and
@@ -37,7 +37,7 @@ Success prints counts only:
 php_runtime_exercised=1 writer_ready=false host_attestation=false
 ```
 
-This single-PHP/no-companion lab does not establish mixed production-fleet
+This single-PHP lab does not establish mixed production-fleet
 handoff, surviving SSH/terminal/background sessions, HDD performance, 300-site
 capacity, production host attestation or SELinux/RHEL compatibility.
 
@@ -168,3 +168,49 @@ cargo test --locked --manifest-path rust/Cargo.toml -p zawertun-runtime-inspecto
 This separate CI command requires Node and tsx. The Rust fixture uses the
 real Axum Unix listener and peer credentials with in-memory container and
 desired-state implementations.
+
+## Managed terminal transport
+
+The optional second argument of routes() injects the runtime client. A managed
+session never retries a refused shell via Dockerode. The normal server still
+calls routes(app) until the full fleet has an exclusive writer and verified
+recovery. There is no public setting to turn the test executable into a daemon.
+
+1. Authenticate the actor and check terminal permissions against the current
+   database rows. Bind the session to actor, role, owner, project, runtime,
+   execution mode and container. A mismatch closes the session.
+2. Reserve and start one terminal activity through control.sock. Recheck
+   permissions after wake. If the operation is cancelled before attachment,
+   return the unused reservation.
+3. Connect to terminal.sock alongside control.sock. Both sockets must be private
+   and accessible only to the backend and manager. The terminal listener checks
+   the kernel peer UID, reads exactly three binary UUIDs (project, owner and
+   token) and claims the active terminal entry under the activity book lock.
+   A token can be attached once. A concurrent generic completion can only win
+   before attachment. A lost acknowledgement must never trigger a second shell.
+4. Rust checks the approved target and resolves the pinned container. Bollard
+   creates a fixed unprivileged shell as 1000:1000 in /var/www/html. The local
+   root-owned Docker socket handles the TTY upgrade with the negotiated API
+   version and an 8192-byte response header limit. The manager uses raw bytes
+   for the TTY because this stream does not use Docker log framing.
+5. The manager sends one byte with value 1 after successful attachment. Output
+   follows as raw bytes. Input uses an unsigned big-endian 16-bit length up to
+   8192 bytes. Zero denotes a resize with two more 16-bit values for columns
+   (20–300) and rows (5–100). The backend cannot select an executable, user,
+   Docker ID or arbitrary Docker operation on this socket.
+6. Closing the frontend disconnects I/O. Only a matching Docker exec ID and
+   container ID with Running=false and a numeric exit code allow release after
+   launch. Read-only inspection retries for up to 60 seconds with exponential
+   backoff capped at two seconds. A mismatch or timeout keeps the lease
+   and prevents a clean drain report. An independently running descendant
+   needs separate tracking. No process tree guarantee follows from exec exit.
+
+The listener caps accepted session tasks at 32, including pending handshakes,
+and closes excess connections. Shutdown drops the listener and waits for
+accepted tasks. A terminal drain report covers only those tasks. It cannot
+authorize clearing the crash fence or replacing the platform writer.
+
+The hosted test uses a disposable PostgreSQL intent, real PHP container and
+private Fastify WebSockets. The lab backend process still runs on a Docker
+capable runner. Even when the managed path avoids Dockerode, the test does
+not demonstrate host-level denial of Docker access to the production backend.

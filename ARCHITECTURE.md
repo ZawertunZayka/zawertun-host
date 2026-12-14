@@ -11,6 +11,10 @@ dotyczą rejestru aktywności, niezależnie od limitów kontenerów i kolejki.
 Bieżąca trasa terminala sprawdza uprawnienia przed uruchomieniem powłoki
 i przed udostępnieniem strumienia. Kończy dostęp po cofnięciu uprawnień.
 Zamknięcie WebSocket nie dowodzi zakończenia procesu w kontenerze.
+W trybie testowym Rust uruchamia powłokę przez Bollard i po zamknięciu
+połączenia sprawdza stan procesu przez Docker. Tylko potwierdzony koniec
+właściwego procesu zwalnia zajętą sesję. Opis protokołu znajduje się
+w [dokumentacji Runtime Manager](docs/RUNTIME_EXECUTABLE.md#managed-terminal-transport).
 Wdrożenie klienta wymaga obsługi utraty potwierdzeń, zadań w tle oraz
 wyłącznego zarządzania Dockerem przez Runtime Manager. Do tego czasu
 obecne trasy pozostają przy dotychczasowym mechanizmie wykonawczym.

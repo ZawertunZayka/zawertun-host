@@ -1,3 +1,15 @@
+## 2026-12-14 — Managed terminals in the disposable runtime
+
+- Fastify checks current permissions before attaching and before exposing the
+  terminal. A rejected managed operation cannot retry through the legacy path.
+- Rust owns shell startup and the private TTY stream in the integration lab.
+  Stop waits for confirmed Docker exec exit even if the WebSocket disconnects.
+  The listener accepts up to 32 concurrent tasks and drains them on shutdown.
+- The Docker integration test now runs two simultaneous terminals, ends one
+  normally and drops the other while a foreground command is still running.
+- CI pins checkout and setup-node by commit. The application tests retain
+  Node.js 22 and the browser job retains Ubuntu 24.04.
+
 ## 2026-12-12 — rollback and PostgreSQL reconciliation (CI pending)
 
 Filesystem rollback now has durable rolling_back/rolled_back intent, inverse

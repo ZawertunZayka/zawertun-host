@@ -1,3 +1,25 @@
+## 2026-12-14 — Managed terminal drain in the disposable runtime
+
+[All 20 CI jobs passed at a22acf3](https://github.com/ZawertunZayka/zawertun-host/actions/runs/49295259218).
+The [Docker job](https://github.com/ZawertunZayka/zawertun-host/actions/runs/49295259218/job/151672816605)
+used a real PHP container, PostgreSQL and two private WebSockets. The first
+shell remained usable during manual stop. The second client disconnected
+during a five-second foreground command. Rust confirmed both exits before
+completing the drain. The lab reported writer_ready=false and host_attestation=false.
+
+Local results were 219/219 backend tests and 55/55 runtime library tests.
+Backend type checks, Rust formatting and runtime Clippy with warnings denied
+passed. Reproduce the integration case on a disposable GitHub runner via
+the rust-docker-adoption job in .github/workflows/ci.yml. Look for
+manual_drain_preserved_shell=true, terminal_exit_before_release=true and
+terminal_disconnect_recovered=true in the PHP step.
+
+The [managed terminal](docs/RUNTIME_EXECUTABLE.md#managed-terminal-transport)
+is injected only in the lab. Production still uses the legacy runtime.
+Open gates include exclusive Docker ownership, HTTP and SFTP activity across
+restarts, descendant and background work tracking, crash recovery, reboot
+and the 200 static plus 100 PHP full-stack HDD test.
+
 ## Terminal session lifecycle
 
 The terminal route delegates stream ownership to a session handler. It

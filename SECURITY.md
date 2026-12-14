@@ -1,5 +1,21 @@
 # Bezpieczeństwo ZSTI Host
 
+## Terminal zarządzany przez Rust w środowisku testowym — 14 grudnia 2026
+
+Prywatne gniazdo Unix sprawdza UID klienta. Jednorazowe uprawnienie do
+sesji jest powiązane z projektem i właścicielem. Proces działa jako
+1000:1000 w katalogu /var/www/html. Po zerwaniu połączenia menedżer
+sprawdza identyfikatory kontenera i procesu oraz kod zakończenia.
+Przy braku potwierdzenia po 60 sekundach blokada pozostaje aktywna.
+Nie wolno wtedy wymuszać przejęcia zarządzania ani usuwać blokady
+na podstawie samego upływu czasu.
+
+Stan sesji jest przechowywany w pamięci. Przed wdrożeniem trzeba sprawdzić
+odtwarzanie po awarii, uwzględnić procesy potomne i odebrać backendowi
+bezpośredni dostęp do Dockera po przeniesieniu wszystkich operacji.
+Test na współdzielonym hoście CI nie potwierdza rozdzielenia uprawnień
+usług na docelowym serwerze.
+
 ## Ocena kwoty i powiadomienia reader — 12 grudnia 2026
 
 Offline assessment nie jest migratorem ani pozwoleniem na shrink. Otwiera tylko

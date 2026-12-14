@@ -560,3 +560,11 @@ The experimental in-memory activity book now admits at most 32 entries
 per owner, 16 per project and 256 total. Expiry and admission share the
 same lock. These limits apply across activity kinds. They do not prove
 that all live consumers renew their leases or drain after a manager crash.
+
+## Terminal ownership
+
+The [private terminal bridge](RUNTIME_EXECUTABLE.md#managed-terminal-transport)
+claims a terminal lease exclusively before creating the fixed shell. The Rust
+listener accepts up to 32 concurrent sessions and drains accepted work after
+shutdown. An unconfirmed process remains protected against automatic stop.
+The normal backend entry point still selects the legacy path.

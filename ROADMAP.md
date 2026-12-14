@@ -1,4 +1,4 @@
-## Aktualne priorytety — 12 grudnia 2026
+## Aktualne priorytety — 14 grudnia 2026
 
 - [x] Nowe defaults: 512 MiB na konto i 160 GiB globalnego budżetu; jawna konfiguracja istniejących instalacji zachowana.
 - [x] Automatyczne root metadata notifications i SIGTERM dla eksperymentalnego Rust reader; produkcyjny gate bez zmian.
@@ -15,7 +15,8 @@
 - [x] Zachowanie istniejących pul 512 MiB w transakcji zmniejszającej większe pule z jednego wspólnego limitu.
 - [ ] Niezależna weryfikacja kompletu danych, wznowienie po restarcie i końcowy odbiór migracji.
 - [ ] Pełny systemd/SELinux/AppArmor odbiór reader i niezależny backing-image audit przed produkcyjnym przełączeniem.
-- [ ] Runtime single-writer handoff, rzeczywiste leases HTTP/SFTP/terminal/background i recovery.
+- [x] Prywatna obsługa terminala w Rust z kontrolą tożsamości procesu i ograniczeniem liczby połączeń w środowisku testowym.
+- [ ] Wyłączne zarządzanie Dockerem w instalacji docelowej, obsługa HTTP, SFTP i zadań w tle, wykrywanie procesów potomnych oraz odtworzenie po awarii.
 - [ ] Pełny stos 200 static + 100 PHP, testy HDD/60min/soak oraz odtworzenie i offsite backup.
 
 Starsze sekcje poniżej dokumentują etapy; wyniki i ograniczenia bieżącego HEAD są w STATUS.md.
