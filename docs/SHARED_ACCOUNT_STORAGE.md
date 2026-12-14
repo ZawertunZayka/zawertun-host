@@ -731,3 +731,41 @@ Po utracie odpowiedzi powtórz dokładnie tę samą operację na zachowanym
 planie z nową ścieżką wyjściową. Nie generuj nowego planu ani UUID.
 Przekaż zatwierdzone dowody do katalogu operatora jako prywatne pliki root.
 Sumy kontrolne nie uwierzytelniają nadawcy. Nie używaj wejść od klientów.
+
+### Aktywacja konfiguracji po zatwierdzeniu SQL
+
+Po zakończeniu SQL apply zachowaj dokładne bajty zatwierdzonego planu
+i wyniku operacji jako `plan.json` oraz `db-summary.json` w prywatnym katalogu
+dowodów obok `inputs.json`, `absence.json` i katalogu migawki. Wymagane są
+pliki root 0600 oraz katalog root 0700. Utrwal pliki i katalog przez fsync.
+Użyj wcześniej zapisanych sum ze sprawdzonego źródła. Nie obliczaj ich
+ponownie z niezweryfikowanej kopii. Zatrzymaj PostgreSQL i wszystkie usługi
+korzystające z danych. Zachowaj blokadę startu usług.
+
+```sh
+sudo python3 -B scripts/quota_activate.py apply "$batch" "$evidence" \
+  --snapshot-sha256 "$digest" --plan-sha256 "$plan_sha" --summary-sha256 "$summary_sha"
+```
+
+Polecenie wykonuje krok 4 procedury offline. Porównuje dane eksportu, plan,
+identyfikatory transakcji i wynik SQL. Sprawdza budżety obu kierunków,
+zapisuje `root-inventory.json` bez nadpisywania i wywołuje procedurę
+aktywacji pod blokadami. Wynik `activated_fenced` oznacza, że blokada
+migracji nadal obowiązuje. Następnie wykonaj końcową kontrolę SQL i procedurę
+zamknięcia. Polecenie nie odpytuje działającej bazy i nie potwierdza
+aktualności dowodów po wznowieniu zapisów.
+
+Jeśli konieczne jest wycofanie przed otwarciem ruchu, najpierw przywróć
+przeniesione kopie z retencji zgodnie z krokiem 6. Przy nadal opublikowanych
+obrazach i zatrzymanych usługach wykonaj poniższą komendę.
+
+```sh
+sudo python3 -B scripts/quota_activate.py rollback "$batch" "$evidence" \
+  --snapshot-sha256 "$digest" --plan-sha256 "$plan_sha" --summary-sha256 "$summary_sha"
+```
+
+Wynik `restored_fenced` potwierdza odtworzenie pary konfiguracyjnej.
+Wycofanie SQL i obrazów pozostaje osobnym etapem. Po przerwaniu powtórz
+ten sam kierunek z tymi samymi plikami i sumami. Brak pierwotnego
+root-inventory.json po rozpoczęciu wymiany plików wymaga odzyskania
+dowodów. Pozostaw usługi zatrzymane do wyjaśnienia rozbieżności.

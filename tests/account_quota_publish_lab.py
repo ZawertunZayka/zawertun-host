@@ -360,8 +360,16 @@ print(quota_inputs.export(os.environ['LAB_BATCH'],home/'private',sys.argv[2],'po
         'inputs': (private / 'inputs.json').read_text(), 'checksum': checksum,
         'intent': intent, 'raw': old_raw.decode(), 'config': plan.old_env_sha256, 'batch': tx}))
     db = state['db']
+    for name, content in (('plan.json', state.pop('prepared')), ('db-summary.json', db)):
+        with (private / name).open('xb') as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            stream.write(content.encode())
+            stream.flush()
+            os.fsync(stream.fileno())
+    approved = [digest(private / name) for name in ('plan.json', 'db-summary.json')]
     child = """import os,sys,pathlib,json
 import quota_config_activation as activation
+import quota_activate
 home=pathlib.Path(sys.argv[1])
 activation.ENV_PATH=home/'.env'
 activation.POLICY_PATH=home/'policy'
@@ -371,25 +379,22 @@ def interrupt(src,dst,**kwargs):
  if dst==sys.argv[4]: os._exit(23)
 os.replace=interrupt
 expected,db=json.load(sys.stdin)
-args=(home/'data',os.environ['LAB_BATCH'],home/'private',sys.argv[2])
-root=activation.collect_root(*args,db.encode(),b'{}')
+action='rollback' if sys.argv[3]=='reverse' else 'apply'
+outcome=quota_activate.run(action,os.environ['LAB_BATCH'],home/'private',sys.argv[2],*sys.argv[5:])
+if outcome!=('restored_fenced' if action=='rollback' else 'activated_fenced'):
+ raise RuntimeError('Unexpected quota activation outcome')
+saved=home/'private'/'root-inventory.json'
+root=saved.read_bytes()
 if json.loads(root)['owners'] != [{'owner':expected['owner'],'manifest':expected}]:
  raise RuntimeError('Published root inventory mismatch')
-saved=home/'private'/'root-inventory.json'
-if not saved.exists():
- with saved.open('xb') as stream:
-  os.fchmod(stream.fileno(),0o600)
-  stream.write(root)
-  stream.flush()
-  os.fsync(stream.fileno())
-if saved.read_bytes()!=root:
+if root!=activation.collect_root(home/'data',os.environ['LAB_BATCH'],home/'private',sys.argv[2],db.encode(),b'{}'):
  raise RuntimeError('Root evidence changed across processes')
-activation.activate(*args,root,db.encode(),rollback=sys.argv[3]=='reverse')
+print('quota_activation_handoff='+action+' original_plan=true root_evidence_verified=true')
 """
     for direction, first, final in (('forward', env, (plan.new_env, plan.new_policy)),
                                      ('reverse', policy, (plan.old_env, plan.old_policy))):
         for stop, code, pair in ((first.name, 23, (plan.new_env, plan.old_policy)), ('', 0, final)):
-            result = subprocess.run([sys.executable, '-c', child, str(home), digest_value, direction, stop],
+            result = subprocess.run([sys.executable, '-c', child, str(home), digest_value, direction, stop, *approved],
                                     env=environment, input=json.dumps([manifest, db]).encode(), timeout=120)
             if result.returncode != code or (env.read_bytes(), policy.read_bytes()) != pair:
                 raise RuntimeError('Quota config pair recovery failed')
@@ -506,8 +511,10 @@ else:
     base = home / 'data'
     marker = base / '.account-migration.pending'
     original = marker.read_bytes()
+    if (home / 'private' / 'db-summary.json').read_bytes() != db.encode():
+        raise RuntimeError('SQL evidence changed before closure')
     for name, content in (('journal-' + direction + '.json', original),
-                          ('db-summary.json', db.encode()), ('sql-' + direction + '.sha256', proof.encode())):
+                          ('sql-' + direction + '.sha256', proof.encode())):
         with (home / 'private' / name).open('xb') as output:
             os.fchmod(output.fileno(), 0o600)
             output.write(content)

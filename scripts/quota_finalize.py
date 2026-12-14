@@ -17,6 +17,17 @@ from quota_retention import _checked, _move
 from quota_config_snapshot import _read
 
 
+def check_budget(plan, db_json, *, reverse):
+    if not plan.old_platform_explicit:
+        raise ValueError('Explicit rollback budget required')
+    policy = _POLICY.parse_policy((plan.old_policy if reverse else plan.new_policy).decode())
+    committed = sum(row['sourceQuotaMb' if reverse else 'targetQuotaMb']
+                    for row in load(db_json)['owners']
+                    if row['kind'] in ('allocated', 'unchanged_allocated') or row['approvedReservations'])
+    if committed > int(policy['PLATFORM_STORAGE_MB']):
+        raise ValueError('Selected storage budget exceeded')
+
+
 def _check_boot_paths(base):
     for name in ('images', 'accounts', 'projects'):
         path = base / name
@@ -59,14 +70,7 @@ def _finish(base, batch_id, snapshots, digest, root_json, db_json, direction, sq
             hashlib.sha256(db_json).hexdigest())).encode()).hexdigest()
         if type(sql_check) is not str or sql_check != expected:
             raise ValueError('SQL verification does not match batch')
-        if not plan.old_platform_explicit:
-            raise ValueError('Explicit rollback budget required')
-        policy = _POLICY.parse_policy((plan.old_policy if reverse else plan.new_policy).decode())
-        committed = sum(row['sourceQuotaMb' if reverse else 'targetQuotaMb']
-                        for row in load(db_json)['owners']
-                        if row['kind'] in ('allocated', 'unchanged_allocated') or row['approvedReservations'])
-        if committed > int(policy['PLATFORM_STORAGE_MB']):
-            raise ValueError('Selected storage budget exceeded')
+        check_budget(plan, db_json, reverse=reverse)
         _check_boot_paths(Path(base))
         parent = pub.journal.fd
         opposite = 'apply' if reverse else 'rollback'

@@ -44,7 +44,7 @@ try{
   assert.equal(result.replayed,0);
   assert.ok(result.dbJson);
   const proof=await verifyQuotaBatch(sql,[plan],config,'apply',args.batch,result.dbJson);
-  process.stdout.write(JSON.stringify({config,plan,db:result.dbJson,proof,batch:args.batch}));
+  process.stdout.write(JSON.stringify({config,plan,prepared:prepared.stdout,db:result.dbJson,proof,batch:args.batch}));
  }else{
   assert.equal(phase,'rollback');
   const {plan,config,db}=args;

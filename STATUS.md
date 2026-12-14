@@ -1,3 +1,11 @@
+## 2026-12-14 — Offline configuration activation command
+
+quota_activate.py checks the reviewed SQL plan and committed summary against
+the original storage export and published pools. It checks both disk budgets
+and persists the root inventory before replacing configuration. Both apply
+and rollback leave startup fenced. SQL, image reversal and release remain
+explicit operator phases. No production changes were made.
+
 ## 2026-12-14 — Storage journal to SQL input export
 
 The root-only quota_inputs.py command builds the PostgreSQL CLI input from

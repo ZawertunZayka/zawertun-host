@@ -96,6 +96,23 @@ def _build(pub, config, batch, database, absent, phase):
     return raw
 
 
+def save_evidence(fd, dest, staged, raw, limit):
+    """Publish exact bytes once, recovering a complete private staging file."""
+    names = set(os.listdir(fd))
+    if dest in names and staged in names:
+        raise ValueError('Ambiguous private evidence')
+    name = dest if dest in names else staged
+    if name not in names:
+        _write(fd, staged, raw)
+    if _read(fd, name, limit) != raw:
+        raise ValueError('Saved private evidence mismatch')
+    # Seal a complete stage even if an earlier process died before fsync.
+    activation._seal(fd, name)
+    if name == staged:
+        publication.rename_noreplace(fd, staged, dest)
+    os.fsync(fd)
+
+
 def export(batch, evidence, snapshot_sha256, database, phase):
     identity(batch)
     if (os.geteuid() != 0 or phase not in ('verified', 'published')
@@ -124,20 +141,7 @@ def export(batch, evidence, snapshot_sha256, database, phase):
                 raise ValueError('Private evidence required')
             absent = load(_read(fd, 'absence.json', MAX_BYTES))
             raw = _build(pub, config, batch, database, absent, phase)
-            names = set(os.listdir(fd))
-            staged = '.inputs.next'
-            if 'inputs.json' in names and staged in names:
-                raise ValueError('Ambiguous SQL input')
-            name = 'inputs.json' if 'inputs.json' in names else staged
-            if name not in names:
-                _write(fd, staged, raw)
-            if _read(fd, name, 32 * 1024**2) != raw:
-                raise ValueError('Saved SQL input mismatch')
-            # Seal a complete stage even if an earlier process died before fsync.
-            activation._seal(fd, name)
-            if name == staged:
-                publication.rename_noreplace(fd, staged, 'inputs.json')
-            os.fsync(fd)
+            save_evidence(fd, 'inputs.json', '.inputs.next', raw, 32 * 1024**2)
             return _hash(raw)
         finally:
             os.close(fd)
