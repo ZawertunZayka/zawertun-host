@@ -642,6 +642,30 @@ docker exec "$postgres_id" psql -X -v ON_ERROR_STOP=1 -h /run/zh-postgres -U zaw
   echo 'Read-only approved audit changed PHP runtime state.' >&2; exit 1
 }
 echo 'Verified applied PHP recipe drift refusal without runtime mutation.'
+# Restart under the original dirty marker. Interrupt the reader only after
+# it has rebuilt the stopped fleet and verified the PostgreSQL intent.
+python3 - "$runtime_binary" <<'PYRECOVERY'
+import os, select, signal, subprocess, sys
+cmd = [sys.argv[1], "--audit-stopped-recovery", "/var/run/docker.sock"]
+with subprocess.Popen(cmd, stdout=subprocess.PIPE,
+                      env=dict(os.environ, ZAWERTUN_TEST_PAUSE_RECOVERY="1")) as reader:
+    try:
+        if not select.select([reader.stdout], [], [], 45)[0] or reader.stdout.readline() != b"recovery_pending_activation=false writer_lock_held=true\n":
+            raise SystemExit("Stopped fleet recovery did not reach the protected checkpoint")
+        second = subprocess.run(cmd, capture_output=True, timeout=10)
+        if second.returncode == 0 or b"disposable writer lease unavailable" not in second.stderr:
+            raise SystemExit("Concurrent reconstruction did not refuse on the writer lock")
+    finally:
+        reader.kill()
+        reader.wait(timeout=5)
+    if reader.returncode != -signal.SIGKILL:
+        raise SystemExit("Recovery process did not terminate by SIGKILL")
+PYRECOVERY
+recovery_result=$(timeout --kill-after=5s 45s "$runtime_binary" --audit-stopped-recovery /var/run/docker.sock)
+[[ $recovery_result == 'recovered_manual_stop=1 fence_retained=true writer_ready=false host_attestation=false' ]] || {
+  echo 'Recovery failed to reconstruct manual stop after process kill.' >&2; exit 1;
+}
+printf '%s\n' "$recovery_result"
 # Kernel lease release is not evidence that old user operations ended. Even a
 # successfully exited lab retains its dirty marker until independent teardown.
 if timeout --kill-after=5s 45s "$runtime_binary" --exercise-php-runtime /var/run/docker.sock > "$secrets_root/recovery-refusal.log" 2>&1; then

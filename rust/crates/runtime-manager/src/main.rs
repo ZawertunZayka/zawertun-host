@@ -16,9 +16,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("set ZAWERTUN_EXPERIMENTAL_RUNTIME=1 for the isolated experiment".into());
     }
     let args: Vec<_> = env::args_os().collect();
+    if args.len() == 3 && args[1] == "--audit-stopped-recovery" {
+        let socket = args[2].to_str().ok_or("invalid Docker socket path")?;
+        runtime_exercise::run(socket, runtime_exercise::Mode::AuditStopped)
+            .await
+            .map_err(std::io::Error::other)?;
+        println!(
+            "recovered_manual_stop=1 fence_retained=true writer_ready=false host_attestation=false"
+        );
+        return Ok(());
+    }
     if args.len() == 3 && args[1] == "--exercise-php-runtime" {
         let socket = args[2].to_str().ok_or("invalid Docker socket path")?;
-        runtime_exercise::run(socket)
+        runtime_exercise::run(socket, runtime_exercise::Mode::Exercise)
             .await
             .map_err(std::io::Error::other)?;
         println!("php_runtime_exercised=1 writer_ready=false host_attestation=false");

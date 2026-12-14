@@ -21,7 +21,7 @@ use zawertun_runtime_inspector::{
     budget::LinuxMetrics,
     commands::{CommandConfig, CommandError},
     control::ControlError,
-    crash_fence::CrashFence,
+    crash_fence::{CrashFence, RecoveryWitness},
     discovery::{discover, DiscoveryConfig, DockerInventoryReader},
     docker_transport::connect_with_pinned_api,
     native_audit::{unchanged_native_inventory, NativeAuditConfig},
@@ -257,7 +257,12 @@ async fn wait_for_terminal(path: &Path) -> Result<(), String> {
     Err("disposable terminal startup timed out".into())
 }
 
-pub async fn run(socket: &str) -> Result<(), String> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Exercise,
+    AuditStopped,
+}
+pub async fn run(socket: &str, mode: Mode) -> Result<(), String> {
     // Environmental opt-in alone is insufficient; every resource and database
     // below must also match the isolated lab identity and private filesystem.
     for (name, value) in [
@@ -345,8 +350,25 @@ pub async fn run(socket: &str) -> Result<(), String> {
         WriterLock::acquire(&directory).map_err(|_| "disposable writer lease unavailable")?;
     // Persist before any DB snapshot or Docker inventory/mutation. Never clear
     // merely because this process exits: independent fixture cleanup owns drain.
-    let _crash_fence =
-        CrashFence::begin(&directory).map_err(|_| "disposable runtime recovery required")?;
+    let (_crash_fence, witness, expected_status, expected_desired, revision) = match mode {
+        Mode::Exercise => (
+            Some(
+                CrashFence::begin(&directory)
+                    .map_err(|_| "disposable runtime recovery required")?,
+            ),
+            None,
+            "running",
+            Desired::Enabled,
+            0,
+        ),
+        Mode::AuditStopped => (
+            None,
+            Some(RecoveryWitness::open(&directory).map_err(|_| "intact recovery marker required")?),
+            "stopped",
+            Desired::ManualStopped,
+            1,
+        ),
+    };
     let pool = tokio::time::timeout(
         Duration::from_secs(5),
         PgPoolOptions::new()
@@ -382,7 +404,7 @@ pub async fn run(socket: &str) -> Result<(), String> {
         || !native_records[0].eligible
         || !native_records[0].restore_mode
         || native_records[0].runtime != "php"
-        || native_records[0].status != "running"
+        || native_records[0].status != expected_status
     {
         return Err("disposable native SFTP database identity mismatch".into());
     }
@@ -391,7 +413,9 @@ pub async fn run(socket: &str) -> Result<(), String> {
         || records[0].intent.owner != owner
         || records[0].container_id != container_id
         || !records[0].intent.eligible
-        || records[0].intent.desired != Desired::Enabled
+        || records[0].intent.desired != expected_desired
+        || records[0].intent.version.epoch != project
+        || records[0].intent.version.revision != revision
         || records[0].slug != "ci-php-lab"
         || records[0].memory_mib != 128
     {
@@ -668,6 +692,31 @@ pub async fn run(socket: &str) -> Result<(), String> {
         .map_err(|error| format!("disposable recovery rejected: {error:?}"))?;
     if pending.summary().running != 0 || pending.summary().projects != 1 {
         return Err("disposable recovery did not establish stopped fleet".into());
+    }
+    if mode == Mode::AuditStopped {
+        // Keep ownership in PendingActivation. A stopped fleet alone cannot
+        // prove consumer quiescence. Never construct commands on this path.
+        if pending.summary().suspended != 0
+            || pending.summary().manual_stop_pending != 0
+            || store
+                .load(project, owner)
+                .await
+                .map_err(|_| "recovered intent missing")?
+                != records[0].intent
+        {
+            return Err("manual stop recovery mismatch".into());
+        }
+        let witness = witness.ok_or("recovery marker missing")?;
+        witness
+            .revalidate()
+            .map_err(|_| "recovery marker changed")?;
+        if std::env::var("ZAWERTUN_TEST_PAUSE_RECOVERY").as_deref() == Ok("1") {
+            println!("recovery_pending_activation=false writer_lock_held=true");
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            return Err("recovery interruption deadline exceeded".into());
+        }
+        drop(pending);
+        return Ok(());
     }
     // This fixture has no active gateway, SSH/SFTP, exec or background session;
     // both managed containers were stopped under our exclusive writer lease.
