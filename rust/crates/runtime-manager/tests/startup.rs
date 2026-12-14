@@ -140,6 +140,10 @@ async fn docker(
         "only the immutable PHP container may be addressed"
     );
     let mut inspected = fake.inspected.lock().unwrap();
+    if method == Method::GET && uri.path().ends_with("/top") {
+        return Response::builder().header("content-type","application/json")
+          .body(Body::from(json!({"Titles":["PID","PPID","COMMAND"],"Processes":[["10","9","nginx"],["11","10","nginx"],["13","10","php-fpm"]]}).to_string())).unwrap();
+    }
     if method == Method::GET && uri.path().ends_with("/json") {
         return Response::builder()
             .header("content-type", "application/json")
@@ -168,6 +172,7 @@ impl Drop for Lab {
 async fn lab(native: bool, running: bool) -> Lab {
     let mut source = Source::new(native);
     let state = &mut source.containers.get_mut(CID).unwrap()["State"];
+    state["Pid"] = json!(10);
     state["Running"] = json!(running);
     state["Status"] = json!(if running { "running" } else { "exited" });
     state["ExitCode"] = json!(0);

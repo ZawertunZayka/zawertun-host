@@ -79,6 +79,10 @@ async fn real_php_configuration_network_and_pinned_stop_start() {
     let image_id = required("ZAWERTUN_TEST_IMAGE_ID");
     let root = PathBuf::from(required("ZAWERTUN_TEST_PROJECTS_ROOT"));
     assert!(root.starts_with("/tmp"), "test data must be disposable");
+    assert_eq!(
+        required("ZAWERTUN_TEST_DOCKER_SOCKET"),
+        "/var/run/docker.sock"
+    );
     let docker = connect_with_pinned_api(&required("ZAWERTUN_TEST_DOCKER_SOCKET"), 15)
         .await
         .unwrap();
@@ -186,7 +190,63 @@ async fn real_php_configuration_network_and_pinned_stop_start() {
     let operations =
         BollardOperations::from_verified_inventory(docker.clone(), fleet.into_parts().0).unwrap();
     assert!(operations.inspect(project, owner).await.unwrap().running);
-    operations.stop(project).await.unwrap();
+    // The shell exits while a detached child remains, outside ExecIDs.
+    // The test runner owns this disposable container and all its processes.
+    let result = std::process::Command::new("timeout")
+        .args([
+            "10s",
+            "docker",
+            "--host",
+            "unix:///var/run/docker.sock",
+            "exec",
+            "--user",
+            "1000:1000",
+            &container_id,
+            "sh",
+            "-c",
+            "sleep 6 </dev/null >/dev/null 2>&1 &",
+        ])
+        .status()
+        .unwrap();
+    assert!(result.success());
+    let after_shell = docker.inspect_container(&container_id, None).await.unwrap();
+    assert!(after_shell.exec_ids.unwrap_or_default().is_empty());
+    let processes = docker
+        .top_processes(
+            &container_id,
+            Some(
+                bollard::query_parameters::TopOptionsBuilder::default()
+                    .ps_args("-eo pid,ppid,comm")
+                    .build(),
+            ),
+        )
+        .await
+        .unwrap();
+    assert!(processes
+        .processes
+        .unwrap()
+        .iter()
+        .any(|row| row.last().is_some_and(|s| s == "sleep")));
+    assert_eq!(
+        operations.stop(project).await,
+        Err(ControlError::ActiveLeases)
+    );
+    assert!(operations.inspect(project, owner).await.unwrap().running);
+    tokio::time::timeout(Duration::from_secs(25), async {
+        loop {
+            match operations.stop(project).await {
+                Err(ControlError::ActiveLeases) => tokio::time::sleep(Duration::from_secs(1)).await,
+                result => {
+                    result.unwrap();
+                    break;
+                }
+            }
+        }
+    })
+    .await
+    .expect("idle PHP did not become stoppable after detached work finished");
+    eprintln!("detached_child_veto=true stopped_after_child_exit=true");
+
     assert!(!operations.inspect(project, owner).await.unwrap().running);
     let stopped = docker.inspect_container(&container_id, None).await.unwrap();
     let stopped_inventory = discover(&reader, DiscoveryConfig::default()).await.unwrap();

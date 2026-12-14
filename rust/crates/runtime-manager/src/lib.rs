@@ -20,6 +20,7 @@ pub mod native_audit;
 pub mod network_profile;
 pub mod php_audit;
 pub mod php_profile;
+mod process_guard;
 pub mod recovery;
 pub mod runtime_api;
 pub mod startup;

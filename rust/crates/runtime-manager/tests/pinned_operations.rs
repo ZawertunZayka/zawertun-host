@@ -30,7 +30,7 @@ fn inspected() -> Value {
         "Id":container_id(),"Name":format!("/zh-p-{}",project()),
         "Config":{"Labels":{"zawertun.project":project().to_string(),"zawertun.owner":owner().to_string()}},
         "HostConfig":{"Memory":134217728,"MemorySwap":134217728,"NanoCpus":250000000,"PidsLimit":64},
-        "State":{"Running":true,"Status":"running","ExitCode":0,"Paused":false,"Restarting":false,"Dead":false}
+        "State":{"Pid":10,"Running":true,"Status":"running","ExitCode":0,"Paused":false,"Restarting":false,"Dead":false}
     })
 }
 fn profile() -> VerifiedResourceProfile {
@@ -60,6 +60,10 @@ async fn docker(
         .lock()
         .unwrap()
         .push((method.clone(), uri.path().to_owned()));
+    if method == Method::GET && uri.path().ends_with("/top") {
+        return Response::builder().header("content-type","application/json")
+          .body(Body::from(json!({"Titles":["PID","PPID","COMMAND"],"Processes":[["10","9","nginx"],["11","10","nginx"],["13","10","php-fpm"]]}).to_string())).unwrap();
+    }
     if method == Method::GET && uri.path().ends_with("/json") {
         return Response::builder()
             .status(200)
@@ -106,11 +110,12 @@ async fn inspect_start_and_stop_address_only_pinned_full_id() {
     operations.start(project()).await.unwrap();
     operations.stop(project()).await.unwrap();
     let calls = fake.calls.lock().unwrap();
-    assert_eq!(calls.len(), 4);
+    assert_eq!(calls.len(), 5);
     for ((method, path), (expected_method, action)) in calls.iter().zip([
         (Method::GET, "json"),
         (Method::POST, "start"),
         (Method::GET, "json"),
+        (Method::GET, "top"),
         (Method::POST, "stop"),
     ]) {
         assert_eq!(*method, expected_method);

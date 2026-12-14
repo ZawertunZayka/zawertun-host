@@ -193,7 +193,7 @@ impl BollardOperations {
         &self,
         project: Uuid,
         owner: Uuid,
-    ) -> Result<(ProjectState, bool), ControlError> {
+    ) -> Result<(ProjectState, bool, Option<i64>), ControlError> {
         let container = self.container(project)?;
         if container.owner != owner {
             return Err(ControlError::NotFound);
@@ -230,19 +230,20 @@ impl BollardOperations {
         {
             return Err(ControlError::DockerUnavailable);
         }
+        let pid = state.pid;
         let has_exec = inspected
             .exec_ids
             .as_ref()
             .is_some_and(|ids| !ids.is_empty());
         let state = crate::validate_project(inspected, project, owner).map_err(map_inspect)?;
-        Ok((state, has_exec))
+        Ok((state, has_exec, pid))
     }
 }
 impl ContainerOperations for BollardOperations {
     async fn inspect(&self, project: Uuid, owner: Uuid) -> Result<ProjectState, ControlError> {
         self.inspect_pinned(project, owner)
             .await
-            .map(|(state, _)| state)
+            .map(|(state, _, _)| state)
     }
     async fn start(&self, project: Uuid) -> Result<(), ControlError> {
         let container = self.container(project)?;
@@ -255,13 +256,20 @@ impl ContainerOperations for BollardOperations {
         let container = self.container(project)?;
         // A surviving Docker exec may predate the in-memory activity book.
         // Presence vetoes stop. Absence alone never proves quiescence.
-        let (state, has_exec) = self.inspect_pinned(project, container.owner).await?;
+        let (state, has_exec, pid) = self.inspect_pinned(project, container.owner).await?;
         if has_exec {
             return if state.running && state.status == "running" {
                 Err(ControlError::ActiveLeases)
             } else {
                 Err(ControlError::NeedsReconcile)
             };
+        }
+        if state.running {
+            let _slot = self
+                .inspect_slots
+                .try_acquire()
+                .map_err(|_| ControlError::Busy)?;
+            crate::process_guard::check(&self.docker, &container.id, pid).await?;
         }
         let options = StopContainerOptionsBuilder::default()
             .signal("SIGTERM")
