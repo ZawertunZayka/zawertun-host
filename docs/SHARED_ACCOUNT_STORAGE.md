@@ -34,8 +34,8 @@ Global USER_STORAGE_MB cutover must be uniform or use a separately verified
 per-owner resolver. Owners without an allocated root pool but with approved
 reservations use the separate version-2 absence-attested PostgreSQL API; do not
 invent root manifests. This checks supplied evidence and empty SQL project sets,
-not filesystem absence independently. Config CAS/finalizer/operational full
-rollback remain incomplete.
+not filesystem absence independently. See the offline SQL and configuration sequence below for the separate
+activation and finalization libraries. Production orchestration is pending.
 
 ## Fenced image publication — experimental library
 
@@ -109,8 +109,8 @@ Transitions require matching transaction/old generation/phase and proceed only
 copying→verified→publishing→published. Each write fsyncs file and directory;
 replacement is atomic. An interrupted temporary file blocks further access and
 is never removed automatically. Abort is allowed only before publishing and
-retains the fence. Even published intent remains fenced: there is no finalizer
-or clear API. The old legacy migrator rejects this new format without changes.
+retains the fence. Publication alone never releases the fence. The separate quota_finalize
+module requires complete offline evidence. The old legacy migrator rejects this new format without changes.
 
 Phase names describe caller intent, not proof of actual mount/image replacement.
 There is no production resizer, image publication or recovery command here.
@@ -458,9 +458,35 @@ including after a reboot. The storage marker alone cannot stop database writers.
 
 The files may temporarily disagree between renames. No process may consume
 them during that interval. Interrupted staging with unexpected bytes requires
-manual inspection. Both directions retain the storage marker. Verification of
-complete root evidence, service restart safety and final removal of that marker
-are still outstanding. Do not remove it by hand to bypass a failed check.
+manual inspection. Never manually remove the storage marker.
+
+### Zamknięcie migracji po weryfikacji
+
+W ostatniej fazie z uruchomionym wyłącznie PostgreSQL wywołaj
+`verifyQuotaBatch(sql, plans, sourceConfigSha256, direction, batchId, originalDbJson, existing)`
+z modułu accountQuotaReconcile. Kierunek to apply lub rollback. W obu
+kierunkach użyj pierwotnego dbJson z zatwierdzenia zmian. Weryfikacja sprawdza
+pełną listę właścicieli, przydziały, rezerwacje i wpisy audytowe. Brakująca
+operacja nie zostanie wykonana przez weryfikator. Zachowaj wynik w prywatnym
+katalogu operatora. Jest to suma kontrolna powiązana z transakcją. Nie jest
+podpisem ani gwarancją aktualności stanu SQL. Źródłem musi być zaufany proces
+w tej samej sesji serwisowej. Jeśli wznowiono zapisy, powtórz kontrolę.
+
+Po zatrzymaniu PostgreSQL, zakończeniu przenoszenia plików i sprawdzeniu
+niezależnej kopii użyj biblioteki
+`quota_finalize.finalize(base, batch_id, snapshots, digest, root_json, db_json, direction=direction, sql_check=result)`.
+Wymaga jawnego poprzedniego budżetu, wyłączonych usług, pustych punktów
+montowania i kompletnej retencji. Funkcja ponownie sprawdza obrazy, manifesty
+i konfigurację. Atomowo przenosi dziennik do
+`data/.quota-closed-<batch_id>-<direction>` bez nadpisywania. Nie uruchamia usług.
+
+Po przerwaniu przed zmianą nazwy marker pozostaje na miejscu. Wznów tylko
+po ponownej weryfikacji w izolowanym oknie serwisowym. Jeśli marker zniknął,
+porównaj zarchiwizowany dziennik z zachowaną wcześniej kopią. Przy niezgodności
+pozostaw usługi zatrzymane. Po zatwierdzeniu sprawdź montowania brokera przed
+dopuszczeniem Docker i ruchu. Po pierwszym zapisie nie zamieniaj obrazów na
+stare kopie bez uzgodnienia nowych danych. Pełny restart serwera i test aplikacji
+po przełączeniu wymagają osobnej maszyny próbnej.
 
 ## Profil szkolny na pustym serwerze
 

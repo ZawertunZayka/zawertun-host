@@ -42,7 +42,7 @@ def finalize(base, batch_id, snapshots, digest, root_json, db_json, *, direction
         expected = hashlib.sha256('\n'.join((
             'quota-verified-v1', batch_id, direction, plan.old_env_sha256,
             hashlib.sha256(db_json).hexdigest())).encode()).hexdigest()
-        if sql_check != expected:
+        if type(sql_check) is not str or sql_check != expected:
             raise ValueError('SQL verification does not match batch')
         if not plan.old_platform_explicit:
             raise ValueError('Explicit rollback budget required')
@@ -54,6 +54,13 @@ def finalize(base, batch_id, snapshots, digest, root_json, db_json, *, direction
             raise ValueError('Selected storage budget exceeded')
         _check_boot_paths(Path(base))
         parent = pub.journal.fd
+        opposite = 'apply' if reverse else 'rollback'
+        try:
+            os.stat('.quota-closed-' + batch_id + '-' + opposite, dir_fd=parent, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        else:
+            raise ValueError('Opposite direction already completed')
         for fd in (vault, pub.images, pub.meta):
             os.fsync(fd)
         _seal(parent, PENDING)

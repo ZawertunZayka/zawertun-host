@@ -1,3 +1,16 @@
+## 2026-12-14 — Offline quota finalization
+
+The SQL verifier now requires previously committed operations and checks the
+original all-owner summary in either direction. The finalizer rechecks the
+retained and active data under the publication locks, refuses conflicting
+completion records and archives the pending journal with one no-replace
+rename. The trusted operator must keep writers stopped from verification
+through finalization. See [the offline sequence](docs/SHARED_ACCOUNT_STORAGE.md).
+Local tests passed 204 Python and 242 backend cases plus TypeScript checking.
+The hosted fixture exercises interrupted closure and storage assembly in both
+directions. This does not cover a physical reboot, production service startup,
+or full application restore. No production cutover has been performed.
+
 ## 2026-12-14 — Quota image retention under maintenance lock
 
 The offline retention helper separates rollback files from active mount

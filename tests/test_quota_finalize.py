@@ -65,6 +65,15 @@ class FinalizationTest(ActivationFixture, unittest.TestCase):
         self.assertEqual(archive.read_bytes(), b'existing')
         self.assertTrue(self.marker.is_file())
 
+    def test_conflicting_archived_direction_blocks_release(self):
+        relocate(*self.args)
+        archive = self.base / ('.quota-closed-' + self.batch + '-rollback')
+        archive.symlink_to('absent')
+        with self.assertRaisesRegex(ValueError, 'Opposite direction'):
+            self.finish()
+        self.assertTrue(self.marker.is_file())
+        self.assertTrue(archive.is_symlink())
+
     def test_atomic_release_preserves_journal_and_evidence(self):
         relocate(*self.args)
         original = self.marker.read_bytes()

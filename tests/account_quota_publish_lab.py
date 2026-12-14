@@ -26,6 +26,14 @@ def boot_copy(home, active, metadata, records, environment, quota):
     with engine.locked():
         clone(active, engine.image(owner))
         clone(metadata, engine.metadata_path(owner))
+    verify_boot(engine, owner, records, environment, quota, synthetic_marker=True)
+    assert (home / 'data' / '.account-migration.pending').is_file()
+    print(f'quota_boot_mib={quota} interrupted_bind_recovered=true cold_remount=true')
+
+
+def verify_boot(engine, owner, records, environment, quota, *, synthetic_marker=False):
+    require_lab()
+    base = engine.base
     child = """
 import os,sys
 import storage
@@ -55,10 +63,13 @@ for project, owner in bindings.items():
             raise RuntimeError('Unexpected interrupted boot result')
 
     marker = base / '.account-migration.pending'
-    marker.write_bytes(b'isolated-boot-test')
-    boot('fenced', 24)
-    assert not os.path.ismount(engine.pool(owner))
-    marker.unlink()  # synthetic marker on the isolated copy, never the source
+    if synthetic_marker:
+        marker.write_bytes(b'isolated-boot-test')
+        boot('fenced', 24)
+        assert not os.path.ismount(engine.pool(owner))
+        marker.unlink()  # synthetic marker on the isolated copy, never the source
+    else:
+        assert not marker.exists()
     targets = [base / 'projects' / key for key in records]
     try:
         boot('interrupt', 23)
@@ -78,8 +89,6 @@ for project, owner in bindings.items():
                 command('umount', str(target))
     if subprocess.check_output(['losetup', '-j', str(engine.image(owner))], timeout=10).strip():
         raise RuntimeError('Test copy remains attached')
-    assert (home / 'data' / '.account-migration.pending').is_file()
-    print(f'quota_boot_mib={quota} interrupted_bind_recovered=true cold_remount=true')
 
 
 def run_publication_trial(root, source, staged, records):
@@ -196,7 +205,7 @@ with publication.Publication(sys.argv[1], batch=(os.environ['LAB_BATCH'], os.env
     assert digest(source) == original_hash and digest(staged) == candidate_hash
     boot_copy(home, active, metadata, records, environment, 512)
     with tempfile.TemporaryDirectory(prefix='zh-quota-', dir='/tmp') as cluster:
-        digest_value, db, proof = run_config_trial(home, batch, intent, json.loads(metadata.read_bytes()), environment, cluster, old_raw)
+        digest_value, db, proof = run_config_trial(home, batch, intent, json.loads(metadata.read_bytes()), environment, cluster, old_raw, records)
     reverse_child = rename_child.replace('p.publish()', 'p.rollback()')
     for expected in ('candidate_retained', 'source_active'):
         result = subprocess.run([sys.executable, '-c', reverse_child, str(base)], env=environment,
@@ -234,7 +243,7 @@ with publication.Publication(sys.argv[1], batch=(os.environ['LAB_BATCH'], os.env
         command('umount', str(mounted))
         assert digest(image) == expected_hash
     assert digest(source) == original_hash and digest(staged) == candidate_hash
-    exercise_retention(home, batch, digest_value, db, environment, rolled_back=True)
+    exercise_retention(home, batch, digest_value, db, environment, records, rolled_back=True)
     if digest(active) != original_hash or digest(candidate) != candidate_hash:
         raise RuntimeError('Image changed during candidate retention')
     boot_copy(home, active, metadata, records, environment, 1200)
@@ -242,7 +251,7 @@ with publication.Publication(sys.argv[1], batch=(os.environ['LAB_BATCH'], os.env
     print('rollback_image_crash_resume=true rollback_manifest_crash_resume=true rollback_idempotent=true original_manifest_exact=true both_ext4_copies_preserved=true rollback_fence_retained=true')
     print('publication_image_crash_resume=true publication_manifest_crash_resume=true publication_idempotent=true retained_source_manifest=true published_ext4_verified=true publication_fence_retained=true production_ready=false')
 
-    exercise_release(home, batch, digest_value, db, environment, proof, 'rollback')
+    exercise_release(home, batch, digest_value, db, environment, proof, 'rollback', records)
 
 
 def run_batch_trial(root, intent, candidate_hash, environment):
@@ -312,7 +321,7 @@ def sql_phase(directory, phase, payload):
         invoke(*ctl, '-m', 'fast', 'stop')
 
 
-def run_config_trial(home, batch, intent, manifest, environment, cluster, old_raw):
+def run_config_trial(home, batch, intent, manifest, environment, cluster, old_raw, records):
     """Stop the disposable database before every config and image transition."""
     require_lab()
     import quota_config_snapshot as snapshots
@@ -368,13 +377,13 @@ activation.activate(*args,root,db.encode(),rollback=sys.argv[3]=='reverse')
             if not (home / 'data' / '.account-migration.pending').is_file():
                 raise RuntimeError('Missing batch fence')
         if direction == 'forward':
-            exercise_retention(home, batch, digest_value, db, environment, forward_check=state['proof'])
+            exercise_retention(home, batch, digest_value, db, environment, records, forward_check=state['proof'])
     proof = sql_phase(cluster, 'rollback', state).decode()
     print('config_apply_exit_resume=true config_reverse_exit_resume=true config_sql_fixture=postgresql sql_restart_replay=true')
     return digest_value, db, proof
 
 
-def exercise_retention(home, batch, digest_value, db, environment, *, rolled_back=False, forward_check=None):
+def exercise_retention(home, batch, digest_value, db, environment, records, *, rolled_back=False, forward_check=None):
     """Kill the offline mover after each first rename. Restart with saved bytes."""
     require_lab()
     tx, owner = batch
@@ -408,13 +417,20 @@ retention.relocate(home/'data',os.environ['LAB_BATCH'],home/'private',sys.argv[2
                 raise RuntimeError('Missing retention fence')
         if direction == 'park':
             if forward_check:
-                exercise_release(home, batch, digest_value, db, environment, forward_check, 'apply')
+                # Independent branch of the trial. Preserve the original transaction
+                # for the complete rollback and keep the original images untouched.
+                fork = home / 'release-copy'
+                fork.mkdir(mode=0o700)
+                subprocess.run(['cp', '-a', '--sparse=always', '--', home / 'data', home / 'private',
+                                home / '.env', home / 'policy', fork], timeout=120, check=True)
+                exercise_release(fork, batch, digest_value, db, environment, forward_check, 'apply', records)
+                assert (base / '.account-migration.pending').is_file()
             assert os.listdir(base / 'account-images') == [owner + '.img']
             assert set(os.listdir(base / 'account-meta')) == {owner + '.json', '.writer.lock'}
     print(f'after_rollback={rolled_back} retention_rename_crash_resume=true retention_return_crash_resume=true retention_fenced=true')
 
 
-def exercise_release(home, batch, digest_value, db, environment, proof, direction):
+def exercise_release(home, batch, digest_value, db, environment, proof, direction, records):
     """Abort immediately before release, then test lost acknowledgement after rollback."""
     require_lab()
     child = """import os,sys,pathlib,json
@@ -447,8 +463,10 @@ quota_finalize.finalize(*args,direction=sys.argv[3],sql_check=proof)
             raise RuntimeError('Quota finalization did not reach expected interruption')
         if step == 'before':
             assert marker.read_bytes() == original and not archived.exists()
-            if direction == 'apply':
-                break  # Keep the transaction fenced for the existing reversal test.
         else:
             assert not marker.exists() and archived.read_bytes() == original
-    print(f'quota_close_direction={direction} before_rename_fenced=true after_rename_checked={direction=="rollback"}')
+    from shared_account_storage import SharedAccountStorage
+    quota = 512 if direction == 'apply' else 1200
+    engine = SharedAccountStorage(base, max_quota_mib=quota)
+    verify_boot(engine, batch[1], records, environment, quota)
+    print(f'quota_close_direction={direction} before_rename_fenced=true after_rename_checked=true boot_after_release=true')
