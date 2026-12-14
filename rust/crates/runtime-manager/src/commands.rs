@@ -328,6 +328,9 @@ impl<O: ContainerOperations, G: StartGuard, S: DesiredStore> DurableCommands<O, 
             .map_err(|_| CommandError::WaitTimeout)?
             .map_err(|_| CommandError::WorkerFailed)?
     }
+    pub(crate) fn operations(&self) -> &O {
+        self.0.controller.operations()
+    }
     pub(crate) fn activity_book(&self) -> Arc<crate::activity::ActivityBook> {
         self.0.activity.clone()
     }

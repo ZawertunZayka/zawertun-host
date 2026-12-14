@@ -169,6 +169,19 @@ impl BollardOperations {
             inspect_slots: Arc::new(Semaphore::new(8)),
         })
     }
+    pub(crate) async fn terminal_binding(
+        &self,
+        project: Uuid,
+        owner: Uuid,
+    ) -> Option<(Docker, String)> {
+        if !self.inspect(project, owner).await.ok()?.running {
+            return None;
+        }
+        Some((
+            self.docker.clone(),
+            self.container(project).ok()?.id.clone(),
+        ))
+    }
     fn container(&self, project: Uuid) -> Result<&PinnedContainer, ControlError> {
         self.containers.get(&project).ok_or(ControlError::NotFound)
     }
@@ -267,6 +280,9 @@ impl<O: ContainerOperations, G: StartGuard> Clone for RuntimeControl<O, G> {
 }
 
 impl<O: ContainerOperations, G: StartGuard> RuntimeControl<O, G> {
+    pub(crate) fn operations(&self) -> &O {
+        &self.operations
+    }
     pub fn new(operations: O, scheduler: Scheduler, writer: WriterLock, guard: G) -> Self {
         Self {
             operations: Arc::new(operations),

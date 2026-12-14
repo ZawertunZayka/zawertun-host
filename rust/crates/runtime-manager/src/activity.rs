@@ -50,6 +50,7 @@ struct Entry {
     project: Uuid,
     kind: Kind,
     phase: Phase,
+    terminal_attached: bool,
 }
 impl Entry {
     fn view(&self, token: Uuid) -> View {
@@ -113,6 +114,7 @@ impl ActivityBook {
             owner,
             project,
             kind,
+            terminal_attached: false,
             phase: Phase::Reserved(now + Duration::from_secs(60)),
         };
         let view = entry.view(token);
@@ -174,6 +176,35 @@ impl ActivityBook {
         }
         Ok(entry.view(token))
     }
+    // The manager takes exclusive ownership before attempting Docker exec.
+    // A client cannot release the lease through the generic completion API.
+    pub(crate) async fn attach_terminal(
+        &self,
+        owner: Uuid,
+        project: Uuid,
+        token: Uuid,
+    ) -> Result<(), BookError> {
+        let mut entries = self.entries.lock().await;
+        let entry = entries
+            .get_mut(&token)
+            .filter(|e| {
+                e.owner == owner && e.project == project && matches!(e.kind, Kind::Terminal)
+            })
+            .ok_or(BookError::Missing)?;
+        if entry.terminal_attached || !matches!(entry.phase, Phase::Active(_)) {
+            return Err(BookError::InProgress);
+        }
+        entry.terminal_attached = true;
+        Ok(())
+    }
+    pub(crate) async fn terminal_exited(&self, token: Uuid) -> Result<(), BookError> {
+        let mut entries = self.entries.lock().await;
+        if !entries.get(&token).is_some_and(|e| e.terminal_attached) {
+            return Err(BookError::Missing);
+        }
+        entries.remove(&token);
+        Ok(())
+    }
     pub(crate) async fn complete(
         &self,
         owner: Uuid,
@@ -185,10 +216,13 @@ impl ActivityBook {
             .get(&token)
             .filter(|entry| entry.owner == owner && entry.project == project)
             .ok_or(BookError::Missing)?;
+        if entry.terminal_attached {
+            return Err(BookError::InProgress);
+        }
         match &entry.phase {
             Phase::Reserved(_) | Phase::Rejected => {}
             // Read the held permit to make ownership explicit; removal below is
-            // the only active-release path while the coordinator is alive.
+            // the release path for activities not owned by the terminal bridge.
             Phase::Active(lease) => {
                 let _ = lease;
             }
@@ -204,6 +238,34 @@ mod tests {
     use super::*;
     fn id(value: u128) -> Uuid {
         Uuid::from_u128(value)
+    }
+    #[tokio::test]
+    async fn manager_only_terminal_release() {
+        use zawertun_project_lifecycle::{Desired, Lifecycle, Observed};
+        let book = ActivityBook::default();
+        let life = Lifecycle::new(id(1), Desired::Enabled, Observed::Running);
+        let token = book
+            .reserve(id(2), id(1), Kind::Terminal)
+            .await
+            .ok()
+            .unwrap()
+            .token;
+        assert!(book.attach_terminal(id(2), id(1), token).await.is_err());
+        assert!(book.start(id(2), id(1), token).await.is_ok());
+        book.finish(token, Ok(life.acquire(LeaseKind::Terminal).unwrap()))
+            .await;
+        assert!(book.attach_terminal(id(3), id(1), token).await.is_err());
+        assert!(book.attach_terminal(id(2), id(3), token).await.is_err());
+        let (one, two) = tokio::join!(
+            book.attach_terminal(id(2), id(1), token),
+            book.attach_terminal(id(2), id(1), token)
+        );
+        assert_ne!(one.is_ok(), two.is_ok());
+        assert!(book.complete(id(2), id(1), token).await.is_err());
+        assert_eq!(life.snapshot().unwrap().terminal, 1);
+        assert!(book.terminal_exited(token).await.is_ok());
+        assert!(book.terminal_exited(token).await.is_err());
+        assert_eq!(life.snapshot().unwrap().terminal, 0);
     }
     #[tokio::test(start_paused = true)]
     async fn reservations_expire_but_started_and_failed_entries_never_do() {

@@ -79,6 +79,9 @@ impl<O: ContainerOperations, M: Metrics> Clone for BudgetedOperations<O, M> {
     }
 }
 impl<O: ContainerOperations, M: Metrics> BudgetedOperations<O, M> {
+    pub(crate) fn inner_operations(&self) -> &O {
+        &self.0.operations
+    }
     /// Consume an unreconciled ledger. `other_running` contains every managed
     /// SFTP/net2ftp companion, accounted even though this adapter cannot mutate
     /// them. Their reservations remain held for this adapter's entire lifetime.
