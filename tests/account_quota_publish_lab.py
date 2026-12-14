@@ -93,7 +93,7 @@ for project, owner in bindings.items():
         raise RuntimeError('Test copy remains attached')
 
 
-def run_publication_trial(root, source, staged, records):
+def run_publication_trial(root, source, staged, records, *, interrupted=False):
     require_lab()
     home = root / 'publication'
     home.mkdir(mode=0o700)
@@ -213,7 +213,7 @@ publication.os.replace=abrupt
     assert digest(source) == original_hash and digest(staged) == candidate_hash
     boot_copy(home, active, metadata, records, environment, 512)
     with tempfile.TemporaryDirectory(prefix='zh-quota-', dir='/tmp') as cluster:
-        digest_value, db, proof = run_config_trial(home, batch, intent, json.loads(metadata.read_bytes()), environment, cluster, old_raw, records)
+        digest_value, db, proof = run_config_trial(home, batch, intent, json.loads(metadata.read_bytes()), environment, cluster, old_raw, records, interrupted=interrupted)
     with (home / 'private' / 'sql-rollback.sha256').open('xb') as output:
         os.fchmod(output.fileno(), 0o600)
         output.write(proof.encode())
@@ -378,7 +378,7 @@ print(quota_inputs.export(os.environ['LAB_BATCH'],home/'private',sys.argv[2],'po
     return checksum
 
 
-def run_config_trial(home, batch, intent, manifest, environment, cluster, old_raw, records):
+def run_config_trial(home, batch, intent, manifest, environment, cluster, old_raw, records, *, interrupted):
     """Stop the disposable database before every config and image transition."""
     require_lab()
     from quota_config_plan import plan_quota_config
@@ -427,17 +427,26 @@ print('quota_activation_handoff='+action+' original_plan=true root_evidence_veri
 """
     for direction, first, final in (('forward', env, (plan.new_env, plan.new_policy)),
                                      ('reverse', policy, (plan.old_env, plan.old_policy))):
-        for stop, code, pair in ((first.name, 23, (plan.new_env, plan.old_policy)), ('', 0, final)):
+        steps = [(first.name, 23, (plan.new_env, plan.old_policy)), ('', 0, final)]
+        if interrupted:
+            # Roll back immediately after the first replace. Policy is still old.
+            steps = steps[:1] if direction == 'forward' else steps[1:]
+        for stop, code, pair in steps:
             result = subprocess.run([sys.executable, '-c', child, str(home), digest_value, direction, stop, *approved],
                                     env=environment, input=json.dumps([manifest, db]).encode(), timeout=120)
             if result.returncode != code or (env.read_bytes(), policy.read_bytes()) != pair:
                 raise RuntimeError('Quota config pair recovery failed')
             if not (home / 'data' / '.account-migration.pending').is_file():
                 raise RuntimeError('Missing batch fence')
-        if direction == 'forward':
+        if direction == 'forward' and not interrupted:
             exercise_retention(home, batch, digest_value, db, environment, records, forward_check=state['proof'])
     proof = sql_phase(cluster, 'rollback', state).decode()
-    print('config_apply_exit_resume=true config_reverse_exit_resume=true config_sql_fixture=postgresql sql_restart_replay=true')
+    if interrupted:
+        assert not (home / 'data' / ('.quota-config-' + tx + '.applied')).exists()
+        assert (home / 'data' / ('.quota-config-' + tx + '.interrupted')).is_file()
+        print('config_interrupted_direct_reverse=true config_sql_fixture=postgresql')
+    else:
+        print('config_apply_exit_resume=true config_reverse_exit_resume=true config_sql_fixture=postgresql sql_restart_replay=true')
     return digest_value, db, proof
 
 

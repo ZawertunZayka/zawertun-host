@@ -223,6 +223,9 @@ def main():
         assert digest(source) == original_hash
         from account_quota_publish_lab import run_publication_trial, run_worker_trial
         run_publication_trial(root, source, staged, records)
+        separate = root / 'interrupted'
+        separate.mkdir(mode=0o700)
+        run_publication_trial(separate, source, staged, records, interrupted=True)
         run_worker_trial(root)
         print('journal_abrupt_exit_fenced=true journal_verified_reopen=true journal_interruption_refused=true offline_copy_shrink_1200_to_512=true two_project_uids=true content_attributes_hardlinks=true original_sha256_unchanged=true readonly_rollback=true oversized_refused=true oversized_content_preserved=true inode_numbers_guaranteed=false production_ready=false')
     finally:
