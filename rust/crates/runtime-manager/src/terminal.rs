@@ -199,32 +199,49 @@ pub async fn serve<M: Metrics, G: StartGuard, S: DesiredStore>(
         Uuid::from_bytes(*owner),
         Uuid::from_bytes(*token),
     );
-    commands
-        .validate_activity_target(owner, project)
-        .await
-        .map_err(|_| Denied)?;
     let book = commands.activity_book();
     book.attach_terminal(owner, project, token)
         .await
         .map_err(|_| Denied)?;
-    let (docker, container) = commands
-        .operations()
-        .inner_operations()
-        .terminal_binding(project, owner)
-        .await
-        .ok_or(Unconfirmed)?;
-    let exec = docker
-        .create_exec(&container, options())
-        .await
-        .map_err(|_| Unconfirmed)?
-        .id;
-    if exec.len() != 64
-        || !exec
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
-        return Err(Unconfirmed);
-    }
+    // Before start_tty there is no process. Only this task can start the
+    // newly created exec. A refusal here must not strand an active lease.
+    let prepare = async {
+        commands
+            .validate_activity_target(owner, project)
+            .await
+            .map_err(|_| Denied)?;
+        let (docker, container) = commands
+            .operations()
+            .inner_operations()
+            .terminal_binding(project, owner)
+            .await
+            .ok_or(Unconfirmed)?;
+        let exec = docker
+            .create_exec(&container, options())
+            .await
+            .map_err(|_| Unconfirmed)?
+            .id;
+        if exec.len() != 64
+            || !exec
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            return Err(Unconfirmed);
+        }
+        commands
+            .validate_activity_target(owner, project)
+            .await
+            .map_err(|_| Denied)?;
+        Ok::<_, TerminalError>((docker, container, exec))
+    };
+    let (docker, container, exec) = match timeout(Duration::from_secs(8), prepare).await {
+        Ok(Ok(ready)) => ready,
+        _ => {
+            book.terminal_exited(token).await.map_err(|_| Unconfirmed)?;
+            return Err(Denied);
+        }
+    };
+    // From here on, only positive exit evidence can release this token.
     let stream = timeout(Duration::from_secs(10), start_tty(&docker, &exec))
         .await
         .map_err(|_| Unconfirmed)??;

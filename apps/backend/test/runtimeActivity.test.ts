@@ -73,3 +73,21 @@ test('unsafe socket paths, permissions and malformed owner IDs are refused local
   assert.equal(contacts,0);
  });
 });
+
+test('missing terminal listener cancels an unclaimed lease once and never retries a claimed one',async()=>{
+ for(const status of [204,409]){
+  const requests:string[]=[];
+  await fixture((req,res)=>{
+   requests.push(req.url!);
+   if(requests.length===1)return res.writeHead(201).end(body('reserved'));
+   if(requests.length===2)return res.writeHead(202).end(body('active'));
+   res.writeHead(status).end();
+  },async path=>{
+   const handle=await runtimeActivityClient(path)(target);
+   await assert.rejects(handle.attachTerminal(new AbortController().signal),/UNCONFIRMED/);
+   await assert.rejects(handle.attachTerminal(new AbortController().signal),/UNAVAILABLE/);
+   await assert.rejects(handle.confirmFinished(),/UNAVAILABLE/);
+   assert.deepEqual(requests,[base+'/reserve',base+'/'+token+'/start',base+'/'+token+'/complete']);
+  });
+ }
+});

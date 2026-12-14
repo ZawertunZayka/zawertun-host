@@ -70,15 +70,23 @@ export function runtimeActivityClient(socket:string){
     if(kind!=='terminal'||attached||completion)unavailable();
     attached=true;
     const path=dirname(socket)+'/terminal.sock';
-    await checkSocket(path).catch(unavailable);
-    return connectTerminal(path,[project,owner,token],signal);
+    try{
+     await checkSocket(path).catch(unavailable);
+     return await connectTerminal(path,[project,owner,token],signal);
+    }catch{
+     // Atomic cancellation races safely with Rust's attach_terminal. Once
+     // attached, the manager rejects generic completion and owns recovery.
+     await completeUnused();
+     throw new Unconfirmed();
+    }
    };
    let completion:Promise<void>|undefined;
+   const completeUnused=()=>completion??=send(socket,path+'/complete','POST',5000).then(r=>{
+    if(r.status!==204)throw new Unconfirmed();
+   });
    const confirmFinished=async()=>{
     if(attached)unavailable();
-    return completion??=send(socket,path+'/complete','POST',5000).then(r=>{
-     if(r.status!==204)throw new Unconfirmed();
-    });
+    return completeUnused();
    };
    const deadline=performance.now()+65000;
    let start=true,backoff=50;
