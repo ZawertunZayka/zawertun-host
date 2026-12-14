@@ -98,6 +98,13 @@ struct Intents {
     owner: Uuid,
 }
 impl RecoverySource for Intents {
+    async fn verify(&self, expected: &[Intent]) -> Result<(), StoreError> {
+        if self.page(Uuid::nil(), 1).await? != expected {
+            return Err(StoreError::StaleVersion);
+        }
+        Ok(())
+    }
+
     async fn page(&self, after: Uuid, _: i64) -> Result<Vec<Intent>, StoreError> {
         Ok(if after.is_nil() {
             vec![Intent {

@@ -108,6 +108,29 @@ impl IntentStore {
         rows.iter().map(parse_intent_row).collect()
     }
 
+    /// One statement snapshot after Docker inspection. The extra row catches
+    /// growth even if a new UUID sorts before an already scanned cursor.
+    pub async fn verify_recovery(&self, expected: &[Intent]) -> Result<(), Error> {
+        if expected.len() > 10_000 {
+            return Err(Error::InvalidPageSize);
+        }
+        let rows=sqlx::query("SELECT p.id,p.user_id,p.runtime,p.execution_mode,p.status,
+            NOT u.disabled AND (NOT u.banned OR (u.banned_until IS NOT NULL AND u.banned_until <= now())) AS eligible,
+            i.epoch,i.revision,i.desired FROM rust_project_intents i
+            LEFT JOIN projects p ON p.id=i.project_id LEFT JOIN users u ON u.id=p.user_id
+            ORDER BY i.project_id LIMIT $1")
+            .bind(expected.len() as i64+1).fetch_all(&self.pool).await?;
+        if rows.len() != expected.len() {
+            return Err(Error::StaleVersion);
+        }
+        for (row, intent) in rows.iter().zip(expected) {
+            if parse_intent_row(row)? != *intent {
+                return Err(Error::StaleVersion);
+            }
+        }
+        Ok(())
+    }
+
     /// Explicit one-time bootstrap for a single already existing project.
     /// The caller must put legacy operations in maintenance mode first.
     pub async fn bootstrap(&self, project: Uuid, owner: Uuid) -> Result<Intent, Error> {

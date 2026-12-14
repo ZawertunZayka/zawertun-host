@@ -61,6 +61,7 @@ impl StartGuard for Guard {
     }
 }
 struct SourceState {
+    snapshot: Mutex<Vec<Intent>>,
     pages: Mutex<VecDeque<Result<Vec<Intent>, StoreError>>>,
     calls: Mutex<Vec<(Uuid, i64)>>,
     blocked: bool,
@@ -78,6 +79,7 @@ impl std::ops::Deref for Source {
 impl Source {
     fn new(pages: Vec<Result<Vec<Intent>, StoreError>>, blocked: bool) -> Self {
         Self(Arc::new(SourceState {
+            snapshot: Mutex::new(pages.iter().flatten().flatten().copied().collect()),
             pages: Mutex::new(pages.into()),
             calls: Mutex::new(vec![]),
             blocked,
@@ -87,6 +89,13 @@ impl Source {
     }
 }
 impl RecoverySource for Source {
+    async fn verify(&self, expected: &[Intent]) -> Result<(), StoreError> {
+        if *self.snapshot.lock().unwrap() != expected {
+            return Err(StoreError::StaleVersion);
+        }
+        Ok(())
+    }
+
     async fn page(&self, after: Uuid, limit: i64) -> Result<Vec<Intent>, StoreError> {
         self.calls.lock().unwrap().push((after, limit));
         if self.blocked {
@@ -614,6 +623,40 @@ async fn empty_inventory_still_checks_for_unexpected_persistent_projects() {
         }
         assert_eq!(source.calls.lock().unwrap().len(), 1);
         assert_eq!(ops.inspections.load(Ordering::SeqCst), 0);
+        ops.assert_read_only();
+    }
+}
+
+#[tokio::test]
+async fn late_change_prevents_activation_even_after_successful_inspection() {
+    let rows = [intent(1, Desired::Enabled, true)];
+    for change in [
+        "owner", "revision", "eligible", "desired", "removed", "added",
+    ] {
+        let ops = Operations::new(&rows, true, false, None);
+        let source = Source::new(vec![Ok(rows.to_vec())], false);
+        {
+            let mut snapshot = source.snapshot.lock().unwrap();
+            match change {
+                "owner" => snapshot[0].owner = Uuid::from_u128(123),
+                "revision" => snapshot[0].version.revision += 1,
+                "eligible" => snapshot[0].eligible = false,
+                "desired" => snapshot[0].desired = Desired::ManualStopped,
+                "removed" => snapshot.clear(),
+                "added" => snapshot.push(intent(2, Desired::Enabled, true)),
+                _ => unreachable!(),
+            }
+        }
+        let (_dir, writer) = lock();
+        let result = RecoveryPlan::new(targets(&rows), RecoveryConfig::default())
+            .unwrap()
+            .recover(ops.clone(), scheduler(), writer, Guard, source)
+            .await;
+        assert!(
+            matches!(result, Err(RecoveryError::Source(StoreError::StaleVersion))),
+            "{change}"
+        );
+        assert_eq!(ops.inspections.load(Ordering::SeqCst), 1);
         ops.assert_read_only();
     }
 }

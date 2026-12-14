@@ -491,6 +491,32 @@ async fn desired_state_is_atomic_and_refuses_legacy_drift() {
         recovered.extend(page);
     }
     assert_eq!(recovered.len(), 300);
+    store.verify_recovery(&recovered).await.unwrap();
+    assert_eq!(
+        store.verify_recovery(&recovered[1..]).await,
+        Err(Error::StaleVersion)
+    );
+    let mut stale = recovered.clone();
+    stale[0].version.revision += 1;
+    assert_eq!(
+        store.verify_recovery(&stale).await,
+        Err(Error::StaleVersion)
+    );
+    sqlx::query("UPDATE users SET disabled=NOT disabled WHERE id=$1")
+        .bind(owner)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        store.verify_recovery(&recovered).await,
+        Err(Error::StaleVersion)
+    );
+    sqlx::query("UPDATE users SET disabled=NOT disabled WHERE id=$1")
+        .bind(owner)
+        .execute(&pool)
+        .await
+        .unwrap();
+    store.verify_recovery(&recovered).await.unwrap();
     assert!(recovered
         .windows(2)
         .all(|pair| pair[0].project < pair[1].project));

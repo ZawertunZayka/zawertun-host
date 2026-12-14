@@ -20,6 +20,7 @@ use zawertun_runtime_store::{Desired, Error as StoreError, Intent, IntentStore};
 use zawertun_scheduler::Scheduler;
 
 pub trait RecoverySource: Send + Sync {
+    fn verify(&self, expected: &[Intent]) -> impl Future<Output = Result<(), StoreError>> + Send;
     fn page(
         &self,
         after: Uuid,
@@ -27,6 +28,9 @@ pub trait RecoverySource: Send + Sync {
     ) -> impl Future<Output = Result<Vec<Intent>, StoreError>> + Send;
 }
 impl RecoverySource for IntentStore {
+    async fn verify(&self, expected: &[Intent]) -> Result<(), StoreError> {
+        self.verify_recovery(expected).await
+    }
     async fn page(&self, after: Uuid, limit: i64) -> Result<Vec<Intent>, StoreError> {
         self.recovery_page(after, limit).await
     }
@@ -203,7 +207,7 @@ impl RecoveryPlan {
                 projects: intents.len(),
                 ..RecoverySummary::default()
             };
-            for intent in intents {
+            for intent in &intents {
                 if !intent.eligible {
                     summary.suspended += 1;
                 }
@@ -237,6 +241,12 @@ impl RecoveryPlan {
                     _ => return Err(RecoveryError::Control(ControlError::NeedsReconcile)),
                 }
             }
+            // The first page may be minutes old by now. Check all owners,
+            // versions, intents and account restrictions in one DB snapshot.
+            timeout(self.config.query_timeout, source.verify(&intents))
+                .await
+                .map_err(|_| RecoveryError::QueryTimeout)?
+                .map_err(RecoveryError::Source)?;
             Ok(PendingRecovery {
                 controller,
                 summary,
