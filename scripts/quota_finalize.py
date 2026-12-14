@@ -55,16 +55,18 @@ def finalize(base, batch_id, snapshots, digest, root_json, db_json, *, direction
 
 
 def close_batch(base, batch_id, snapshots, digest, root_json, db_json, *, direction, sql_check,
-                journal_sha256, dry_run=True):
+                journal_sha256, dry_run=True, capture=None):
     """Validate first, then optionally finish retention and release under one lock."""
+    if capture is not None and (dry_run is not True or not callable(capture)):
+        raise ValueError('Capture requires a fenced dry run')
     if type(dry_run) is not bool or not isinstance(journal_sha256, str) or len(journal_sha256) != 64:
         raise ValueError('Explicit journal digest and boolean dry run required')
     return _finish(base, batch_id, snapshots, digest, root_json, db_json, direction, sql_check,
-                   journal_sha256, dry_run)
+                   journal_sha256, dry_run, capture)
 
 
 def _finish(base, batch_id, snapshots, digest, root_json, db_json, direction, sql_check,
-            journal_sha256, dry_run):
+            journal_sha256, dry_run, capture=None):
     if direction not in ('apply', 'rollback'):
         raise ValueError('Explicit final direction required')
     reverse = direction == 'rollback'
@@ -92,6 +94,9 @@ def _finish(base, batch_id, snapshots, digest, root_json, db_json, direction, sq
             if hashlib.sha256(raw).hexdigest() != journal_sha256:
                 raise ValueError('Unexpected quota journal')
             if dry_run:
+                if capture is not None:
+                    capture(raw)
+                    return 'captured_fenced'
                 return 'checked_fenced'
             _move(checked, batch_id, False)
             if _read(parent, PENDING, BatchJournal.LIMIT) != raw:

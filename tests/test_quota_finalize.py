@@ -116,6 +116,31 @@ class FinalizationTest(ActivationFixture, unittest.TestCase):
         self.addCleanup(tool.stop)
         return self.batch, direction, self.snapshots, self.digest
 
+    def test_capture_is_fenced_restartable_and_refuses_conflicts(self):
+        args = self.prepare_close()
+        dest = self.snapshots / 'journal-apply.json'
+        staged = self.snapshots / '.journal-apply.json.next'
+        dest.rename(staged)
+        self.assertEqual(quota_close.run('capture', *args), 'captured_fenced')
+        self.assertFalse(staged.exists())
+        self.assertEqual(dest.read_bytes(), self.marker.read_bytes())
+        self.assertEqual(quota_close.run('capture', *args), 'captured_fenced')
+        dest.write_bytes(b'conflicting')
+        with self.assertRaises(ValueError):
+            quota_close.run('capture', *args)
+        self.assertEqual(dest.read_bytes(), b'conflicting')
+        self.assertTrue(self.marker.is_file())
+
+    def test_capture_checks_sql_before_creating_evidence(self):
+        args = self.prepare_close()
+        dest = self.snapshots / 'journal-apply.json'
+        dest.unlink()
+        (self.snapshots / 'sql-apply.sha256').write_bytes(b'0'*64)
+        with self.assertRaises(ValueError):
+            quota_close.run('capture', *args)
+        self.assertFalse(dest.exists())
+        self.assertTrue(self.marker.is_file())
+
     def test_check_is_nonmutating_and_lost_commit_can_be_replayed(self):
         args = self.prepare_close()
         vault = self.base / ('.quota-retained-' + self.batch)

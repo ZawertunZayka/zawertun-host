@@ -479,7 +479,7 @@ pliki root 0600. Zapisz je trwale wraz z katalogiem (fsync).
 
 - `root-inventory.json` zawiera dokładne bajty wyniku collect_root.
 - `db-summary.json` zawiera dokładne bajty originalDbJson.
-- `journal-<direction>.json` jest kopią końcowego .account-migration.pending.
+- `journal-<direction>.json` tworzy polecenie `capture` z końcowego `.account-migration.pending`.
 - `sql-<direction>.sha256` zawiera świeży wynik verifyQuotaBatch.
 
 Ustaw direction na apply albo rollback zgodnie z zakończonym etapem.
@@ -487,12 +487,24 @@ Użyj wcześniej sprawdzonej sumy migawki. Polecenia dotyczą wyłącznie
 `/opt/zawertun-host/data`. Uruchom je z zaufanego katalogu instalacji.
 
 ```sh
+sudo python3 -B scripts/quota_close.py capture "$batch" "$direction" "$evidence" --snapshot-sha256 "$digest"
+# Po wyniku captured_fenced
 sudo python3 -B scripts/quota_close.py check "$batch" "$direction" "$evidence" --snapshot-sha256 "$digest"
 # Dopiero po wyniku checked_fenced i potwierdzeniu izolacji
 sudo python3 -B scripts/quota_close.py commit "$batch" "$direction" "$evidence" --snapshot-sha256 "$digest"
 # Po utracie odpowiedzi
 sudo python3 -B scripts/quota_close.py status "$batch" "$direction" "$evidence"
 ```
+
+Capture sprawdza dowód SQL, konfigurację i obrazy pod blokadą migracji.
+Zapisuje dziennik atomowo i odmawia nadpisania innej kopii. Po awarii
+przed zamknięciem można powtórzyć capture. Jeżeli proces zakończył się
+podczas commit, najpierw sprawdź status.
+
+Po przerwaniu aktywacji między zmianami plików konfiguracji można
+wykonać rollback bez kończenia aktywacji. Narzędzie zapisuje .interrupted
+zamiast .applied. Oba warianty wymagają zgodnych potwierdzeń .begin,
+.reverse i .restored oraz weryfikacji SQL. Nie twórz tych plików ręcznie.
 
 Check pozostawia blokadę migracji. Commit ponownie sprawdza dane, kończy
 przenoszenie pozostałych kopii i archiwizuje dziennik pod wspólną blokadą.

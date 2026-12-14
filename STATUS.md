@@ -1,3 +1,14 @@
+## 2026-12-15 — Interrupted quota activation
+
+Rollback after replacing only the first configuration file now records
+an explicit interruption. Image rollback and retention require either
+that receipt or the completed apply receipt, plus matching restoration
+and SQL verification. The new capture command saves the final journal
+under the maintenance locks before closure. Local discovery passed 233
+tests. The disposable CI lab now exercises both forward recovery and
+direct reversal after process exit. See [operator steps](docs/SHARED_ACCOUNT_STORAGE.md).
+Production limits and service binaries have not changed.
+
 ## 2026-12-14 — ext4 metadata and replay checks
 
 On Ubuntu the detached worker at 8ab9774 verified 65 entries from the

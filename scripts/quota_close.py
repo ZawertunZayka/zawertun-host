@@ -13,6 +13,7 @@ from quota_config_plan import _POLICY
 from quota_config_snapshot import _read
 from quota_cutover_plan import MAX_BYTES, load
 from quota_finalize import close_batch
+from quota_inputs import save_evidence
 
 BASE = Path('/opt/zawertun-host/data')
 
@@ -56,13 +57,21 @@ def run(action, batch, direction, evidence, snapshot_sha256=None):
     if os.geteuid() != 0:
         raise PermissionError('Root required')
     identity(batch)
-    if action not in ('status', 'check', 'commit', 'verify-boot', 'verify-broker') or direction not in ('apply', 'rollback'):
+    if action not in ('status', 'capture', 'check', 'commit', 'verify-boot', 'verify-broker') or direction not in ('apply', 'rollback'):
         raise ValueError('Invalid operation')
     parent = _POLICY.protected_parent(evidence / 'root-inventory.json')
     try:
         if stat.S_IMODE(os.fstat(parent).st_mode) != 0o700:
             raise ValueError('Private evidence directory required')
-        saved = _read(parent, 'journal-' + direction + '.json', BatchJournal.LIMIT)
+        filename = 'journal-' + direction + '.json'
+        if action == 'capture':
+            live = _POLICY.protected_parent(BASE / PENDING)
+            try:
+                saved = _read(live, PENDING, BatchJournal.LIMIT)
+            finally:
+                os.close(live)
+        else:
+            saved = _read(parent, filename, BatchJournal.LIMIT)
         current = journal_state(BASE, batch, direction, saved)
         if action == 'status' or (current == 'archived' and action not in ('verify-boot', 'verify-broker')):
             return current
@@ -77,6 +86,15 @@ def run(action, batch, direction, evidence, snapshot_sha256=None):
                 raise ValueError('Journal changed during mount check')
             return 'broker_verified' if action == 'verify-broker' else 'mounts_verified'
         proof = _read(parent, 'sql-' + direction + '.sha256', 65).decode('ascii').removesuffix('\n')
+        if action == 'capture':
+            def persist(raw):
+                if raw != saved or journal_state(BASE, batch, direction, raw) != 'pending':
+                    raise ValueError('Pending journal changed before capture')
+                save_evidence(parent, filename, '.' + filename + '.next', raw, BatchJournal.LIMIT)
+
+            return close_batch(BASE, batch, evidence, snapshot_sha256, root, db, direction=direction,
+                               sql_check=proof, journal_sha256=hashlib.sha256(saved).hexdigest(),
+                               capture=persist)
     finally:
         os.close(parent)
     close_batch(BASE, batch, evidence, snapshot_sha256, root, db, direction=direction,
@@ -90,7 +108,7 @@ def run(action, batch, direction, evidence, snapshot_sha256=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument('action', choices=('status', 'check', 'commit', 'verify-boot', 'verify-broker'))
+    parser.add_argument('action', choices=('status', 'capture', 'check', 'commit', 'verify-boot', 'verify-broker'))
     parser.add_argument('batch')
     parser.add_argument('direction', choices=('apply', 'rollback'))
     parser.add_argument('evidence', type=Path)

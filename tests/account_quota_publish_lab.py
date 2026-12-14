@@ -547,6 +547,8 @@ elif step=='lost':
  if quota_close.run('status',*args)!='archived' or quota_close.run('commit',*args)!='archived':
   raise RuntimeError('Lost acknowledgement was not recognized')
 else:
+ if quota_close.run('capture',*args)!='captured_fenced':
+  raise RuntimeError('Journal capture failed')
  if quota_close.run('status',*args)!='pending':
   raise RuntimeError('Pending transaction not recognized')
  quota_close.run('commit',*args)
@@ -556,15 +558,14 @@ else:
     original = marker.read_bytes()
     if (home / 'private' / 'db-summary.json').read_bytes() != db.encode():
         raise RuntimeError('SQL evidence changed before closure')
-    for name, content in (('journal-' + direction + '.json', original),
-                          ('sql-' + direction + '.sha256', proof.encode())):
-        if name == 'sql-rollback.sha256':
-            if (home / 'private' / name).read_bytes() != content:
-                raise RuntimeError('Rollback proof changed during image recovery')
-            continue
-        with (home / 'private' / name).open('xb') as output:
+    proof_path = home / 'private' / ('sql-' + direction + '.sha256')
+    if direction == 'rollback':
+        if proof_path.read_bytes() != proof.encode():
+            raise RuntimeError('Rollback proof changed during image recovery')
+    else:
+        with proof_path.open('xb') as output:
             os.fchmod(output.fileno(), 0o600)
-            output.write(content)
+            output.write(proof.encode())
             output.flush()
             os.fsync(output.fileno())
     archived = base / ('.quota-closed-' + batch[0] + '-' + direction)
@@ -573,6 +574,7 @@ else:
                                 env=environment, stdin=subprocess.DEVNULL, timeout=120)
         if result.returncode != expected:
             raise RuntimeError('Quota finalization did not reach expected interruption')
+        assert (home / 'private' / ('journal-' + direction + '.json')).read_bytes() == original
         if step == 'before':
             assert marker.read_bytes() == original and not archived.exists()
         else:
