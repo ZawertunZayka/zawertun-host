@@ -14,7 +14,7 @@ import sys
 import tempfile
 
 from quota_config_plan import _POLICY
-from quota_resize_trial import MIB, TARGET
+from quota_resize_trial import INVENTORY, MIB, TARGET
 
 STAGING = Path('/opt/zh-releases')
 WORKER = Path(__file__).with_name('quota_resize_trial.py')
@@ -25,7 +25,7 @@ def verify(output, report):
     if (info.st_size != TARGET or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600
             or info.st_uid != os.geteuid() or not stat.S_ISREG(info.st_mode)):
         raise ValueError('Untrusted candidate')
-    if (report['target_mib'] != TARGET // MIB or report['image_rollback_verified'] is not True
+    if (report.get('inventory') != INVENTORY or report['target_mib'] != TARGET // MIB or report['image_rollback_verified'] is not True
             or not re.fullmatch('[a-f0-9]{64}', report['source_sha256'])
             or type(report['entries_verified']) is not int or type(report['source_mib']) is not int):
         raise ValueError('Invalid worker output')
@@ -35,7 +35,7 @@ def verify(output, report):
         digest.update(chunk)
     if digest.hexdigest() != report['candidate_sha256'] or os.fstat(output.fileno()).st_ctime_ns != info.st_ctime_ns:
         raise ValueError('Read-back failed')
-    return {key: report[key] for key in ('source_sha256', 'candidate_sha256', 'source_mib',
+    return {key: report[key] for key in ('inventory', 'source_sha256', 'candidate_sha256', 'source_mib',
                                          'target_mib', 'entries_verified', 'image_rollback_verified')}
 
 

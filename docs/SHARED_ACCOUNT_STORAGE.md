@@ -916,3 +916,18 @@ Po przerwaniu ponów komendę z tym samym UUID i sumą. Jeśli proces zakończy�
 się po przeniesieniu obrazu, program sprawdzi sumę kandydata z potwierdzenia
 i dokończy wpis w dzienniku. Zmiana źródła lub nieznany obraz wymaga kontroli.
 Pozostaw blokadę startu. Nie przenoś ręcznie obrazów próbnych z kopii dziennej.
+
+### Metadata gate for offline preparation
+
+Run one revision throughout a batch. The isolated ext4 worker checks the
+root directory and descendants, including raw mtime fields, before and after
+resize and again after the scratch swap. It batches 64 numeric inode queries
+per debugfs process. Extended attributes (including POSIX ACLs and SELinux
+labels) are currently unsupported. If present, keep the source intact and
+stop migration. Do not remove labels or turn off enforcement to pass this gate.
+
+The worker report and the private candidate receipt carry the inventory
+version `ext4-mtime-no-xattrs-v1`. Replaying preparation with older or
+mismatched receipts is refused. Never edit receipts or remove a pending
+journal. For an in-flight legacy batch use its original version for recovery.
+A previous journal hash alone does not attest to the new inventory checks.

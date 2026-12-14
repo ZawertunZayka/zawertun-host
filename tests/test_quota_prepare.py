@@ -39,7 +39,7 @@ class PrepareTest(ActivationFixture, unittest.TestCase):
         path = self.snapshots / 'quota-candidate-abcdefgh'
         path.mkdir(mode=0o700)
         data = b'n'*512
-        report = dict(source_sha256=digest, source_mib=1200, target_mib=512, input_kind=kind,
+        report = dict(inventory=prep.quota_candidate.INVENTORY, source_sha256=digest, source_mib=1200, target_mib=512, input_kind=kind,
                       image_rollback_verified=True, candidate_sha256=hashlib.sha256(data).hexdigest())
         for name, raw in [('candidate.img', data), ('report.json', json.dumps(report).encode())]:
             (path / name).write_bytes(raw)
@@ -85,3 +85,17 @@ class PrepareTest(ActivationFixture, unittest.TestCase):
         with self.assertRaises(ValueError):
             prep.prepare(*self.args)
         self.assertFalse(self.marker.exists())
+
+    def test_refuse_legacy_or_mismatched_verified_receipt(self):
+        with patch.object(prep.quota_candidate, 'stage', side_effect=self.worker):
+            prep.prepare(*self.args)
+            path, = self.snapshots.glob('candidate-*.json')
+            saved = json.loads(path.read_bytes())
+            legacy = saved.copy()
+            del legacy['inventory']
+            for record in (legacy, dict(saved, target='a'*64)):
+                path.write_bytes(json.dumps(record).encode())
+                with self.assertRaisesRegex(ValueError, 'Invalid staging evidence'):
+                    prep.prepare(*self.args)
+        self.assertEqual(self.calls, 1)
+        self.assertEqual(self.image.read_bytes(), b'o'*1200)

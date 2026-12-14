@@ -12,6 +12,7 @@ import sys
 import tarfile
 import tempfile
 
+INVENTORY = 'ext4-mtime-no-xattrs-v1'
 MIB = 1024**2
 TARGET = 512 * MIB
 IMAGE = re.compile(r'account-images/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.img')
@@ -260,7 +261,8 @@ def trial_image(source, size, directory, *, candidate=None, source_sha256=None):
             raise ValueError('content or metadata changed during rehearsal')
         round_trip(active, image, original.digest(), target_inventory)
         if candidate is not None:
-            return dict(source_sha256=original.hexdigest(), candidate_sha256=write_candidate(image, candidate),
+            return dict(inventory=INVENTORY, source_sha256=original.hexdigest(),
+                        candidate_sha256=write_candidate(image, candidate),
                         entries_verified=len(before) - 1, source_mib=size // MIB, target_mib=TARGET // MIB,
                         image_rollback_verified=True, lost_found_created=created)
         return {'image_rollback_verified': True, 'entries_verified': len(before) - 1, 'source_mib': size // MIB, 'trial_mib': TARGET // MIB, 'clean': True, 'lost_found_created': created}

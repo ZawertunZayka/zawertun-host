@@ -1,3 +1,14 @@
+## 2026-12-14 — ext4 metadata and replay checks
+
+On Ubuntu the detached worker at 8ab9774 verified 65 entries from the
+daily archive, including mtime, resized the scratch pool from 1200 to
+512 MiB and checked rollback. The site returned HTTP 200 afterwards.
+Preparation now checks the inventory version even on replay. Local
+discovery passed 230 tests including a real two-batch ext4 fixture.
+Legacy batches require their original recovery tools. See
+[offline preparation](docs/SHARED_ACCOUNT_STORAGE.md). Production is
+still on the previous quota. No 300-site capacity result is implied.
+
 ## 2026-12-14 — Detached batch preparation and SQL recovery trial
 
 [CI on 927a752](https://github.com/ZawertunZayka/zawertun-host/actions/runs/49408434599)

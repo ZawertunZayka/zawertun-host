@@ -145,7 +145,7 @@ class Trial(unittest.TestCase):
             with self.assertRaises(ValueError):
                 trial.write_candidate(image, output)
         with (self.root / 'output').open('r+b') as output, patch.object(candidate, 'TARGET', 8):
-            report = dict(target_mib=0, image_rollback_verified=True, source_sha256='1'*64,
+            report = dict(inventory=trial.INVENTORY, target_mib=0, image_rollback_verified=True, source_sha256='1'*64,
                           candidate_sha256=digest, entries_verified=1, source_mib=1200)
             self.assertEqual(candidate.verify(output, report), report)
             output.seek(0)

@@ -52,6 +52,16 @@ def _inventory(pub, source, batch):
     return records, images
 
 
+def _receipt(fd, row):
+    saved = load(_read(fd, 'candidate-' + row['transaction'] + '.json', 4096))
+    if (saved.get('inventory') != quota_candidate.INVENTORY or saved['source'] != row['source_sha256']
+            or not re.fullmatch('[a-f0-9]{64}', saved['target'])
+            or not re.fullmatch(r'quota-candidate-[a-z0-9_]{8}', saved['staging'])
+            or (row['phase'] == 'verified' and saved['target'] != row['candidate_sha256'])):
+        raise ValueError('Invalid staging evidence')
+    return saved
+
+
 def _stage(pub, row, fd):
     names = pub._names(row)
     dest = names['candidate']
@@ -77,16 +87,15 @@ def _stage(pub, row, fd):
             report = load(_read(directory, 'report.json', 4096))
         finally:
             os.close(directory)
-        if (report['source_sha256'] != row['source_sha256'] or report['source_mib'] != row['source_mib']
+        if (report.get('inventory') != quota_candidate.INVENTORY
+                or report['source_sha256'] != row['source_sha256'] or report['source_mib'] != row['source_mib']
                 or report['input_kind'] != 'image' or report['image_rollback_verified'] is not True
                 or report['target_mib'] != 512):
             raise ValueError('Candidate not derived from source')
-        raw = json.dumps(dict(staging=name, source=row['source_sha256'], target=report['candidate_sha256'])).encode()
+        raw = json.dumps(dict(staging=name, source=row['source_sha256'], target=report['candidate_sha256'],
+                              inventory=report['inventory'])).encode()
         save_evidence(fd, receipt, staged, raw, 4096)
-    saved = load(_read(fd, receipt, 4096))
-    if (saved['source'] != row['source_sha256'] or not re.fullmatch('[a-f0-9]{64}', saved['target'])
-            or not re.fullmatch(r'quota-candidate-[a-z0-9_]{8}', saved['staging'])):
-        raise ValueError('Invalid staging evidence')
+    saved = _receipt(fd, row)
     path = quota_candidate.STAGING / saved['staging'] / 'candidate.img'
     parent = _POLICY.protected_parent(path)
     try:
@@ -144,6 +153,7 @@ def prepare(batch, evidence, snapshot_sha256):
                 raise ValueError('Unexpected candidate')
             for row in records:
                 if row['phase'] == 'verified':
+                    _receipt(fd, row)
                     pub._inspect_record(row)
             for row in records:
                 if row['phase'] == 'copying':
