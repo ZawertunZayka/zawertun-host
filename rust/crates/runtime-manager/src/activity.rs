@@ -51,6 +51,7 @@ struct Entry {
     kind: Kind,
     phase: Phase,
     terminal_attached: bool,
+    http_claimed: bool,
 }
 impl Entry {
     fn view(&self, token: Uuid) -> View {
@@ -115,6 +116,7 @@ impl ActivityBook {
             project,
             kind,
             terminal_attached: false,
+            http_claimed: false,
             phase: Phase::Reserved(now + Duration::from_secs(60)),
         };
         let view = entry.view(token);
@@ -175,6 +177,25 @@ impl ActivityBook {
             return Err(BookError::Missing);
         }
         Ok(entry.view(token))
+    }
+    // A trusted HTTP reader can dial once. It still owns completion after
+    // draining the response, or abandoning an unused connection.
+    pub(crate) async fn claim_http(
+        &self,
+        owner: Uuid,
+        project: Uuid,
+        token: Uuid,
+    ) -> Result<(), BookError> {
+        let mut entries = self.entries.lock().await;
+        let entry = entries
+            .get_mut(&token)
+            .filter(|e| e.owner == owner && e.project == project && matches!(e.kind, Kind::Http))
+            .ok_or(BookError::Missing)?;
+        if entry.http_claimed || !matches!(entry.phase, Phase::Active(_)) {
+            return Err(BookError::InProgress);
+        }
+        entry.http_claimed = true;
+        Ok(())
     }
     // The manager takes exclusive ownership before attempting Docker exec.
     // A client cannot release the lease through the generic completion API.
@@ -238,6 +259,31 @@ mod tests {
     use super::*;
     fn id(value: u128) -> Uuid {
         Uuid::from_u128(value)
+    }
+    #[tokio::test]
+    async fn http_claim_is_scoped_active_and_single_use() {
+        use zawertun_project_lifecycle::{Desired, Lifecycle, Observed};
+        let book = ActivityBook::default();
+        let life = Lifecycle::new(id(1), Desired::Enabled, Observed::Running);
+        let token = book
+            .reserve(id(2), id(1), Kind::Http)
+            .await
+            .ok()
+            .unwrap()
+            .token;
+        assert!(book.claim_http(id(2), id(1), token).await.is_err());
+        assert!(book.start(id(2), id(1), token).await.is_ok());
+        book.finish(token, Ok(life.acquire(LeaseKind::Http).unwrap()))
+            .await;
+        assert!(book.claim_http(id(3), id(1), token).await.is_err());
+        assert!(book.claim_http(id(2), id(3), token).await.is_err());
+        let (a, b) = tokio::join!(
+            book.claim_http(id(2), id(1), token),
+            book.claim_http(id(2), id(1), token)
+        );
+        assert_ne!(a.is_ok(), b.is_ok());
+        assert!(book.complete(id(2), id(1), token).await.is_ok());
+        assert!(book.claim_http(id(2), id(1), token).await.is_err());
     }
     #[tokio::test]
     async fn manager_only_terminal_release() {

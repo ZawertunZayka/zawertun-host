@@ -14,6 +14,7 @@ pub mod crash_fence;
 pub mod discovery;
 pub mod docker_transport;
 pub mod fleet_profile;
+pub mod http_bridge;
 pub mod intent;
 pub mod inventory;
 pub mod native_audit;
