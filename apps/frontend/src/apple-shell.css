@@ -203,3 +203,27 @@ input,select,textarea {background:var(--subtle)}
 
 h1,.auth-brand h1,.layout>aside .brand>span:last-child {font-family:"Nothing Local","Doto",ui-monospace,monospace;font-weight:700;letter-spacing:-.7px;font-variation-settings:"ROND" 100}
 .layout>aside .brand b {font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+
+/* Motion only. Keep the resting appearance and pointer targets unchanged. */
+@media (prefers-reduced-motion:no-preference) {
+ .workspace-rail :is(button,.rail-brand) svg {
+  transition:transform 240ms cubic-bezier(.2,.8,.25,1.35);
+ }
+ .layout>aside nav button svg,.layout>aside .external-nav svg {
+  transition:transform 180ms ease-out;
+ }
+ .auth-card .primary,.theme-toggle,.layout>main .primary,.tool-link,.project-card {
+  transition:background-color 150ms,border-color 150ms,transform 180ms cubic-bezier(.2,.8,.3,1);
+ }
+ @media (hover:hover) and (pointer:fine) {
+  .workspace-rail :is(button,.rail-brand):hover svg {transform:scale(1.34)}
+  .rail-shortcuts button:has(+ button:hover) svg,
+  .rail-shortcuts button:hover + button svg {transform:scale(1.13)}
+  .layout>aside nav button:hover svg,.layout>aside .external-nav:hover svg {transform:translateX(2px)}
+  .auth-card .primary:enabled:hover,.theme-toggle:hover,.layout>main .primary:enabled:hover,
+  .tool-link:hover,.project-card:hover {transform:translateY(-2px)}
+ }
+ .workspace-rail :is(button,.rail-brand):active svg {transform:scale(.94);transition-duration:80ms}
+ .auth-card .primary:enabled:active,.theme-toggle:active,.layout>main .primary:enabled:active,
+ .tool-link:active {transform:scale(.975);transition-duration:80ms}
+}

@@ -59,6 +59,21 @@ try{
   const rail=page.getByRole('navigation',{name:'Szybka nawigacja',exact:true});
   await rail.waitFor({state:'visible'});assert.match(await rail.getAttribute('class'),/\bworkspace-rail\b/);
   for(const name of ['Przegląd','Projekty','Pliki','Bazy danych','Pomoc','Ustawienia'])await rail.getByRole('button',{name:`Skrót: ${name}`,exact:true}).waitFor({state:'visible'});
+  const shortcut=rail.getByRole('button',{name:'Skrót: Projekty',exact:true});
+  const before=await shortcut.boundingBox();
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await shortcut.hover();
+  await page.waitForFunction(()=>{
+   const icons=[...document.querySelectorAll('.rail-shortcuts button svg')];
+   const scale=i=>new DOMMatrix(getComputedStyle(icons[i]).transform).a;
+   return scale(1)>1.25&&scale(0)>1.08&&scale(2)>1.08&&scale(3)===1;
+  });
+  assert.deepEqual(await shortcut.boundingBox(),before,'hover must preserve the click target');
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await page.waitForFunction(()=>[...document.querySelectorAll('.rail-shortcuts button svg')]
+   .every(icon=>getComputedStyle(icon).transform==='none'));
+  await page.mouse.move(0,0);
+  await page.emulateMedia({reducedMotion:'no-preference'});
   await rail.getByRole('button',{name:'Skrót: Projekty',exact:true}).focus();await page.keyboard.press('Enter');await page.waitForURL(/\/projects$/);await fits();
   await rail.getByRole('button',{name:'Skrót: Przegląd',exact:true}).click();await page.waitForURL(/\/dashboard$/);
   await page.setViewportSize({width:1100,height:1000});await rail.waitFor({state:'visible'});await fits();await page.setViewportSize({width:1440,height:1000});
