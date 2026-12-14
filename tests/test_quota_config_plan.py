@@ -81,6 +81,11 @@ class QuotaConfigPlanTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             planner.plan_quota_config(env.replace(b'5120', b'10240'), root.replace(b'HOST_DISK_RESERVE_MB=5120\n', b''))
 
+    def test_unknown_broker_setting_cannot_be_silently_removed(self):
+        env, root = self.inputs()
+        with self.assertRaises(ValueError):
+            planner.plan_quota_config(env, root + b'FUTURE_LIMIT=42\n')
+
     def test_reserve_minimum_utf8_nul_and_size_bounds(self):
         env, root = self.inputs()
         for raw in (env.replace(b'5120', b'5119'), env + b'\x00', env + b'\xff', b'x'*(planner.MAX_BYTES+1)):

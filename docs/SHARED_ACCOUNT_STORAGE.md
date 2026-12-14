@@ -389,3 +389,17 @@ The hosted fixture adds a child-process exit with 300 journal records. That
 count measures metadata handling only. SQL and config activation, independent
 inventory checks and final service recovery still require integration.
 
+
+## Offline configuration recovery
+
+Call quota_config_snapshot.capture with a separate private root directory,
+migration UUID, environment and policy paths, and both reviewed source hashes.
+The snapshot retains the exact source bytes and both derived files. It writes
+the completion record after syncing all four files and their directory.
+Persist the returned digest independently. Calling recover with that digest
+recomputes the plan and verifies both target files before returning it. Preserve
+any partial directory for investigation. Recovery never replaces live files.
+
+The batch journal now coordinates multiple filesystem publications under one
+marker. PostgreSQL-only maintenance, activation of the two config files and
+final validation before removing the marker remain separate integration work.

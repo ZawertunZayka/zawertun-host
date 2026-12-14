@@ -95,7 +95,7 @@ def bindings(data, owner, target, generation):
     return result
 
 
-def absence(raw, owner, summary, config):
+def absence(raw, owner, summary, config, source_quota):
     if not isinstance(raw, str):
         raise ValueError('Explicit root absence bytes required')
     encoded = raw.encode('utf-8')
@@ -104,7 +104,6 @@ def absence(raw, owner, summary, config):
         raise ValueError('Noncanonical absence attestation')
     keys(data, {'format', 'owner', 'transaction', 'sourceConfigSha256', 'sourceQuotaMb', 'poolAbsent', 'manifestAbsent', 'bindingsAbsent'})
     identity(data['transaction'])
-    source_quota = int(_POLICY.parse_policy(config.old_env.decode('utf-8'))['USER_STORAGE_MB'])
     if data['format'] != 'account-pool-absent-v1' or data['owner'] != owner or (summary['transaction'] is not None and data['transaction'] != summary['transaction']) or data['sourceConfigSha256'] != config.old_env_sha256 or type(data['sourceQuotaMb']) is not int or data['sourceQuotaMb'] != source_quota:
         raise ValueError('Absence attestation identity mismatch')
     if any(data[key] is not True for key in ('poolAbsent', 'manifestAbsent', 'bindingsAbsent')):
@@ -117,7 +116,7 @@ def validate_cutover(config_plan, root_inventory_json, db_summaries_json):
     try:
         if type(config_plan) is not ConfigPlan or config_plan != plan_quota_config(config_plan.old_env, config_plan.old_policy):
             raise ValueError('Untrusted configuration plan')
-        source_config = _POLICY.parse_policy(config_plan.old_env.decode('utf-8'))
+        source_quota = int(_POLICY.parse_policy(config_plan.old_env.decode('utf-8'))['USER_STORAGE_MB'])
         target_config = _POLICY.parse_policy(config_plan.new_env.decode('utf-8'))
         target = int(target_config['USER_STORAGE_MB'])
         root, db = load(root_inventory_json), load(db_summaries_json)
@@ -149,7 +148,7 @@ def validate_cutover(config_plan, root_inventory_json, db_summaries_json):
                     raise ValueError('Duplicate owner transaction')
                 transactions.add(summary['transaction'])
             digest(summary['sourceConfigSha256'])
-            if summary['sourceConfigSha256'] != config_plan.old_env_sha256 or type(summary['sourceQuotaMb']) is not int or summary['sourceQuotaMb'] != (target if unchanged else int(source_config['USER_STORAGE_MB'])) or type(summary['targetQuotaMb']) is not int or summary['targetQuotaMb'] != target:
+            if summary['sourceConfigSha256'] != config_plan.old_env_sha256 or type(summary['sourceQuotaMb']) is not int or summary['sourceQuotaMb'] != (target if unchanged else source_quota) or type(summary['targetQuotaMb']) is not int or summary['targetQuotaMb'] != target:
                 raise ValueError('Source or target quota configuration mismatch')
             if not unchanged and summary['sourceQuotaMb'] <= target:
                 raise ValueError('Mutation summary must describe a shrinking quota')
@@ -166,7 +165,7 @@ def validate_cutover(config_plan, root_inventory_json, db_summaries_json):
                 if summary['targetGeneration'] is not None:
                     raise ValueError('Unallocated owner has generation')
                 digest(summary['sourceAbsenceSha256'])
-                absence(entry['absenceRaw'], owner, summary, config_plan)
+                absence(entry['absenceRaw'], owner, summary, config_plan, source_quota)
                 expected = {}
             else:
                 raise ValueError('Unsupported owner kind')

@@ -1,3 +1,11 @@
+## Private configuration recovery
+
+Offline quota migration can now stage and verify both original and planned
+configuration files in a private directory. Unknown broker settings stop
+planning before they can be dropped. Source policy parsing is shared across
+all absence checks. The snapshot does not edit running configuration.
+Local tests covered interruptions, stale inputs, integrity and file permissions.
+
 ## Batch quota journal
 
 One protected pending file now holds up to 512 pool intents. Every owner must
@@ -25,7 +33,7 @@ body text retains system fonts. No external font requests or new dependencies.
 Only desktop sidebar has bounded blur, with reduced-transparency/forced-colors
 support. Production build and TypeScript check passed; final Chromium run passed all
 14 smoke scenarios, 4 request scenarios and both-theme design checks. Generated
-Monaco ESM and local font copies verified. CI for this UI change is pending.
+Monaco ESM and local font copies verified. CI 49283148401 passed for the UI change.
 Production server is powered off and was not modified.
 
 ## 2026-12-14 — quota planning accepted in CI

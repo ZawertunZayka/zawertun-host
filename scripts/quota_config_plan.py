@@ -36,7 +36,7 @@ class ConfigPlan:
     old_policy_reserve_explicit: bool
 
 
-def _scan(raw):
+def _scan(raw, *, policy_only=False):
     if not isinstance(raw, bytes) or len(raw) > MAX_BYTES or b'\x00' in raw:
         raise ValueError('Invalid bounded quota configuration')
     text = raw.decode('utf-8')
@@ -57,6 +57,8 @@ def _scan(raw):
         key, value = match.groups()
         # No shell evaluation; shlex detects unterminated quoted/escaped lines.
         shlex.split(value, comments=True, posix=True)
+        if policy_only and key not in _POLICY.KEYS:
+            raise ValueError('Unknown broker setting would be lost')
         if key in _POLICY.KEYS:
             if key in entries:
                 raise ValueError('Duplicate quota configuration setting')
@@ -83,7 +85,7 @@ def plan_quota_config(old_env, old_root_policy):
     """
     try:
         env_text, lines, env_keys = _scan(old_env)
-        root_text, _, root_keys = _scan(old_root_policy)
+        root_text, _, root_keys = _scan(old_root_policy, policy_only=True)
         old = _POLICY.parse_policy(env_text)
         root = _POLICY.parse_policy(root_text)
         for required in ('STORAGE_MODE', 'USER_STORAGE_MB'):

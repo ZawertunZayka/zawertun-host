@@ -272,3 +272,11 @@ owner, quota and transaction. This is a root caller prerequisite, not filesystem
 proof produced by the database helper; re-attest while writers remain stopped.
 Both variants share exact SQL CAS and cannot cross-use apply/rollback APIs or
 audit markers. Neither clears migration fences or activates services.
+
+## Quota configuration snapshots
+
+Treat the recovery directory as production secrets. Use a dedicated root-owned
+0700 directory outside projects and static roots. The offline caller holds
+maintenance locks and pins the returned SHA-256 digest in its separate trusted
+migration record. A digest stored beside a snapshot alone cannot establish
+authenticity. Do not log the recovered plan or export the raw snapshot.
