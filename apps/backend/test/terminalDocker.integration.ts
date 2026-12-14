@@ -15,6 +15,8 @@ import {managedTerminal} from '../src/managedTerminal.js';
 import {runtimeActivityClient} from '../src/runtimeActivity.js';
 import {dirname} from 'node:path';
 import {createConnection,isIPv4} from 'node:net';
+import postgres from 'postgres';
+import {managedPhpResolver} from '../src/projectProxy.js';
 import {managedHttpReader} from '../src/managedHttp.js';
 
 const env=process.env;
@@ -52,13 +54,15 @@ assert.equal(inspect.Config.User,'1000:1000');
 const runtime=managed?runtimeActivityClient(root+'/control.sock'):null;
 const host='ci-php-lab.example.test';
 const httpRequest={method:'GET',path:'/',host,signal:new AbortController().signal};
-let connections=0;
-const read=runtime&&managedHttpReader({
- acquire:runtime,
- // Fixed private fixture binding. The post-stop attempt intentionally
- // presents a stale running record to exercise the manager's own refusal.
- resolve:async()=>({project:env.ZAWERTUN_TEST_PROJECT!,owner:env.ZAWERTUN_TEST_OWNER!,
-  container:id,host,epoch:env.ZAWERTUN_TEST_PROJECT!,revision:'0',runtime:'php',mode:'docker',status:'running',eligible:true}),
+const sql=managed?postgres({host:root+'/pgsocket',port:5432,username:'zh_route_reader',
+ database:'zawertun_runtime_exercise_test',max:1,connect_timeout:3,idle_timeout:5}):null;
+const resolve=sql&&managedPhpResolver(sql,'example.test');
+let connections=0,admissions=0;
+let cached:Awaited<ReturnType<ReturnType<typeof managedPhpResolver>>>=null;
+let simulateStale=false;
+const read=runtime&&resolve&&managedHttpReader({
+ acquire:target=>{admissions++;return runtime(target);},
+ resolve:async name=>simulateStale?cached:resolve(name),
  connect:async(_,signal)=>{
   connections++;
   await writeFile(root+'/http-connected','',{flag:'wx',mode:0o600});
@@ -80,8 +84,18 @@ const read=runtime&&managedHttpReader({
   }
  },
 });
-if(read){
+if(read&&resolve&&sql){
  await waitFor(root+'/http-admitted',40);
+ const [permissions]=await sql`select current_user as username,
+  has_table_privilege(current_user,'projects','UPDATE') as can_update,
+  has_table_privilege(current_user,'rust_project_intents','UPDATE') as can_change_intent`;
+ assert.equal(permissions.username,'zh_route_reader');
+ assert.equal(permissions.can_update,false);
+ assert.equal(permissions.can_change_intent,false);
+ cached=await resolve(host);
+ assert.ok(cached&&cached.project===env.ZAWERTUN_TEST_PROJECT&&cached.owner===env.ZAWERTUN_TEST_OWNER&&cached.container===id);
+ await assert.rejects(read({...httpRequest,host:'missing.example.test'},async()=>{}),/PHP_ROUTE_UNAVAILABLE/);
+ assert.equal(admissions,0);
  let body='';
  const status=await read(httpRequest,async(_,chunk)=>{body+=chunk.toString();});
  assert.equal(status,200);
@@ -147,9 +161,14 @@ try{
   await writeFile(root+'/terminal-active','',{flag:'wx',mode:0o600});
   await waitFor(root+'/terminal-draining',35);
   assert.ok(read);
+  await assert.rejects(read(httpRequest,async()=>{}),/PHP_ROUTE_UNAVAILABLE/);
+  assert.equal(admissions,1);
+  // A stale gateway must still be refused by the manager itself.
+  simulateStale=true;
   await assert.rejects(read(httpRequest,async()=>{}),/RUNTIME_ACTIVITY_UNAVAILABLE/);
   assert.equal(connections,1);
-  console.log('http_woke_php=true stale_http_after_stop_denied=true');
+  assert.equal(admissions,2);
+  console.log('http_woke_php=true stale_http_after_stop_denied=true sql_http_after_stop_denied=true');
   socket.send(JSON.stringify({input:"printf 'DRAIN=%s\\n' \"$(id -u)\"\n"}));
   await expectOutput('DRAIN=1000');
   // Keep the second exec alive briefly after its client disappears.
@@ -182,6 +201,7 @@ try{
  }
 }finally{
  client?.terminate();
+ await sql?.end({timeout:1});
  await app.close();
  await rm(directory,{force:true,recursive:true});
 }

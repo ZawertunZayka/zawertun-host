@@ -570,6 +570,14 @@ print(f"INSERT INTO project_runtime_configuration(project_id,owner_id,generation
 PYPHP
 cat rust/crates/runtime-store/migrations/001_create_intents.sql >> "$lab_root/runtime.sql"
 printf "INSERT INTO rust_project_intents(project_id,epoch,revision,desired) VALUES('%s','%s',0,'enabled');\n" "$project" "$project" >> "$lab_root/runtime.sql"
+# Restricted SQL identity for the backend HTTP reader on the private lab socket.
+cat >> "$lab_root/runtime.sql" <<'SQLROUTE'
+CREATE ROLE zh_route_reader LOGIN CONNECTION LIMIT 1;
+ALTER ROLE zh_route_reader SET statement_timeout = '3s';
+GRANT SELECT (id,user_id,container_id,runtime,execution_mode,status,slug) ON projects TO zh_route_reader;
+GRANT SELECT (id,disabled,banned,banned_until) ON users TO zh_route_reader;
+GRANT SELECT (project_id,epoch,revision,desired) ON rust_project_intents TO zh_route_reader;
+SQLROUTE
 docker exec -i "$postgres_id" psql -X -v ON_ERROR_STOP=1 -h /run/zh-postgres -U zawertun -d zawertun_runtime_exercise_test < "$lab_root/runtime.sql" >/dev/null
 export ZAWERTUN_EXPERIMENTAL_RUNTIME=1
 export ZAWERTUN_AUDIT_DATABASE_URL
