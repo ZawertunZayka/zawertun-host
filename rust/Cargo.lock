@@ -1998,8 +1998,8 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "bollard",
- "futures-util",
  "http-body-util",
+ "httparse",
  "libc",
  "serde",
  "serde_json",

@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
+httparse = "1.10.1"
 axum = "0.8.9"
 bollard = { version = "0.21.1", default-features = false, features = ["pipe"] }
 serde = { version = "1", features = ["derive"] }

@@ -77,8 +77,8 @@ export function runtimeActivityClient(socket:string){
    const confirmFinished=async()=>{
     if(attached)unavailable();
     return completion??=send(socket,path+'/complete','POST',5000).then(r=>{
-    if(r.status!==204)throw new Unconfirmed();
-   });
+     if(r.status!==204)throw new Unconfirmed();
+    });
    };
    const deadline=performance.now()+65000;
    let start=true,backoff=50;

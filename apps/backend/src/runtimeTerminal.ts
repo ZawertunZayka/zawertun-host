@@ -13,8 +13,21 @@ export async function connectTerminal(path:string,ids:[string,string,string],sig
   const header=Buffer.from(ids.join('').replaceAll('-',''),'hex');
   if(header.length!==48)throw Error('Invalid terminal identity');
   socket.write(header);
-  const [first]=await once(socket,'data',{signal:deadline}) as [Buffer];
-  socket.pause();
+  const first=await new Promise<Buffer>((resolve,reject)=>{
+   function rejectClosed(){reject(Error('Terminal closed during setup'));}
+   socket.setTimeout(10000,()=>socket.destroy());
+   socket.once('close',rejectClosed);
+   socket.once('error',rejectClosed);
+   socket.once('end',rejectClosed);
+   socket.once('data',data=>{
+    socket.pause();
+    socket.setTimeout(0);
+    socket.off('close',rejectClosed);
+    socket.off('error',rejectClosed);
+    socket.off('end',rejectClosed);
+    resolve(data);
+   });
+  });
   if(first[0]!==1)throw Error('Terminal refused');
   const io=new Duplex({
    read(){socket.resume();},

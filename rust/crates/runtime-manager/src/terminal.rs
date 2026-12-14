@@ -8,10 +8,9 @@ use crate::{
     intent::StartGuard,
 };
 use bollard::{
-    exec::{CreateExecOptions, ResizeExecOptions, StartExecOptions, StartExecResults},
+    exec::{CreateExecOptions, ResizeExecOptions},
     Docker,
 };
-use futures_util::StreamExt;
 use std::time::Duration;
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
@@ -66,17 +65,75 @@ async fn read_frame(
     }
 }
 
-async fn pump(mut peer: UnixStream, docker: &Docker, id: &str, attached: StartExecResults) {
-    let StartExecResults::Attached {
-        mut output,
-        mut input,
-    } = attached
-    else {
-        return;
-    };
-    if peer.write_u8(1).await.is_err() {
+// A TTY is a raw byte stream, not Docker's multiplexed log format.
+// Bollard 0.21 decodes start_exec output through a log decoder even for TTY.
+// Bound upgrade headers and forward opaque bytes without interpreting them.
+async fn read_upgrade(stream: &mut UnixStream) -> Result<Vec<u8>, TerminalError> {
+    let mut buffer = [0; 8192];
+    let mut used = 0;
+    loop {
+        let n = stream
+            .read(&mut buffer[used..])
+            .await
+            .map_err(|_| Unconfirmed)?;
+        if n == 0 {
+            return Err(Unconfirmed);
+        }
+        used += n;
+        let mut headers = [httparse::EMPTY_HEADER; 32];
+        let mut response = httparse::Response::new(&mut headers);
+        let httparse::Status::Complete(offset) =
+            response.parse(&buffer[..used]).map_err(|_| Unconfirmed)?
+        else {
+            continue;
+        };
+        let header = |name: &str, value: &[u8]| {
+            response
+                .headers
+                .iter()
+                .any(|h| h.name.eq_ignore_ascii_case(name) && h.value.eq_ignore_ascii_case(value))
+        };
+        if response.code != Some(101)
+            || !header("upgrade", b"tcp")
+            || !header("connection", b"upgrade")
+        {
+            return Err(Unconfirmed);
+        }
+        return Ok(buffer[offset..used].to_vec());
+    }
+}
+
+async fn start_tty(docker: &Docker, id: &str) -> Result<(UnixStream, Vec<u8>), TerminalError> {
+    let version = docker.client_version();
+    if version.major_version != 1 || !(44..=53).contains(&version.minor_version) {
+        return Err(Unconfirmed);
+    }
+    let mut stream = UnixStream::connect("/var/run/docker.sock")
+        .await
+        .map_err(|_| Unconfirmed)?;
+    if stream.peer_cred().map_err(|_| Unconfirmed)?.uid() != 0 {
+        return Err(Unconfirmed);
+    }
+    let body = r#"{"Detach":false,"Tty":true}"#;
+    let request=format!("POST /v1.{}/exec/{id}/start HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: tcp\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",version.minor_version,body.len());
+    stream
+        .write_all(request.as_bytes())
+        .await
+        .map_err(|_| Unconfirmed)?;
+    let first = read_upgrade(&mut stream).await?;
+    Ok((stream, first))
+}
+
+async fn pump(
+    mut peer: UnixStream,
+    docker: &Docker,
+    id: &str,
+    (mut stream, first): (UnixStream, Vec<u8>),
+) {
+    if peer.write_u8(1).await.is_err() || peer.write_all(&first).await.is_err() {
         return;
     }
+    let (mut output, mut input) = stream.split();
     let (mut reader, mut writer) = peer.split();
     let to_container = async {
         let mut buf = [0; 8192];
@@ -99,13 +156,7 @@ async fn pump(mut peer: UnixStream, docker: &Docker, id: &str, attached: StartEx
             }
         }
     };
-    let to_peer = async {
-        while let Some(Ok(chunk)) = output.next().await {
-            if writer.write_all(chunk.as_ref()).await.is_err() {
-                return;
-            }
-        }
-    };
+    let to_peer = tokio::io::copy(&mut output, &mut writer);
     tokio::select! { _=to_container=>{}, _=to_peer=>{} }
 }
 
@@ -174,20 +225,9 @@ pub async fn serve<M: Metrics, G: StartGuard, S: DesiredStore>(
     {
         return Err(Unconfirmed);
     }
-    let stream = docker
-        .start_exec(
-            &exec,
-            Some(StartExecOptions {
-                tty: true,
-                detach: false,
-                output_capacity: Some(8192),
-            }),
-        )
+    let stream = timeout(Duration::from_secs(10), start_tty(&docker, &exec))
         .await
-        .map_err(|_| Unconfirmed)?;
-    if !matches!(stream, StartExecResults::Attached { .. }) {
-        return Err(Unconfirmed);
-    }
+        .map_err(|_| Unconfirmed)??;
     let _ = timeout(
         Duration::from_secs(1800),
         pump(peer, &docker, &exec, stream),
@@ -206,6 +246,25 @@ pub async fn serve<M: Metrics, G: StartGuard, S: DesiredStore>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn upgrade_preserves_binary_tty_bytes_and_bounds_headers() {
+        let (mut peer, mut daemon) = UnixStream::pair().unwrap();
+        daemon
+            .write_all(b"HTTP/1.1 101 UPGRADED\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n\0abc")
+            .await
+            .unwrap();
+        assert_eq!(read_upgrade(&mut peer).await.unwrap(), b"\0abc");
+        for bad in [
+            b"HTTP/1.1 200 OK\r\n\r\n".as_slice(),
+            b"HTTP/1.1 101 Switching Protocols\r\n\r\n",
+            &[b'A'; 8192],
+        ] {
+            let (mut peer, mut daemon) = UnixStream::pair().unwrap();
+            daemon.write_all(bad).await.unwrap();
+            daemon.shutdown().await.unwrap();
+            assert!(read_upgrade(&mut peer).await.is_err());
+        }
+    }
     #[tokio::test]
     async fn limits_frames_before_reading_payload() {
         let mut buf = [0; 8192];
