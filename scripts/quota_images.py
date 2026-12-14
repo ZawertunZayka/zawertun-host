@@ -87,11 +87,9 @@ def run(action, batch, evidence, snapshot_sha256, journal_sha256, inputs_sha256)
             for path, expected in ((activation.ENV_PATH, config.old_env), (activation.POLICY_PATH, config.old_policy)):
                 if _POLICY.read_environment(path).encode() != expected:
                     raise ValueError('Source policy drift')
-            prefix = '.quota-config-' + batch
-            receipts = [activation._optional(parent, prefix + suffix, 64)
-                        for suffix in ('.begin', '.applied', '.reverse', '.restored')]
+            receipts = activation.read_receipts(parent, batch)
             if reverse:
-                if not all(receipts) or len(set(receipts)) != 1:
+                if not receipts[0] or not activation.committed(receipts, receipts[0], True):
                     raise ValueError('Restore configuration first')
                 db = _read(fd, 'db-summary.json', MAX_BYTES)
                 root = _read(fd, 'root-inventory.json', MAX_BYTES)
@@ -112,7 +110,7 @@ def run(action, batch, evidence, snapshot_sha256, journal_sha256, inputs_sha256)
             if reverse:
                 published = [dict(row, phase='published') for row in records]
                 expected = activation._evidence_token(batch, snapshot_sha256, summary, published, unchanged)
-                if receipts != [expected] * 4:
+                if not activation.committed(receipts, expected, True):
                     raise ValueError('SQL and configuration receipts disagree')
             if actual != inputs:
                 raise ValueError('Storage no longer matches approved inputs')

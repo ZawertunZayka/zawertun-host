@@ -127,6 +127,21 @@ def _optional(fd, name, maximum):
         return None
 
 
+RECEIPTS = ('.begin', '.applied', '.reverse', '.restored', '.interrupted')
+
+
+def read_receipts(fd, batch):
+    return tuple(_optional(fd, '.quota-config-' + batch + suffix, 64) for suffix in RECEIPTS)
+
+
+def committed(receipts, token, rollback):
+    if not rollback:
+        return receipts == (token, token, None, None, None)
+    # An interrupted activation must never manufacture a successful apply.
+    return receipts in ((token, token, token, token, None),
+                        (token, None, token, token, token))
+
+
 def _seal(fd, name):
     file = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
     try:
@@ -200,14 +215,19 @@ def activate(base, batch_id, snapshots, digest, root_json, db_json, *, rollback=
             files.append((parent, path.name))
         before, after = (plan.old_env, plan.old_policy), (plan.new_env, plan.new_policy)
         prefix = '.quota-config-' + batch_id
-        names = [prefix + suffix for suffix in ('.begin', '.applied', '.reverse', '.restored')]
-        begin, applied, reverse, restored = [_optional(fd, n, 64) for n in names]
-        if any(value not in (None, token) for value in (begin, applied, reverse, restored)):
+        names = [prefix + suffix for suffix in RECEIPTS]
+        receipts = read_receipts(fd, batch_id)
+        begin, applied, reverse, restored, interrupted = receipts
+        if any(value not in (None, token) for value in receipts):
             raise ValueError('Stale activation evidence')
         current = _pair(files)
         if begin is None:
-            if rollback or applied or reverse or restored or current != before:
+            if rollback or applied or reverse or restored or interrupted or current != before:
                 raise ValueError('Missing activation intent or stale configuration')
+        if interrupted and (applied or not rollback):
+            raise ValueError('Conflicting activation direction')
+        if reverse and not (applied or interrupted):
+            raise ValueError('Missing prior activation outcome')
         if restored and (not reverse or current != before):
             raise ValueError('Inconsistent restoration receipt')
         if applied and not reverse and current != after:
@@ -216,6 +236,8 @@ def activate(base, batch_id, snapshots, digest, root_json, db_json, *, rollback=
             raise ValueError('Already reversing configuration')
         _receipt(fd, names[0], token)
         if rollback:
+            if applied is None:
+                _receipt(fd, names[4], token)
             _receipt(fd, names[2], token)
         _commit(files, before, after, batch_id, rollback)
         _receipt(fd, names[3 if rollback else 1], token)

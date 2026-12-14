@@ -304,7 +304,7 @@ class BatchJournal(QuotaJournal):
         self._held()
         prefix = '.quota-config-' + self.batch_id
         receipts = {}
-        for suffix in ('.begin', '.applied', '.reverse', '.restored'):
+        for suffix in ('.begin', '.applied', '.reverse', '.restored', '.interrupted'):
             try:
                 file = os.open(prefix + suffix, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=self.fd)
             except FileNotFoundError:
@@ -317,7 +317,9 @@ class BatchJournal(QuotaJournal):
                 receipts[suffix] = value
                 os.fsync(file)
         if receipts:
-            if not {'.begin', '.reverse', '.restored'} <= receipts.keys() or len(set(receipts.values())) != 1:
+            if (not {'.begin', '.reverse', '.restored'} <= receipts.keys()
+                    or ('.applied' in receipts) == ('.interrupted' in receipts)
+                    or len(set(receipts.values())) != 1):
                 raise ValueError('Restore quota configuration before image rollback')
             os.fsync(self.fd)
         return super().begin_rollback(transaction, expected_phase, expected_generation)

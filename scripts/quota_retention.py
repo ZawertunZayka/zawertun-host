@@ -54,11 +54,7 @@ def _checked(base, batch_id, snapshots, digest, root_json, db_json, *, restore, 
             # Reconstruct the original activation digest after verified image rollback.
             records = [dict(record, phase='published') for record in records]
         token = activation._evidence_token(batch_id, digest, summary, records, unchanged)
-        prefix = '.quota-config-' + batch_id
-        receipts = [activation._optional(parent, prefix + suffix, 64)
-                    for suffix in ('.begin', '.applied', '.reverse', '.restored')]
-        expected_receipts = [token] * 4 if rolled_back else [token, token, None, None]
-        if receipts != expected_receipts:
+        if not activation.committed(activation.read_receipts(parent, batch_id), token, rolled_back):
             raise ValueError('Committed configuration for selected direction required')
         files = []
         for path in (activation.ENV_PATH, activation.POLICY_PATH):

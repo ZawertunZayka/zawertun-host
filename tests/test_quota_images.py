@@ -1,6 +1,7 @@
 """Crash and all-owner preflight checks with small stand-ins for offline files."""
 import hashlib
 import json
+import os
 import pathlib
 import sys
 import unittest
@@ -12,6 +13,7 @@ from account_quota_journal import PENDING
 import account_quota_publication as publication
 from quota_config_plan import plan_with_verified_budget
 from quota_images import run
+from quota_finalize import close_batch
 from quota_inputs import export
 from test_quota_config_activation import ActivationFixture
 from test_quota_cutover_plan import encoded
@@ -109,3 +111,46 @@ class ImageBatchTest(ActivationFixture, unittest.TestCase):
         self.assertEqual(run('rollback', *self.args)['moved'], 0)
         self.assertEqual(self.image.read_bytes(), b'o'*1200)
         self.assertTrue(self.marker.exists())
+
+    def test_interrupted_config_reverses_images_and_closes_without_fake_apply(self):
+        self.prepare(1)
+        run('publish', *self.args)
+        replace = os.replace
+
+        def interrupt(src, dst, **kwargs):
+            replace(src, dst, **kwargs)
+            if dst == self.env.name:
+                raise InterruptedError()
+
+        with patch.object(os, 'replace', side_effect=interrupt), self.assertRaises(InterruptedError):
+            self.activate()
+        self.assert_pair(self.config.new_env, self.config.old_policy)
+        self.activate(rollback=True)
+        self.assert_pair(self.config.old_env, self.config.old_policy)
+        prefix = '.quota-config-' + self.batch
+        interrupted = self.base / (prefix + '.interrupted')
+        self.assertFalse((self.base / (prefix + '.applied')).exists())
+        root, db = encoded(self.root), encoded(self.db)
+        self.save('db-summary.json', db)
+        self.save('root-inventory.json', root)
+        token = '\n'.join(['quota-verified-v1', self.batch, 'rollback', self.config.old_env_sha256,
+                           hashlib.sha256(db).hexdigest()])
+        proof = hashlib.sha256(token.encode()).hexdigest()
+        self.save('sql-rollback.sha256', proof.encode())
+        original = interrupted.read_bytes()
+        interrupted.write_bytes(b'0'*64)
+        with self.assertRaises(ValueError):
+            run('rollback', *self.args)
+        self.assertEqual(self.image.read_bytes(), b'n'*512)
+        interrupted.write_bytes(original)
+        self.assertEqual(run('rollback', *self.args)['moved'], 1)
+        self.assertEqual(self.image.read_bytes(), b'o'*1200)
+        args = (self.base, self.batch, self.snapshots, self.digest, root, db)
+        kwargs = dict(direction='rollback', sql_check=proof,
+                      journal_sha256=hashlib.sha256(self.marker.read_bytes()).hexdigest())
+        self.assertEqual(close_batch(*args, **kwargs), 'checked_fenced')
+        self.assertTrue(self.marker.exists())
+        archive = close_batch(*args, **kwargs, dry_run=False)
+        self.assertTrue((self.base / archive).is_file())
+        self.assertFalse(self.marker.exists())
+        self.assertFalse((self.base / (prefix + '.applied')).exists())
