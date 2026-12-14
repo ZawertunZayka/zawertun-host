@@ -215,5 +215,66 @@ class QuotaJournalTest(unittest.TestCase):
                 store.read()
 
 
+
+
+class BatchTest(unittest.TestCase):
+    setUp = QuotaJournalTest.setUp
+
+    def batch(self, record):
+        return journal.BatchJournal(self.base, self.batch_id, record['owner'])
+
+    def records(self, size):
+        self.batch_id = str(uuid.uuid4())
+        return [dict(self.record, owner=str(uuid.uuid4()), transaction=str(uuid.uuid4()),
+                     old_generation=str(uuid.uuid4()), new_generation=str(uuid.uuid4())) for _ in range(size)]
+
+    def test_batch_300_preserves_all_other_records_and_rejects_legacy_reader(self):
+        rows = self.records(300)
+        with self.batch(rows[0]) as store:
+            store.begin_batch(rows)
+        last = rows[-1]
+        with self.batch(last) as store:
+            store.transition(last['transaction'], 'copying', last['old_generation'], 'verified', candidate_sha256='e'*64)
+            self.assertEqual(store.read_batch()[:-1], rows[:-1])
+            with self.assertRaises(ValueError):
+                store.transition(last['transaction'], 'verified', last['old_generation'], 'publishing')
+        with journal.QuotaJournal(self.base) as store, self.assertRaises(ValueError):
+            store.read()
+        with self.batch(self.record) as store, self.assertRaises(ValueError):
+            store.read()
+        self.batch_id = str(uuid.uuid4())
+        with self.batch(last) as store, self.assertRaises(ValueError):
+            store.read()
+
+    def test_conflicts_refused_before_fence(self):
+        first, second = self.records(2)
+        with self.batch(first) as store:
+            for change in (dict(owner=first['owner']), dict(transaction=first['transaction']),
+                           dict(target_mib=256), dict(transaction=self.batch_id), dict(aborted=True)):
+                with self.assertRaises(ValueError):
+                    store.begin_batch([first, dict(second, **change)])
+            self.assertFalse((self.base / journal.PENDING).exists())
+
+    def test_interruption_blocks_other_owner_and_reverse_prevents_new_publishes(self):
+        rows = self.records(2)
+        first, second = rows
+        with self.batch(first) as store:
+            store.begin_batch(rows)
+        for row in rows:
+            with self.batch(row) as store:
+                store.transition(row['transaction'], 'copying', row['old_generation'], 'verified', candidate_sha256='e'*64)
+        with self.batch(first) as store:
+            store.transition(first['transaction'], 'verified', first['old_generation'], 'publishing')
+        for phase in ('publishing', 'rolling_back', 'rolled_back'):
+            with self.batch(second) as store, self.assertRaises(ValueError):
+                store.transition(second['transaction'], 'verified', second['old_generation'], 'publishing')
+            with self.batch(first) as store:
+                self.assertEqual(store.read()['phase'], phase)
+                if phase == 'publishing':
+                    store.begin_rollback(first['transaction'], phase, first['old_generation'])
+                elif phase == 'rolling_back':
+                    store.finish_rollback(first['transaction'], first['old_generation'])
+
+
 if __name__ == '__main__':
     unittest.main()

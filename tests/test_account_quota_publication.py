@@ -268,6 +268,84 @@ class QuotaPublicationTest(unittest.TestCase):
         self.assertEqual(self.source.read_bytes(), b'o'*128)
         self.assertEqual(self.candidate.read_bytes(), b'n'*64)
 
+    def test_two_owner_batch_publication_crash_resume_and_reverse_rollback_under_one_fence(self):
+        # Replace only this test's initialized single-owner fixture journal.
+        (self.base / journal.PENDING).unlink()
+        batch_id, second_owner, second_tx, second_old_gen, second_new_gen = (str(uuid.uuid4()) for _ in range(5))
+        second_source = self.images / (second_owner + '.img')
+        second_candidate = self.images / ('.quota-' + second_tx + '.img')
+        second_retained = self.images / ('.quota-old-' + second_tx + '.img')
+        second_meta = self.meta / (second_owner + '.json')
+        second_old_meta = self.meta / ('.quota-old-' + second_tx + '.json')
+        second_manifest = {'owner': second_owner, 'generation': second_old_gen, 'quota_mib': 128, 'state': 'ready',
+                           'projects': {str(uuid.uuid4()): {'uid': 24001, 'state': 'ready'}}}
+        second_raw = json.dumps(second_manifest, indent=2).encode()
+        for path, data in ((second_source, b'p'*128), (second_candidate, b'q'*64), (second_meta, second_raw)):
+            path.write_bytes(data)
+            path.chmod(0o600)
+        second_record = {**self.record, 'transaction': second_tx, 'owner': second_owner,
+                         'old_generation': second_old_gen, 'new_generation': second_new_gen,
+                         'source_sha256': hashlib.sha256(second_source.read_bytes()).hexdigest(),
+                         'source_manifest_sha256': hashlib.sha256(second_raw).hexdigest()}
+        fence = self.base / journal.PENDING
+        with journal.BatchJournal(self.base, batch_id, self.owner) as store:
+            store.begin_batch([self.record, second_record])
+            store.transition(self.transaction, 'copying', self.old_generation, 'verified',
+                             candidate_sha256=hashlib.sha256(self.candidate.read_bytes()).hexdigest())
+        with publication.Publication(self.base, batch=(batch_id, self.owner)) as publisher:
+            with self.assertRaises(ValueError):
+                publisher.publish()  # A still-copying sibling blocks publication.
+        self.assertEqual(self.source.read_bytes(), b'o'*128)
+        self.assertFalse(self.old.exists())
+        self.assertTrue(fence.exists())
+        with journal.BatchJournal(self.base, batch_id, self.owner) as store:
+            self.assertEqual(store.read()['phase'], 'verified')
+        with journal.BatchJournal(self.base, batch_id, second_owner) as store:
+            store.transition(second_tx, 'copying', second_old_gen, 'verified',
+                             candidate_sha256=hashlib.sha256(second_candidate.read_bytes()).hexdigest())
+        with publication.Publication(self.base, batch=(batch_id, self.owner)) as publisher:
+            self.assertEqual(publisher.publish(), 'published_fenced')
+        self.assert_published()
+        real_rename = publication.rename_noreplace
+        def crash_second(parent, source, destination):
+            real_rename(parent, source, destination)
+            if destination == second_retained.name:
+                raise RuntimeError('simulated second-owner process loss')
+        with publication.Publication(self.base, batch=(batch_id, second_owner)) as publisher:
+            with patch.object(publication, 'rename_noreplace', side_effect=crash_second):
+                with self.assertRaises(RuntimeError):
+                    publisher.publish()
+            self.assertEqual(publisher.inspect()['state'], 'old_retained')
+        self.assertTrue(fence.exists())
+        with journal.BatchJournal(self.base, batch_id, self.owner) as store:
+            self.assertEqual(store.read()['phase'], 'published')
+        with journal.BatchJournal(self.base, batch_id, second_owner) as store:
+            self.assertEqual(store.read()['phase'], 'publishing')
+        with publication.Publication(self.base, batch=(batch_id, second_owner)) as publisher:
+            self.assertEqual(publisher.publish(), 'published_fenced')
+            self.assertEqual(publisher.publish(), 'published_fenced')
+        self.assertEqual(second_source.read_bytes(), b'q'*64)
+        self.assertEqual(second_retained.read_bytes(), b'p'*128)
+        self.assertEqual(second_old_meta.read_bytes(), second_raw)
+        self.assertEqual(json.loads(second_meta.read_bytes()), {**second_manifest, 'generation': second_new_gen, 'quota_mib': 64})
+        self.assert_published()
+        # Roll back in reverse publication order while retaining the same fence.
+        with publication.Publication(self.base, batch=(batch_id, second_owner)) as publisher:
+            self.assertEqual(publisher.rollback(), 'rolled_back_fenced')
+            self.assertEqual(publisher.rollback(), 'rolled_back_fenced')
+        self.assertEqual(second_source.read_bytes(), b'p'*128)
+        self.assertEqual(second_candidate.read_bytes(), b'q'*64)
+        self.assertFalse(second_retained.exists())
+        self.assertEqual(second_meta.read_bytes(), second_raw)
+        self.assert_published()  # A sibling rollback must not touch the first owner.
+        with publication.Publication(self.base, batch=(batch_id, self.owner)) as publisher:
+            self.assertEqual(publisher.rollback(), 'rolled_back_fenced')
+        self.assert_rolled_back()
+        for owner in (self.owner, second_owner):
+            with journal.BatchJournal(self.base, batch_id, owner) as store:
+                self.assertEqual(store.read()['phase'], 'rolled_back')
+        self.assertTrue(fence.exists())
+
     def test_published_inconsistent_inventory_is_not_reapplied(self):
         with publication.Publication(self.base) as publisher:
             publisher.publish()

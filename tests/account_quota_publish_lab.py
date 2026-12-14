@@ -9,7 +9,7 @@ import sys
 import uuid
 from shared_account_pool import require_lab, command, digest
 from account_pool_shrink_lab import clone, verify_projects
-from account_quota_journal import QuotaJournal
+from account_quota_journal import BatchJournal, QuotaJournal
 from account_quota_publication import Publication
 
 
@@ -159,5 +159,44 @@ with publication.Publication(sys.argv[1]) as p:p.publish()
         command('umount', str(mounted))
         assert digest(image) == expected_hash
     assert digest(source) == original_hash and digest(staged) == candidate_hash
+    run_batch_trial(root, intent, candidate_hash, environment)
     print('rollback_image_crash_resume=true rollback_manifest_crash_resume=true rollback_idempotent=true original_manifest_exact=true both_ext4_copies_preserved=true rollback_fence_retained=true')
     print('publication_image_crash_resume=true publication_manifest_crash_resume=true publication_idempotent=true retained_source_manifest=true published_ext4_verified=true publication_fence_retained=true production_ready=false')
+
+
+def run_batch_trial(root, intent, candidate_hash, environment):
+    """Exercise root locking and crash recovery for metadata only."""
+    require_lab()
+    base = root / 'batch'
+    base.mkdir(mode=0o700)
+    (base / 'account-meta').mkdir(mode=0o700)
+    for lock in (base / '.storage-service.lock', base / 'account-meta/.writer.lock'):
+        lock.touch(mode=0o600, exist_ok=False)
+    batch = str(uuid.uuid4())
+    rows = [dict(intent, owner=str(uuid.uuid4()), transaction=str(uuid.uuid4()),
+                 old_generation=str(uuid.uuid4()), new_generation=str(uuid.uuid4())) for _ in range(300)]
+    last = rows[-1]
+    with BatchJournal(base, batch, last['owner']) as journal:
+        journal.begin_batch(rows)
+    child = """import os, sys
+from account_quota_journal import BatchJournal
+with BatchJournal(*sys.argv[1:4]) as journal:
+    row = journal.read()
+    journal.transition(row['transaction'], 'copying', row['old_generation'], 'verified', candidate_sha256=sys.argv[4])
+    os._exit(23)
+"""
+    result = subprocess.run([sys.executable, '-c', child, str(base), batch, last['owner'], candidate_hash],
+                            env=environment, capture_output=True, timeout=30)
+    if result.returncode != 23:
+        raise RuntimeError('Batch writer interruption failed')
+    with BatchJournal(base, batch, last['owner']) as journal:
+        expected = rows[:-1] + [dict(last, phase='verified', candidate_sha256=candidate_hash)]
+        if journal.read_batch() != expected:
+            raise RuntimeError('Batch journal lost owner state')
+        try:
+            journal.transition(last['transaction'], 'verified', last['old_generation'], 'publishing')
+        except ValueError:
+            pass
+        else:
+            raise RuntimeError('Incomplete batch allowed publication')
+    print('batch_journal_records=300 batch_exit_reopen=true incomplete_batch_refused=true')

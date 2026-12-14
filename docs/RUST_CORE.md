@@ -532,3 +532,18 @@ Current single-owner intent cannot orchestrate multi-owner global cutover; a
 batch-wide fenced protocol and protected config publication remain required.
 No production changes; server is temporarily powered off by the user.
 
+
+## Batch quota journal
+
+One protected pending file now holds up to 512 pool intents. Every owner must
+finish copy verification before publication starts. Only one owner can be
+publishing or rolling back at a time. Reverse recovery prevents further forward
+transitions. The original single-owner format remains available and rejects
+batch records. No operation here removes the maintenance marker.
+
+38 local quota tests passed. The two-owner test interrupts publication of the
+second image and rolls both owners back using small files with mocked authority.
+The hosted fixture adds a child-process exit with 300 journal records. That
+count measures metadata handling only. SQL and config activation, independent
+inventory checks and final service recovery still require integration.
+

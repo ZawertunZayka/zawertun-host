@@ -12,7 +12,7 @@ import os
 import pathlib
 import stat
 import subprocess
-from account_quota_journal import QuotaJournal, identity, private_file, unique_pairs
+from account_quota_journal import BatchJournal, QuotaJournal, identity, private_file, unique_pairs
 from assess_account_quota import existing_lock, require_static_offline
 from migrate_shared_account import require_offline
 
@@ -52,7 +52,8 @@ def manifest(raw, record):
 
 
 class Publication:
-    def __init__(self, base):
+    def __init__(self, base, *, batch=None):
+        self.batch = batch
         self.base = pathlib.Path(base)
         self.journal = None
         self.images = self.meta = None
@@ -64,7 +65,8 @@ class Publication:
         self.backup = existing_lock(pathlib.Path('/run/zawertun-backup.lock'))
         self.backup.__enter__()
         try:
-            self.journal = QuotaJournal(self.base)
+            self.journal = (QuotaJournal(self.base) if self.batch is None
+                            else BatchJournal(self.base, *self.batch))
             self.journal.__enter__()
             # Backup traps may restart consumers; check only after owning both
             # backup and writer locks, before inspecting any candidate files.

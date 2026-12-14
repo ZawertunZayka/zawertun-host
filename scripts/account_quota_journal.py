@@ -136,25 +136,32 @@ class QuotaJournal:
         raise ValueError('Interrupted quota journal publication requires investigation')
 
     def read(self):
+        return validate(self._read_document(MAX_BYTES))
+
+    def _read_document(self, maximum):
         self._held()
         self._no_temporary()
         descriptor = os.open(PENDING, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=self.fd)
         try:
             info = os.fstat(descriptor)
             private_file(info)
-            if info.st_size > MAX_BYTES:
+            if info.st_size > maximum:
                 raise ValueError('Oversized quota journal')
             with os.fdopen(descriptor, 'rb', closefd=False) as stream:
-                raw = stream.read(MAX_BYTES + 1)
-            if len(raw) > MAX_BYTES:
+                raw = stream.read(maximum + 1)
+            if len(raw) > maximum:
                 raise ValueError('Oversized quota journal')
-            return validate(json.loads(raw, object_pairs_hook=unique_pairs))
+            return json.loads(raw, object_pairs_hook=unique_pairs)
         finally:
             os.close(descriptor)
 
     def _write(self, name, data):
-        raw = json.dumps(validate(data), separators=(',', ':'), sort_keys=True).encode('ascii')
-        if len(raw) > MAX_BYTES:
+        self._write_document(name, validate(data), MAX_BYTES)
+
+    def _write_document(self, name, data, maximum):
+        self._held()
+        raw = json.dumps(data, separators=(',', ':'), sort_keys=True).encode('ascii')
+        if len(raw) > maximum:
             raise ValueError('Oversized quota journal')
         descriptor = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=self.fd)
         # Never unlink incomplete intent or temporary files on failure.
@@ -219,3 +226,75 @@ class QuotaJournal:
         os.replace(TEMPORARY, PENDING, src_dir_fd=self.fd, dst_dir_fd=self.fd)
         os.fsync(self.fd)
         return data
+
+
+class BatchJournal(QuotaJournal):
+    """One durable fence for all participating pools, with per-owner CAS.
+
+    The caller supplies the complete ordered list before copying. The existing
+    single-owner reader rejects the envelope. Each change replaces the entire
+    bounded envelope while holding the same service and writer locks.
+    """
+    LIMIT = 512 * 1024
+
+    def __init__(self, base, batch_id, owner):
+        super().__init__(base)
+        identity(batch_id)
+        identity(owner)
+        self.batch_id = batch_id
+        self.owner = owner
+
+    def _check(self, document):
+        if (not isinstance(document, dict) or set(document) != {'format', 'batch', 'records'}
+                or document['format'] != 'account-quota-batch-v1' or document['batch'] != self.batch_id):
+            raise ValueError('Unexpected quota batch')
+        records = document['records']
+        if not isinstance(records, list) or not 1 <= len(records) <= 512:
+            raise ValueError('Invalid quota batch size')
+        owners, transactions, targets = set(), {self.batch_id}, set()
+        for record in records:
+            validate(record)
+            if record['owner'] in owners or record['transaction'] in transactions:
+                raise ValueError('Duplicate quota batch identity')
+            owners.add(record['owner'])
+            transactions.add(record['transaction'])
+            targets.add(record['target_mib'])
+        if self.owner not in owners or len(targets) != 1:
+            raise ValueError('Unknown owner or mixed batch targets')
+        phases = [row['phase'] for row in records]
+        if 'copying' in phases or any(row['aborted'] for row in records):
+            if any(phase not in PHASES[:2] for phase in phases):
+                raise ValueError('Unverified quota batch')
+        if 'publishing' in phases and 'rolled_back' in phases:
+            raise ValueError('Conflicting publication and rollback')
+        if phases.count('publishing') + phases.count('rolling_back') > 1:
+            raise ValueError('Finish interrupted owner first')
+        return document
+
+    def begin(self, data):
+        raise ValueError('Use begin_batch with the full pool inventory')
+
+    def begin_batch(self, records):
+        self._held()
+        self._no_temporary()
+        document = self._check({'format': 'account-quota-batch-v1', 'batch': self.batch_id, 'records': records})
+        if any(row['phase'] != 'copying' or row['aborted'] for row in records):
+            raise ValueError('Batch must begin before copying')
+        self._write_document(PENDING, document, self.LIMIT)
+
+    def read_batch(self):
+        return self._check(self._read_document(self.LIMIT))['records']
+
+    def read(self):
+        return next(row for row in self.read_batch() if row['owner'] == self.owner)
+
+    def _write(self, name, data):
+        if name != TEMPORARY or data['owner'] != self.owner:
+            raise ValueError('Unexpected batch replacement')
+        records = self.read_batch()
+        if data['phase'] not in ROLLBACK_PHASES and any(
+                row['phase'] in ROLLBACK_PHASES or row['aborted'] for row in records):
+            raise ValueError('Batch rollback or abort is irreversible')
+        updated = [data if row['owner'] == self.owner else row for row in records]
+        document = self._check({'format': 'account-quota-batch-v1', 'batch': self.batch_id, 'records': updated})
+        self._write_document(name, document, self.LIMIT)
