@@ -24,9 +24,10 @@ use zawertun_runtime_inspector::{
     crash_fence::{CrashFence, RecoveryWitness},
     discovery::{discover, DiscoveryConfig, DockerInventoryReader},
     docker_transport::connect_with_pinned_api,
-    native_audit::{unchanged_native_inventory, NativeAuditConfig},
+    native_audit::{unchanged_native_inventory, verify_native_snapshot, NativeAuditConfig},
     php_audit::{
         parse_network_pins, unchanged_php_inventory, verify_approved_php_snapshot, PhpAuditConfig,
+        PhpAuditError,
     },
     runtime_api::{self, UnixPeer},
     startup::{PreparedRuntime, StartupConfig},
@@ -568,6 +569,43 @@ pub async fn run(socket: &str, mode: Mode) -> Result<(), String> {
     {
         return Err("disposable native SFTP key volume ownership mismatch".into());
     }
+    if mode == Mode::AuditPendingStop {
+        // Only classify a strict account-state refusal after the complete
+        // recipe and network checks. Never create a VerifiedFleet, ledger,
+        // controller or command handle for this divergent inventory.
+        let second = discover(&reader, DiscoveryConfig::default())
+            .await
+            .map_err(|_| "pending stop rediscovery failed")?;
+        for observed in [&first, &second] {
+            if observed.containers().len() != 2
+                || observed.networks().len() != 2
+                || observed.volumes().len() != 1
+                || verify_approved_php_snapshot(observed, &approved_records, &image, &audit)
+                    != Err(PhpAuditError::AccountState)
+            {
+                return Err("unconfirmed pending manual stop".into());
+            }
+            verify_native_snapshot(observed, &native_records, &native_image, &native_audit)
+                .map_err(|_| "pending stop companion refused")?;
+        }
+        unchanged_php_inventory(&first, &second, &records, &audit)
+            .map_err(|_| "pending stop inventory changed")?;
+        unchanged_native_inventory(&first, &second, &native_records)
+            .map_err(|_| "pending stop companion changed")?;
+        snapshots
+            .revalidate_approved(&approved_records, 1)
+            .await
+            .map_err(|_| "pending stop database changed")?;
+        native_snapshots
+            .revalidate(&native_records, 300)
+            .await
+            .map_err(|_| "pending stop companion database changed")?;
+        witness
+            .ok_or("missing recovery marker")?
+            .revalidate()
+            .map_err(|_| "recovery marker changed")?;
+        return Ok(());
+    }
     verify_approved_php_snapshot(&first, &approved_records, &image, &audit)
         .map_err(|error| format!("disposable approved PHP audit rejected: {error:?}"))?;
     let first_fleet = collect_trusted_fleet(
@@ -580,7 +618,7 @@ pub async fn run(socket: &str, mode: Mode) -> Result<(), String> {
     )
     .map_err(|error| format!("disposable fleet rejected: {error:?}"))?;
     if first_fleet.projects().len() != 1
-        || first_fleet.projects()[0].project.running != expect_running
+        || first_fleet.projects()[0].project.running
         || first_fleet.companions().len() != 1
         || first_fleet.companions()[0].running
     {
@@ -670,7 +708,7 @@ pub async fn run(socket: &str, mode: Mode) -> Result<(), String> {
     )
     .map_err(|error| format!("disposable startup rejected: {error:?}"))?;
     if prepared.summary().projects != 1
-        || prepared.summary().running_projects != usize::from(expect_running)
+        || prepared.summary().running_projects != 0
         || prepared.summary().companions != 1
         || prepared.summary().running_companions != 0
     {
@@ -692,14 +730,14 @@ pub async fn run(socket: &str, mode: Mode) -> Result<(), String> {
         )
         .await
         .map_err(|error| format!("disposable recovery rejected: {error:?}"))?;
-    if pending.summary().running != usize::from(expect_running) || pending.summary().projects != 1 {
+    if pending.summary().running != 0 || pending.summary().projects != 1 {
         return Err("unexpected recovered disposable fleet state".into());
     }
     if mode != Mode::Exercise {
         // Keep ownership in PendingActivation. A stopped fleet alone cannot
         // prove consumer quiescence. Never construct commands on this path.
         if pending.summary().suspended != 0
-            || pending.summary().manual_stop_pending != usize::from(expect_running)
+            || pending.summary().manual_stop_pending != 0
             || store
                 .load(project, owner)
                 .await

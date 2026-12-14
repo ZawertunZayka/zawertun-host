@@ -245,3 +245,25 @@ async fn approved_recipe_requires_independent_pins_and_exact_resources() {
     restored.start_requested = false;
     assert!(approved_audit(&source(), restored).await.is_ok());
 }
+
+#[tokio::test]
+async fn pending_stop_never_hides_an_unapproved_recipe_or_network() {
+    let mut record = approved_record();
+    record.project.intent.desired = Desired::ManualStopped;
+    assert_eq!(
+        approved_audit(&source(), record.clone()).await,
+        Err(PhpAuditError::AccountState)
+    );
+    let mut drift = record.clone();
+    drift.nano_cpus = 125_000_000;
+    assert_eq!(
+        approved_audit(&source(), drift).await,
+        Err(PhpAuditError::Policy)
+    );
+    let mut changed = source();
+    changed.networks.get_mut(php::NETWORK).unwrap()["Internal"] = json!(false);
+    assert_eq!(
+        approved_audit(&changed, record).await,
+        Err(PhpAuditError::Network)
+    );
+}

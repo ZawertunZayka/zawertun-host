@@ -152,6 +152,7 @@ pub fn verify_php_snapshot(
     }
     let mut projects = BTreeSet::new();
     let mut networks = BTreeSet::new();
+    let mut account_conflict = false;
     let mut running = 0;
     for record in records {
         if !projects.insert(record.intent.project) {
@@ -214,7 +215,9 @@ pub fn verify_php_snapshot(
         if verified.project.running
             && (!record.intent.eligible || record.intent.desired == Desired::ManualStopped)
         {
-            return Err(PhpAuditError::AccountState);
+            // Preserve the refusal, but finish checking networks and profiles.
+            // A recovery diagnostic must distinguish this from policy drift.
+            account_conflict = true;
         }
         running += usize::from(verified.project.running);
         let network = inventory
@@ -250,6 +253,9 @@ pub fn verify_php_snapshot(
             }
         }
     }
+    if account_conflict {
+        return Err(PhpAuditError::AccountState);
+    }
     Ok(PhpAuditSummary {
         projects: records.len(),
         running,
@@ -269,7 +275,12 @@ pub fn verify_approved_php_snapshot(
         return Err(PhpAuditError::Policy);
     }
     let legacy: Vec<_> = records.iter().map(|r| r.project.clone()).collect();
-    let summary = verify_php_snapshot(inventory, &legacy, image, config)?;
+    let summary = verify_php_snapshot(inventory, &legacy, image, config);
+    if let Err(error) = &summary {
+        if *error != PhpAuditError::AccountState {
+            return summary;
+        }
+    }
     for record in records {
         let pins: Vec<_> = config
             .networks
@@ -297,7 +308,7 @@ pub fn verify_approved_php_snapshot(
             return Err(PhpAuditError::Policy);
         }
     }
-    Ok(summary)
+    summary
 }
 /// Both snapshots must first pass verification. Metadata stability is only an
 /// observation fence: it cannot prove that the legacy writer has stopped.
