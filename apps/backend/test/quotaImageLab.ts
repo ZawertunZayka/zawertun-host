@@ -1,6 +1,7 @@
 /** Invoked only by the hosted ext4 test with a private socket and fresh cluster. */
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
+import {createHash,randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import postgres from 'postgres';
 import {planOwnerQuota,reconcileQuotaBatch,verifyQuotaBatch} from '../src/accountQuotaReconcile.js';
@@ -44,8 +45,48 @@ try{
   const rows=await sql`select id,storage_mb from projects order by id`;
   assert.equal(rows.length,2);
   assert.ok(rows.every(row=>row.storage_mb===1200));
-  process.stdout.write(await verifyQuotaBatch(sql,[plan],config,'rollback',args.batch,db));
+  const proof=await verifyQuotaBatch(sql,[plan],config,'rollback',args.batch,db);
+  await exerciseCommand(plan,config);
+  process.stdout.write(proof);
  }
 }finally{
  await sql.end();
+}
+
+async function exerciseCommand(original:Awaited<ReturnType<typeof planOwnerQuota>>,config:string){
+ const plan=await planOwnerQuota(sql,{...original.input,transaction:randomUUID(),rollbackTransaction:randomUUID()});
+ const batch=randomUUID();
+ let input=JSON.stringify({format:'quota-inputs-v1',batch,database:'postgres',
+  sourceConfigSha256:config,plans:[plan.input],existing:[]});
+ const sha=(text:string)=>createHash('sha256').update(text).digest('hex');
+ function run(action:string,summary?:string,fail=false,digest=sha(input)){
+  const result=spawnSync(process.execPath,['--import','tsx','src/quotaMaintenance.ts',action,digest,
+   ...(summary?[summary]:[])],{input,encoding:'utf8',timeout:10000,
+   env:{...process.env,PGHOST:dir,PGDATABASE:'postgres',PGUSER:'quota_lab'}});
+  assert.equal(result.status,fail?1:0,'Unexpected quota command outcome');
+  if(fail){
+   assert.equal(result.stdout,'');
+   assert.match(result.stderr,/^Quota operation failed or outcome unknown\.[^\n]+\n$/);
+  }else assert.equal(result.stderr,'');
+  return result.stdout;
+ }
+ input=run('prepare');
+ assert.deepEqual(JSON.parse(input).plans,[plan]);
+ const bogus='0'.repeat(64);
+ run('apply',undefined,true,bogus);
+ run('verify-apply',bogus,true);
+ assert.equal((await sql`select id from audit_logs where id=${plan.input.transaction}`).length,0);
+ run('apply'); // Discard the first result and recover the same summary on retry.
+ const db=run('apply');
+ const digest=sha(db);
+ assert.equal(run('verify-apply',digest),await verifyQuotaBatch(sql,[plan],config,'apply',batch,db));
+ run('rollback',bogus,true);
+ assert.equal((await sql`select id from audit_logs where id=${plan.input.rollbackTransaction}`).length,0);
+ assert.ok((await sql`select storage_mb from projects`).every(row=>row.storage_mb===512));
+ assert.equal(run('rollback',digest),'rolled_back');
+ assert.equal(run('rollback',digest),'rolled_back');
+ assert.equal(run('verify-rollback',digest),await verifyQuotaBatch(sql,[plan],config,'rollback',batch,db));
+ run('apply',undefined,true);
+ assert.ok((await sql`select storage_mb from projects`).every(row=>row.storage_mb===1200));
+ process.stderr.write('quota_sql_cli=true lost_result_replayed=true incorrect_rollback_digest_refused=true\n');
 }

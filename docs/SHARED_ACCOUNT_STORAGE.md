@@ -635,3 +635,66 @@ gniazdo następuje po zwolnieniu blokady plików, aby uniknąć zakleszczenia.
 Starszy broker bez quota-status nie przejdzie tej kontroli. Po wycofaniu
 konfiguracji użyj zgodnej wersji z przywróconymi limitami. Kontrola nie
 uruchamia usług ani nie potwierdza stanu SQL.
+
+### Polecenia PostgreSQL w oknie serwisowym
+
+Wykonuj te etapy osobno, w kolejności procedury offline. Użyj zaufanej
+instalacji apps/backend jako użytkownik bez uprawnień root. Ustaw PGHOST
+na bezwzględną ścieżkę chronionego katalogu gniazda .s.PGSQL.5432 oraz
+PGDATABASE i PGUSER dla właściwej bazy. Polecenie nie uruchamia PostgreSQL,
+nie blokuje ruchu aplikacji ani nie sprawdza kopii i obrazów. Zapewnij te
+warunki osobno. Nie przekazuj sekretów w argumentach.
+
+Przed publikacją obrazów przygotuj `inputs.json` w prywatnym katalogu.
+Wymagany jest zwarty zapis UTF-8 z JSON.stringify bez końcowego znaku nowej
+linii, do 32 MiB. Dokument zawiera dokładnie sześć pól.
+
+- `format` ma wartość `quota-inputs-v1`.
+- `batch` to UUID wspólnego dziennika.
+- `database` musi odpowiadać PGDATABASE.
+- `sourceConfigSha256` to suma zatwierdzonego old_env z jawnym budżetem.
+- `plans` zawiera dane OwnerQuotaInput lub UnallocatedOwnerQuotaInput
+  z accountQuotaReconcile.ts. Użyj identyfikatorów transakcji z planu
+  publikacji i osobnych, stałych UUID dla wycofania operacji.
+- `existing` zawiera wejścia ExistingPool dla pul już mających 512 MiB.
+
+Zachowaj pliki w katalogu 0700, z prawami 0600. Poniższe polecenia pokazują
+osobne etapy. Każdy wynik zapisz do nowego pliku. Po sukcesie sprawdź wynik,
+utrwal plik oraz katalog przez fsync i zachowaj zatwierdzoną sumę SHA-256
+przed następnym etapem. Po błędzie nie korzystaj z częściowego wyniku.
+
+```sh
+umask 077
+set -C
+node --import tsx src/quotaMaintenance.ts prepare "$inputs_sha" < "$inputs" > "$plan"
+```
+
+Przygotowanie pobiera migawki SQL i ponownie kontroluje komplet właścicieli
+pod blokadami. Nie zmienia wierszy. Sprawdź i zapisz plan poza hostem.
+Po publikacji obrazów, w fazie z samym PostgreSQL, użyj zatwierdzonej sumy
+planu. Zachowaj dokładne bajty db-summary.json jako wynik apply.
+
+```sh
+node --import tsx src/quotaMaintenance.ts apply "$plan_sha" < "$plan" > "$summary"
+```
+
+W ostatniej fazie SQL wykonaj weryfikację z sumą SHA-256 pierwotnego
+db-summary.json. Wynik to zawartość sql-apply.sha256 dla quota_close.py.
+
+```sh
+node --import tsx src/quotaMaintenance.ts verify-apply "$plan_sha" "$summary_sha" < "$plan" > "$apply_proof"
+```
+
+Tylko w przypadku wycofania, na odpowiednich etapach procedury offline,
+użyj tego samego planu i tej samej sumy podsumowania. Pierwsze polecenie
+zwraca rolled_back, drugie zapisuje dowód sql-rollback.sha256.
+
+```sh
+node --import tsx src/quotaMaintenance.ts rollback "$plan_sha" "$summary_sha" < "$plan" > "$rollback_result"
+node --import tsx src/quotaMaintenance.ts verify-rollback "$plan_sha" "$summary_sha" < "$plan" > "$rollback_proof"
+```
+
+Po utracie odpowiedzi powtórz dokładnie tę samą operację na zachowanym
+planie z nową ścieżką wyjściową. Nie generuj nowego planu ani UUID.
+Przekaż zatwierdzone dowody do katalogu operatora jako prywatne pliki root.
+Sumy kontrolne nie uwierzytelniają nadawcy. Nie używaj wejść od klientów.

@@ -188,9 +188,43 @@ export async function verifyQuotaBatch(
  return hash(['quota-verified-v1',batchId,direction,sourceConfigSha256,hash(originalDbJson)].join('\n'));
 }
 
+/** Capture owner snapshots, then recheck the complete preimage under the batch locks. */
+export async function prepareQuotaMaintenance(
+ connection:Sql, inputs:QuotaInput[], pools:ExistingPool[], sourceConfigSha256:string, batchId:string,
+){
+ if(!uuid(batchId)||!Array.isArray(inputs)||!Array.isArray(pools)||!inputs.length||inputs.length+pools.length>512)refuse();
+ const plans:QuotaPlan[]=[],existing:ExistingPoolSnapshot[]=[];
+ for(const input of inputs){
+  plans.push(unallocated(input)?await planUnallocatedOwnerQuota(connection,input):await planOwnerQuota(connection,input));
+ }
+ for(const pool of pools)existing.push(await inspectExistingPool(connection,pool));
+ await processBatch(connection,plans,sourceConfigSha256,'apply',existing,true,undefined,true);
+ return {plans,existing};
+}
+
+/** Maintenance CLI. Compare the saved summary inside the transaction so a
+ * mismatched rollback cannot commit. Verification never creates audit rows. */
+export async function executeQuotaMaintenance(
+ connection:Sql, supplied:QuotaPlan[], existing:ExistingPoolSnapshot[], sourceConfigSha256:string,
+ batchId:string, action:'apply'|'verify-apply'|'rollback'|'verify-rollback', summarySha256?:string,
+){
+ if(!uuid(batchId)||!['apply','verify-apply','rollback','verify-rollback'].includes(action))refuse();
+ if(action==='apply'){
+  if(summarySha256!==undefined)refuse();
+  const result=await reconcileQuotaBatch(connection,supplied,sourceConfigSha256,'apply',existing);
+  if(!result.dbJson)refuse();
+  return result.dbJson;
+ }
+ if(typeof summarySha256!=='string'||!/^[a-f0-9]{64}$/.test(summarySha256))refuse();
+ const direction=action==='verify-apply'?'apply':'rollback';
+ await processBatch(connection,supplied,sourceConfigSha256,direction,existing,action!=='rollback',summarySha256);
+ if(action==='rollback')return 'rolled_back';
+ return hash(['quota-verified-v1',batchId,direction,sourceConfigSha256,summarySha256].join('\n'));
+}
+
 async function processBatch(
  connection:Sql, supplied:QuotaPlan[], sourceConfigSha256:string, direction:'apply'|'rollback',
- existing:ExistingPoolSnapshot[], checkOnly:boolean,
+ existing:ExistingPoolSnapshot[], checkOnly:boolean, expectedSummary?:string, preparing=false,
 ){
  if(!Array.isArray(supplied)||supplied.length<1||!Array.isArray(existing)||supplied.length+existing.length>512||
     typeof sourceConfigSha256!=='string'||!/^[a-f0-9]{64}$/.test(sourceConfigSha256)||
@@ -228,13 +262,14 @@ async function processBatch(
   const users=await tx`select id from users order by id limit 513`;
   const userIds=users.map(row=>String(row.id));
   if(!equal(userIds,[...owners.keys(),...unchanged.keys()].sort()))refuse();
+  const summarize=checkOnly||direction==='apply'||expectedSummary!==undefined;
   const summaries=[];
   let replayed=0;
   for(const owner of userIds){
    const stable=unchanged.get(owner);
    if(stable){
     if(!equal(await locked(tx,owner),stable.before))refuse();
-    if(checkOnly||direction==='apply')summaries.push({
+    if(summarize)summaries.push({
      owner,kind:'unchanged_allocated',planHash:null,transaction:null,
      targetGeneration:stable.pool.sourceGeneration,sourceQuotaMb:512,targetQuotaMb:512,
      sourceConfigSha256,sourceAbsenceSha256:null,...summaryRows(stable.before),
@@ -242,8 +277,12 @@ async function processBatch(
     continue;
    }
    const plan=owners.get(owner)!;
-   if((await reconcileLocked(tx,plan,direction==='rollback',checkOnly)).replayed)replayed++;
-   if(!checkOnly&&direction==='rollback')continue;
+   if(preparing){
+    if(!equal(await locked(tx,owner),plan.before))refuse();
+    const ids=[plan.input.transaction,plan.input.rollbackTransaction];
+    if((await tx`select id from audit_logs where id in ${tx(ids)} limit 1`).length)refuse();
+   }else if((await reconcileLocked(tx,plan,direction==='rollback',checkOnly)).replayed)replayed++;
+   if(!summarize)continue;
    const input=plan.input;
    summaries.push({
     owner,kind:unallocated(input)?'unallocated':'allocated',planHash:plan.hash,
@@ -253,7 +292,8 @@ async function processBatch(
     ...summaryRows(plan.after),
    });
   }
-  const dbJson=!checkOnly&&direction==='rollback'?null:bounded({format:'quota-db-summaries-v1',complete:true,userIds,owners:summaries});
+  const dbJson=!summarize?null:bounded({format:'quota-db-summaries-v1',complete:true,userIds,owners:summaries});
+  if(expectedSummary!==undefined&&(!dbJson||hash(dbJson)!==expectedSummary))refuse();
   return {dbJson,replayed};
  });
 }

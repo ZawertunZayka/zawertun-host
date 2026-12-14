@@ -1,3 +1,12 @@
+## 2026-12-14 — PostgreSQL quota maintenance command
+
+The backend now prepares, applies, verifies and rolls back an operator-supplied
+batch over a local PostgreSQL socket. Rollback compares the original summary
+digest before COMMIT. The CLI requires reviewed inputs and external writer
+isolation. It does not publish disk images, manage services or change live
+quotas automatically. See docs/SHARED_ACCOUNT_STORAGE.md for the SQL phases.
+Local TypeScript checking and 242 backend tests passed.
+
 ## 2026-12-14 — Running storage policy and routing verification
 
 The verify-broker command checks the closed batch and mounts, then queries
