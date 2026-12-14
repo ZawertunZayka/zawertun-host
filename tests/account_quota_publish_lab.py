@@ -253,7 +253,6 @@ def run_config_trial(home, batch, intent, manifest, environment, cluster, old_ra
     plan = plan_quota_config(env.read_bytes(), policy.read_bytes())
     tx, owner = batch
     digest_value = snapshots.capture(private, tx, env, policy, plan.old_env_sha256, plan.old_policy_sha256)
-    root = {'format': 'quota-root-inventory-v1', 'complete': True, 'owners': [{'owner': owner, 'manifest': manifest}]}
     state = json.loads(sql_phase(cluster, 'apply', {
         'intent': intent, 'raw': old_raw.decode(), 'config': plan.old_env_sha256}))
     db = state['db']
@@ -267,15 +266,18 @@ def interrupt(src,dst,**kwargs):
  real(src,dst,**kwargs)
  if dst==sys.argv[4]: os._exit(23)
 os.replace=interrupt
-root,db=json.load(sys.stdin)
-activation.activate(home/'data',os.environ['LAB_BATCH'],home/'private',sys.argv[2],
-                    json.dumps(root).encode(),db.encode(),rollback=sys.argv[3]=='reverse')
+expected,db=json.load(sys.stdin)
+args=(home/'data',os.environ['LAB_BATCH'],home/'private',sys.argv[2])
+root=activation.collect_root(*args,db.encode(),b'{}')
+if json.loads(root)['owners'] != [{'owner':expected['owner'],'manifest':expected}]:
+ raise RuntimeError('Published root inventory mismatch')
+activation.activate(*args,root,db.encode(),rollback=sys.argv[3]=='reverse')
 """
     for direction, first, final in (('forward', env, (plan.new_env, plan.new_policy)),
                                      ('reverse', policy, (plan.old_env, plan.old_policy))):
         for stop, code, pair in ((first.name, 23, (plan.new_env, plan.old_policy)), ('', 0, final)):
             result = subprocess.run([sys.executable, '-c', child, str(home), digest_value, direction, stop],
-                                    env=environment, input=json.dumps([root, db]).encode(), timeout=120)
+                                    env=environment, input=json.dumps([manifest, db]).encode(), timeout=120)
             if result.returncode != code or (env.read_bytes(), policy.read_bytes()) != pair:
                 raise RuntimeError('Quota config pair recovery failed')
             if not (home / 'data' / '.account-migration.pending').is_file():

@@ -10,10 +10,78 @@ from pathlib import Path
 import account_quota_publication as publication
 from quota_config_plan import MAX_BYTES, _POLICY
 from quota_config_snapshot import recover, _read, _write
-from quota_cutover_plan import load, validate_cutover
+from quota_cutover_plan import MAX_BYTES as INVENTORY_LIMIT, MAX_OWNERS, load, owner_map, validate_cutover
 
 ENV_PATH = Path('/opt/zawertun-host/.env')
 POLICY_PATH = Path('/etc/zawertun-storage-policy.env')
+
+
+def collect_root(base, batch_id, snapshots, digest, db_json, absence_json):
+    """Build deterministic post-SQL evidence without rehashing image blocks.
+
+    The caller retains the original absence attestations as a JSON map of
+    owner UUID to exact source string. Activation still reopens the inventory
+    and verifies detached images, retained originals and hashes under lock.
+    """
+    if Path(base) != ENV_PATH.parent / 'data':
+        raise ValueError('Journal outside the configured installation')
+    plan = recover(snapshots, batch_id, digest)
+    db = load(db_json)
+    absent = load(absence_json)
+    if not isinstance(db, dict) or not isinstance(absent, dict) or len(absent) > MAX_OWNERS:
+        raise ValueError('Invalid quota inventories')
+    rows = owner_map(db.get('owners'))
+    changed = {owner for owner, row in rows.items() if row.get('kind') == 'allocated'}
+    if not changed:
+        raise ValueError('Published image batch required')
+    with publication.Publication(base, batch=(batch_id, min(changed))) as publisher:
+        records = publisher.journal.read_batch()
+        if {r['owner'] for r in records} != changed:
+            raise ValueError('Batch membership mismatch')
+        images = set()
+        metadata = {'.writer.lock'}
+        for record in records:
+            _require_published(record, rows[record['owner']])
+            names = publisher._names(record)
+            images.add(names['old'])
+            metadata.add(names['old_manifest'])
+        entries = []
+        size = 0
+        for owner in sorted(rows):
+            if owner in absent:
+                entry = {'owner': owner, 'absenceRaw': absent.pop(owner)}
+            else:
+                name = owner + '.json'
+                current = publisher._file(publisher.meta, name, raw=True)
+                if current is None:
+                    raise ValueError('Missing published manifest or explicit absence')
+                size += len(current[1])
+                if size > INVENTORY_LIMIT:
+                    raise ValueError('Oversized manifest inventory')
+                data = publication.manifest(current[1], {'owner': owner})
+                entry = {'owner': owner, 'manifest': data}
+                images.add(owner + '.img')
+                metadata.add(name)
+            entries.append(entry)
+        if absent:
+            raise ValueError('Unrelated absence evidence')
+        _check_names(publisher, images, metadata)
+        raw = json.dumps({'format': 'quota-root-inventory-v1', 'complete': True, 'owners': entries},
+                         sort_keys=True, separators=(',', ':')).encode()
+        validate_cutover(plan, raw, db_json)
+        return raw
+
+
+def _check_names(publisher, images, metadata):
+    if set(os.listdir(publisher.images)) != images or set(os.listdir(publisher.meta)) != metadata:
+        raise ValueError('Unexpected active inventory')
+
+
+def _require_published(record, row):
+    if (record['phase'] != 'published' or record['transaction'] != row.get('transaction')
+            or record['source_mib'] != row.get('sourceQuotaMb') or record['target_mib'] != row.get('targetQuotaMb')
+            or record['new_generation'] != row.get('targetGeneration')):
+        raise ValueError('Uncommitted or unrelated batch member')
 
 
 def _verify_pools(publisher, root, changed):
@@ -29,15 +97,10 @@ def _verify_pools(publisher, root, changed):
         names = publisher._names(record)
         images.add(names['old'])
         metadata.add(names['old_manifest'])
-    if set(os.listdir(publisher.images)) != images or set(os.listdir(publisher.meta)) != metadata:
-        raise ValueError('Unexpected active inventory')
+    _check_names(publisher, images, metadata)
     for record in records:
         owner = record['owner']
-        row = changed[owner]
-        if (record['phase'] != 'published' or record['transaction'] != row['transaction']
-                or record['source_mib'] != row['sourceQuotaMb'] or record['target_mib'] != row['targetQuotaMb']
-                or record['new_generation'] != row['targetGeneration']):
-            raise ValueError('Uncommitted or unrelated batch member')
+        _require_published(record, changed[owner])
         if publisher._inspect_record(record)['new_data'] != remaining.pop(owner):
             raise ValueError('Active manifest drift')
     # Unchanged owners have no copy journal. Pin their already-computed

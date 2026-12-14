@@ -245,6 +245,58 @@ class ActivationTest(unittest.TestCase):
             self.assert_pair(self.config.old_env, self.config.old_policy)
             path.write_bytes(original)
 
+    def collect(self, absent=None):
+        row = self.root['owners'][1]
+        if absent is None:
+            absent = {row['owner']: row['absenceRaw']}
+        return activation.collect_root(self.base, self.batch, self.snapshots, self.digest,
+                                       inventory.encoded(self.db), inventory.encoded(absent))
+
+    def test_collection_replays_identical_bytes_across_apply_and_reverse(self):
+        raw = self.collect()
+        self.assertEqual(activation.load(raw)['owners'], sorted(self.root['owners'], key=lambda x: x['owner']))
+        self.assert_pair(self.config.old_env, self.config.old_policy)
+        args = self.base, self.batch, self.snapshots, self.digest, raw, inventory.encoded(self.db)
+        self.assertEqual(activation.activate(*args), 'activated_fenced')
+        self.assertEqual(self.collect(), raw)
+        self.assertEqual(activation.activate(*args, rollback=True), 'restored_fenced')
+        self.assertEqual(self.collect(), raw)
+
+    def test_collection_never_invents_or_discards_absence_evidence(self):
+        row = self.root['owners'][1]
+        good = {row['owner']: row['absenceRaw']}
+        for supplied in ({}, {**good, str(uuid.uuid4()): row['absenceRaw']},
+                         {**good, self.owner: row['absenceRaw']}, {row['owner']: row['absenceRaw'] + ' '}):
+            with self.assertRaises(ValueError):
+                self.collect(supplied)
+        self.assert_pair(self.config.old_env, self.config.old_policy)
+
+    def test_collection_rejects_stray_and_missing_files_and_changed_binding(self):
+        for path in (self.image, self.metadata):
+            moved = self.base / 'hold'
+            path.rename(moved)
+            with self.assertRaises(ValueError):
+                self.collect()
+            moved.rename(path)
+        extra = self.image.parent / (self.root['owners'][1]['owner'] + '.img')
+        extra.touch(mode=0o600)
+        with self.assertRaises(ValueError):
+            self.collect()
+        extra.unlink()
+        data = activation.load(self.metadata.read_bytes())
+        next(iter(data['projects'].values()))['uid'] += 1
+        self.metadata.write_bytes(inventory.encoded(data))
+        with self.assertRaises(ValueError):
+            self.collect()
+        self.assert_pair(self.config.old_env, self.config.old_policy)
+
+    def test_collected_bytes_cannot_authorize_changed_image(self):
+        raw = self.collect()
+        self.image.write_bytes(b'x' * 512)
+        with self.assertRaises(ValueError):
+            activation.activate(self.base, self.batch, self.snapshots, self.digest, raw, inventory.encoded(self.db))
+        self.assert_pair(self.config.old_env, self.config.old_policy)
+
 
 if __name__ == '__main__':
     unittest.main()

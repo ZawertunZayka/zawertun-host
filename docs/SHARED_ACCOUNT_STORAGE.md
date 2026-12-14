@@ -420,8 +420,15 @@ including after a reboot. The storage marker alone cannot stop database writers.
    tables against writes and validates the owner set before applying changes.
    Save the returned dbJson bytes durably. A lost commit acknowledgement can
    be replayed with the identical plans. Never regenerate transaction IDs.
-4. Stop PostgreSQL again. Supply the original root inventory bytes and the
-   committed dbJson to quota_config_activation.activate. The function checks
+4. Stop PostgreSQL again. For a new batch, call
+   `quota_config_activation.collect_root(base, batch_id, snapshots, digest, db_json, absence_json)`.
+   Supply the committed DB summary bytes and a JSON object encoded as bytes
+   with each unallocated owner UUID mapped to its original absence string.
+   Use `b'{}'` only when every account has a pool. This checks the batch,
+   names and manifests under the publication locks. It cannot certify SQL
+   freshness or file contents. Save the returned bytes privately. Existing
+   receipts require the original inventory bytes, including their formatting.
+   Supply those bytes and the committed dbJson to quota_config_activation.activate. The function checks
    each batch member, active and retained images, manifests, and policy snapshot.
    It pins the evidence with a digest before replacing the environment and
    then the broker policy. Every replacement has a directory sync barrier.

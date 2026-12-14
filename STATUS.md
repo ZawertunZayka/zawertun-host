@@ -1,3 +1,13 @@
+## 2026-12-14 — Offline quota inventory
+
+New batches can read the complete active manifest set under publication
+locks and compare it with committed PostgreSQL summaries. The collector
+rejects extra files, changed bindings and missing absence evidence.
+Activation still checks the images separately. The lab now reconstructs
+the inventory on every retry after a forced process exit. Local Python
+discovery passed 184 tests. The migration fence stays in place. No live
+quota changes or service restarts.
+
 ## 2026-12-14 — Compare recovered projects against backup inventory
 
 The isolated PostgreSQL 17 restore verified all three project records after
