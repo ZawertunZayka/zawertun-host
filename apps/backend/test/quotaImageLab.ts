@@ -24,12 +24,22 @@ try{
    await sql`insert into projects(id,user_id,runtime_uid,status,storage_mb)
     values(${id},${intent.owner},${binding.uid},'stopped',1200)`;
   }
-  const plan=await planOwnerQuota(sql,{
-   transaction:intent.transaction,rollbackTransaction:randomUUID(),owner:intent.owner,
+  const prepared=spawnSync(process.execPath,['--import','tsx','src/quotaMaintenance.ts','prepare',args.checksum],
+   {input:args.inputs,encoding:'utf8',timeout:10000,env:{...process.env,PGHOST:dir,PGDATABASE:'postgres',PGUSER:'quota_lab'}});
+  assert.equal(prepared.status,0,'Storage journal SQL preparation failed');
+  const saved=JSON.parse(prepared.stdout);
+  assert.equal(saved.batch,args.batch);
+  assert.equal(saved.sourceConfigSha256,config);
+  assert.deepEqual(saved.existing,[]);
+  assert.equal(saved.plans.length,1);
+  const plan=saved.plans[0];
+  assert.deepEqual(plan,await planOwnerQuota(sql,{
+   transaction:intent.transaction,rollbackTransaction:plan.input.rollbackTransaction,owner:intent.owner,
    sourceGeneration:intent.old_generation,targetGeneration:intent.new_generation,
    sourceQuotaMb:intent.source_mib,targetQuotaMb:intent.target_mib,
    sourceManifestRaw:raw,sourceManifestSha256:intent.source_manifest_sha256,
-  });
+  }));
+  process.stderr.write('quota_storage_sql_handoff=true original_manifest_matched=true\n');
   const result=await reconcileQuotaBatch(sql,[plan],config,'apply');
   assert.equal(result.replayed,0);
   assert.ok(result.dbJson);

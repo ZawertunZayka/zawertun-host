@@ -645,7 +645,40 @@ PGDATABASE i PGUSER dla właściwej bazy. Polecenie nie uruchamia PostgreSQL,
 nie blokuje ruchu aplikacji ani nie sprawdza kopii i obrazów. Zapewnij te
 warunki osobno. Nie przekazuj sekretów w argumentach.
 
-Przed publikacją obrazów przygotuj `inputs.json` w prywatnym katalogu.
+#### Eksport dziennika do SQL
+
+Po przygotowaniu wszystkich obrazów, przy wyłączonych usługach, zapisz
+w katalogu dowodów root 0700 plik `absence.json` root 0600. To mapa UUID
+właściciela na dokładny tekst poświadczenia braku puli z kroku collect_root.
+Użyj pustego obiektu JSON tylko wtedy, gdy wszystkie konta mają pule.
+Zachowaj ten sam plik do collect_root. Eksport sprawdza sumy obu obrazów,
+manifesty i konfigurację, więc przewidź czas na odczyt danych z HDD.
+
+```sh
+sudo python3 -B scripts/quota_inputs.py "$batch" "$evidence" "$PGDATABASE" verified --snapshot-sha256 "$digest"
+```
+
+Wynik to SHA-256 pliku `inputs.json` w katalogu dowodów. Zachowaj sumę
+niezależnie. Przekaż sam plik zaufanemu operatorowi SQL przez prywatny kanał.
+Nie udostępniaj mu katalogu migawek z sekretami. Po wykonaniu prepare
+i publikacji wszystkich obrazów zatrzymaj usługi i powtórz kontrolę.
+
+```sh
+sudo python3 -B scripts/quota_inputs.py "$batch" "$evidence" "$PGDATABASE" published --snapshot-sha256 "$digest"
+```
+
+Porównaj wynik z zapisaną sumą sprzed publikacji przed wykonaniem apply.
+W trybie published narzędzie pobiera pierwotne manifesty z zachowanych
+kopii. Jeśli plik nie istnieje, narzędzie może też utworzyć go w tej fazie.
+W takim przypadku najpierw przygotuj i zatwierdź plan. Istniejący plik
+musi być identyczny. Po przerwaniu zapisu polecenie wznowi publikację
+kompletnego pliku .inputs.next. W razie niezgodności zachowaj dowody
+i pozostaw usługi zatrzymane. Eksport nie uruchamia bazy. Pełny zestaw
+kont jest sprawdzany przez PostgreSQL podczas prepare i apply.
+
+#### Format i wykonanie planu
+
+Plik `inputs.json` przygotowany przez eksporter pozostaje w prywatnym katalogu.
 Wymagany jest zwarty zapis UTF-8 z JSON.stringify bez końcowego znaku nowej
 linii, do 32 MiB. Dokument zawiera dokładnie sześć pól.
 

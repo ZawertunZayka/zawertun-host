@@ -341,7 +341,23 @@ def run_config_trial(home, batch, intent, manifest, environment, cluster, old_ra
         raise RuntimeError('Unexpected rollback budget')
     tx, owner = batch
     digest_value = snapshots.capture(private, tx, env, policy, plan.old_env_sha256, plan.old_policy_sha256)
+    with (private / 'absence.json').open('xb') as stream:
+        os.fchmod(stream.fileno(), 0o600)
+        stream.write(b'{}')
+    export_child = """import os,sys,pathlib
+import quota_config_activation as activation
+import quota_inputs
+home=pathlib.Path(sys.argv[1])
+activation.ENV_PATH=home/'.env'
+activation.POLICY_PATH=home/'policy'
+print(quota_inputs.export(os.environ['LAB_BATCH'],home/'private',sys.argv[2],'postgres','published'))
+"""
+    checksum = subprocess.check_output([sys.executable, '-c', export_child, str(home), digest_value],
+                                       env=environment, timeout=120).decode().strip()
+    if checksum != digest(private / 'inputs.json'):
+        raise RuntimeError('SQL hand-off digest mismatch')
     state = json.loads(sql_phase(cluster, 'apply', {
+        'inputs': (private / 'inputs.json').read_text(), 'checksum': checksum,
         'intent': intent, 'raw': old_raw.decode(), 'config': plan.old_env_sha256, 'batch': tx}))
     db = state['db']
     child = """import os,sys,pathlib,json

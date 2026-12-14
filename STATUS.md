@@ -1,3 +1,12 @@
+## 2026-12-14 — Storage journal to SQL input export
+
+The root-only quota_inputs.py command builds the PostgreSQL CLI input from
+a verified or published batch. It checks image and manifest identity, reuses
+original transaction IDs and derives stable rollback IDs. Identical retries
+resume staged publication without overwriting evidence. The SQL operator
+still reviews the exported digest and supplies trusted absence records.
+No live database, mounts or service settings were changed.
+
 ## 2026-12-14 — PostgreSQL quota maintenance command
 
 The backend now prepares, applies, verifies and rolls back an operator-supplied
