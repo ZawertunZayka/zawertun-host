@@ -328,9 +328,9 @@ three-second statement timeout and column-specific SELECT grants. The
 fixture checks that it has no table UPDATE privilege on projects or intents.
 This tests SQL grants inside a disposable runner. It does not isolate a
 compromised backend from the host or other Unix socket credentials. The manager
-checks the pinned container and bridge network before sharing the private
-IPv4 address in the protected fixture directory. Node retries connection
-refusals only before sending any HTTP request. The test checks the actual
+checks the pinned container and bridge network before and after the TCP
+dial. The backend receives a private Unix stream without the Docker address.
+Only the Rust bridge retries refused connections before any HTTP bytes. The test checks the actual
 PHP response. After manual stop, the live SQL lookup must deny access
 before lease acquisition. A second attempt deliberately reuses the captured
 binding and must be refused by the manager before another connection opens.
@@ -345,7 +345,7 @@ node --import tsx --test test/managedHttp.test.ts
 ```
 
 The Caddy production routes and server entry point are unchanged. This reader
-has no public listener. Production still requires a trusted isolated connector,
+has no public listener. Production still requires isolation of the gateway process,
 a complete request and response header policy, persistent sessions,
 custom domains, production upload storage, overload handling and end-to-end testing.
 No migration or production activation is needed to roll back the lab.
@@ -477,3 +477,24 @@ The availability check does not reserve space against other services.
 The disposable PHP fixture checks the session, is_uploaded_file and exact
 file contents. Locally run the managedGateway and managedHttp tests for
 upload capacity, byte preservation and ownership changes during collection.
+
+### Lease-bound HTTP bridge
+
+The Docker exercise runs a single Rust listener on http.sock, mode 0600,
+inside the private manager directory. It checks peer UID and accepts a fixed
+112-byte header containing the project, owner and activity UUIDs in binary
+order followed by the lowercase 64-byte container ID. The ID is a comparison
+against the verified inventory. The client cannot specify an IP or port.
+
+The activity book atomically claims an active HTTP lease once. Rust checks
+current authorization, the running container, the single pinned network and
+private IPv4 address, connects to port 8080, then checks the binding again.
+Only after acknowledgement can Node dispatch the request. Limits are 32
+concurrent connections, five seconds to dial and 40 seconds to relay. The
+backend still owns explicit completion after a complete response. A closed
+stream alone never releases a lease. An uncertain transfer needs reconciliation.
+
+The bridge trusts the backend to send one request, maintain HTTP policy and
+complete leases honestly. It forwards bytes and does not parse HTTP. Keep
+the socket away from Caddy and user containers. The lab checks eight relays
+including POST and multipart. It does not activate a production listener.

@@ -1,3 +1,13 @@
+## 2026-12-14 — HTTP transport through the Rust manager
+
+The disposable PHP path now uses a private Unix stream bound to one HTTP
+lease. No IP file or direct backend TCP dial is required. Local backend
+tests passed 242/242. Runtime inspector tests passed 231 with two explicit
+integration cases skipped by the default command. The first debug link ran
+out of local disk space. Rebuilding in a fresh temporary target with test
+debug info and incremental compilation disabled succeeded. Production
+routing is unchanged. See [the bridge](docs/RUNTIME_EXECUTABLE.md#lease-bound-http-bridge).
+
 ## 2026-12-14 — PHP redirects and logout in the private lab
 
 Local backend tests passed 239/239. The gateway now translates a same-origin

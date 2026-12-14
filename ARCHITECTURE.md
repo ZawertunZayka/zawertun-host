@@ -230,6 +230,7 @@ nie udostępnia operacji Dockera klientom.
 Moduł managedHttpReader ogranicza liczbę odczytów i utrzymuje rezerwację
 na czas odbioru odpowiedzi. Kolejne sprawdzenia powiązania projektu
 wykonuje przed wybudzeniem, po wybudzeniu i przed wysłaniem żądania.
-W laboratorium źródło adresu IP stanowi menedżer sprawdzający tożsamość
-kontenera i sieci. Produkcyjny Caddy nadal kieruje ruch do dotychczasowych
+W laboratorium Rust łączy się z kontenerem na porcie 8080 po sprawdzeniu
+rezerwacji HTTP, właściciela, kontenera i sieci. Backend korzysta z gniazda
+Unix. Adres IP kontenera pozostaje w menedżerze. Produkcyjny Caddy nadal kieruje ruch do dotychczasowych
 usług. [Zakres integracji](docs/RUNTIME_EXECUTABLE.md#private-http-wake-and-drain).

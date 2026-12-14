@@ -809,27 +809,21 @@ pub async fn run(socket: &str, mode: Mode) -> Result<(), String> {
         let lab = control_path.parent().ok_or("missing lab directory")?;
         // The backend must wake the initially stopped PHP container through
         // the HTTP lease alone. Only the lab manager can observe its address.
+        let socket=lab.join("http.sock");
+        let listener=tokio::net::UnixListener::bind(&socket).map_err(|_|"HTTP bridge bind failed")?;
+        std::fs::set_permissions(&socket,std::fs::Permissions::from_mode(0o600)).map_err(|_|"HTTP socket permissions failed")?;
+        let (http_shutdown,stop_http)=tokio::sync::oneshot::channel();
+        use zawertun_runtime_inspector::http_bridge::{self,HttpPin};
+        let pins=std::collections::HashMap::from([(project,HttpPin{owner,container:container_id.clone(),network:network_id.clone()})]);
+        let bridge=tokio::spawn(http_bridge::listen(listener,commands.clone(),docker.clone(),pins,unsafe { libc::geteuid() },stop_http));
         signal_terminal(&lab.join("http-admitted"))?;
-        wait_for_signal(&lab.join("http-connected"),80).await?;
-        let running=docker.inspect_container(&container_id,None).await
-            .map_err(|_|"HTTP wake inspection failed")?;
-        if running.id.as_deref()!=Some(&container_id) || running.state.as_ref().and_then(|s|s.running)!=Some(true) {
-            return Err("HTTP lease did not start pinned PHP".into());
-        }
-        let networks=running.network_settings.and_then(|s|s.networks).ok_or("missing HTTP network")?;
-        let endpoint=networks.get(&format!("zh-net-{project}"))
-            .filter(|n|networks.len()==1 && n.network_id.as_deref()==Some(&network_id))
-            .ok_or("unexpected HTTP network")?;
-        let ip=endpoint.ip_address.as_deref().and_then(|s|s.parse::<std::net::Ipv4Addr>().ok())
-            .filter(|ip|ip.is_private()).ok_or("invalid disposable PHP address")?;
-        {
-            use std::io::Write;
-            let mut file=OpenOptions::new().write(true).create_new(true).mode(0o600)
-                .open(lab.join("http-address")).map_err(|_|"private HTTP address unavailable")?;
-            write!(file,"{ip}").map_err(|_|"private HTTP address write failed")?;
-        }
-        signal_terminal(&lab.join("http-ready"))?;
-        wait_for_signal(&lab.join("http-finished"),15).await?;
+        wait_for_signal(&lab.join("http-finished"),95).await?;
+        http_shutdown.send(()).map_err(|_|"HTTP bridge stopped early")?;
+        let served=tokio::time::timeout(Duration::from_secs(5),bridge).await
+            .map_err(|_|"HTTP bridge drain timeout")?.map_err(|_|"HTTP bridge failed")??;
+        if served!=8 {return Err(format!("expected eight confirmed HTTP exchanges, got {served}"));}
+        std::fs::remove_file(socket).map_err(|_|"HTTP socket cleanup failed")?;
+        println!("private_http_bridge=true relayed=8");
         let token = begin_http_activity(control_path.clone(), project, owner).await?;
         let term_path = lab.join("terminal.sock");
         let listener = tokio::net::UnixListener::bind(&term_path)

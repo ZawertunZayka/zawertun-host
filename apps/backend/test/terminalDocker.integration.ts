@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {randomUUID} from 'node:crypto';
-import {readFile,mkdtemp,rm,chmod,lstat,writeFile} from 'node:fs/promises';
+import {mkdtemp,rm,chmod,lstat,writeFile} from 'node:fs/promises';
 import {setTimeout as delay} from 'node:timers/promises';
 import {WebSocket} from 'ws';
 import Fastify from 'fastify';
@@ -14,7 +14,6 @@ import {projectTerminalOptions} from '../src/security.js';
 import {managedTerminal} from '../src/managedTerminal.js';
 import {runtimeActivityClient} from '../src/runtimeActivity.js';
 import {dirname} from 'node:path';
-import {createConnection,isIPv4} from 'node:net';
 import postgres from 'postgres';
 import {managedPhpResolver} from '../src/projectProxy.js';
 import {request} from 'node:http';
@@ -63,28 +62,15 @@ let connections=0,admissions=0;
 let cached:Awaited<ReturnType<ReturnType<typeof managedPhpResolver>>>=null;
 let simulateStale=false;
 const read=runtime&&resolve&&managedHttpReader({
- acquire:target=>{admissions++;return runtime(target);},
- resolve:async name=>simulateStale?cached:resolve(name),
- connect:async(_,signal)=>{
-  connections++;
-  if(connections===1)await writeFile(root+'/http-connected','',{flag:'wx',mode:0o600});
-  await waitFor(root+'/http-ready',5);
-  const ip=await readFile(root+'/http-address','utf8');
-  assert.ok(isIPv4(ip));
-  for(;;){
-   signal.throwIfAborted();
-   const socket=createConnection({host:ip,port:8080});
-   socket.on('error',()=>{});
-   try{
-    await once(socket,'connect',{signal});
-    return socket;
-   }catch(error){
-    socket.destroy();
-    if((error as NodeJS.ErrnoException).code!=='ECONNREFUSED')throw error;
-    await delay(50);
-   }
-  }
+ acquire:async target=>{
+  admissions++;
+  const lease=await runtime(target);
+  return {...lease,attachHttp:async(container,signal)=>{
+   connections++;
+   return lease.attachHttp(container,signal);
+  }};
  },
+ resolve:async name=>simulateStale?cached:resolve(name),
 });
 async function throughGateway(reader:ReturnType<typeof managedHttpReader>,name:string,status:number,visit=0,session='',target='/?session=1'){
  const gateway=await openManagedGateway(root,reader,true,true);
