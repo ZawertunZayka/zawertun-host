@@ -1,3 +1,13 @@
+## 2026-12-14 — quota planning accepted in CI
+
+CI 49280621944 at 2c186c8 completed 20/20 successfully. The extended PostgreSQL
+fixture passed after correcting its parameterization bug; no assertions were
+weakened. Whole-owner config/cutover checks, root shrink/publication/rollback,
+SFTP, browser, Rust and dependency audit jobs all passed. Operational migration,
+protected config publication and full batch fence/finalizer remain gates.
+Server remains untouched while powered off. User now requests an Apple-inspired
+frontend redesign; continuing locally while preserving all existing functions.
+
 ## 2026-12-14 — PostgreSQL fixture correction (CI pending)
 
 The extended unallocated-owner fixture reached its final audit collision case

@@ -9,7 +9,9 @@
 - [x] Fenced publikacja obrazu/manifestu i resume po rename; real ext4 CI48990428728, bez aktywacji konsumentów.
 - [x] Filesystem-only rollback z realnym reverse crash/resume i PostgreSQL CAS apply/rollback; CI48991922139 (20/20).
 - [x] Pure plan konfiguracji 512/163840 MiB, bez zapisu sekretów lub aktywacji usług.
-- [ ] Unallocated reservations, DB/config coherence, protected config publication, pełny recovery/finalizer i operacyjna migracja.
+- [x] Osobny offline PostgreSQL plan dla kont bez puli: absence evidence, CAS/replay/rollback, bez fikcyjnego manifestu.
+- [x] Pure all-owner cutover consistency i budżet rezerwacji liczony raz na konto; readiness zawsze false.
+- [ ] Chroniona publikacja config, pełna attestation, batch-wide fence/recovery/finalizer i operacyjna migracja.
 - [ ] Pełny systemd/SELinux/AppArmor odbiór reader i niezależny backing-image audit przed produkcyjnym przełączeniem.
 - [ ] Runtime single-writer handoff, rzeczywiste leases HTTP/SFTP/terminal/background i recovery.
 - [ ] Pełny stos 200 static + 100 PHP, testy HDD/60min/soak oraz odtworzenie i offsite backup.

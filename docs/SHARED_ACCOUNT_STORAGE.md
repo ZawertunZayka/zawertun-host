@@ -32,8 +32,10 @@ from PostgreSQL-only maintenance, never weakening root publication guards.
 Backend/runtime/tunnel must remain stopped and the fence stays throughout.
 Global USER_STORAGE_MB cutover must be uniform or use a separately verified
 per-owner resolver. Owners without an allocated root pool but with approved
-reservations also need explicit coordination before finalization; do not invent
-root manifests. Config CAS/finalizer/operational full rollback remain incomplete.
+reservations use the separate version-2 absence-attested PostgreSQL API; do not
+invent root manifests. This checks supplied evidence and empty SQL project sets,
+not filesystem absence independently. Config CAS/finalizer/operational full
+rollback remain incomplete.
 
 ## Fenced image publication — experimental library
 
