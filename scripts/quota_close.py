@@ -56,7 +56,7 @@ def run(action, batch, direction, evidence, snapshot_sha256=None):
     if os.geteuid() != 0:
         raise PermissionError('Root required')
     identity(batch)
-    if action not in ('status', 'check', 'commit', 'verify-boot') or direction not in ('apply', 'rollback'):
+    if action not in ('status', 'check', 'commit', 'verify-boot', 'verify-broker') or direction not in ('apply', 'rollback'):
         raise ValueError('Invalid operation')
     parent = _POLICY.protected_parent(evidence / 'root-inventory.json')
     try:
@@ -64,18 +64,18 @@ def run(action, batch, direction, evidence, snapshot_sha256=None):
             raise ValueError('Private evidence directory required')
         saved = _read(parent, 'journal-' + direction + '.json', BatchJournal.LIMIT)
         current = journal_state(BASE, batch, direction, saved)
-        if action == 'status' or (current == 'archived' and action != 'verify-boot'):
+        if action == 'status' or (current == 'archived' and action not in ('verify-boot', 'verify-broker')):
             return current
         root = _read(parent, 'root-inventory.json', MAX_BYTES)
         db = _read(parent, 'db-summary.json', MAX_BYTES)
-        if action == 'verify-boot':
+        if action in ('verify-boot', 'verify-broker'):
             if current != 'archived':
                 raise ValueError('Unfinished closure')
             from quota_boot import verify_boot
-            verify_boot(BASE, batch, direction, evidence, snapshot_sha256, saved, root, db)
+            verify_boot(BASE, batch, direction, evidence, snapshot_sha256, saved, root, db, live=action == 'verify-broker')
             if journal_state(BASE, batch, direction, saved) != 'archived':
                 raise ValueError('Journal changed during mount check')
-            return 'mounts_verified'
+            return 'broker_verified' if action == 'verify-broker' else 'mounts_verified'
         proof = _read(parent, 'sql-' + direction + '.sha256', 65).decode('ascii').removesuffix('\n')
     finally:
         os.close(parent)
@@ -90,7 +90,7 @@ def run(action, batch, direction, evidence, snapshot_sha256=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument('action', choices=('status', 'check', 'commit', 'verify-boot'))
+    parser.add_argument('action', choices=('status', 'check', 'commit', 'verify-boot', 'verify-broker'))
     parser.add_argument('batch')
     parser.add_argument('direction', choices=('apply', 'rollback'))
     parser.add_argument('evidence', type=Path)

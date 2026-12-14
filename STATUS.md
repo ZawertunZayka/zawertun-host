@@ -1,3 +1,12 @@
+## 2026-12-14 — Running storage policy and routing verification
+
+The verify-broker command checks the closed batch and mounts, then queries
+the storage process over its private socket. A stale in-memory project map,
+wrong pool set, quota mismatch or insufficient free space blocks verification.
+The check requires a broker with quota-status support and isolated writers.
+The hosted test exercises both directions and deliberately clears the test
+broker's routes to verify refusal. Production settings remain unchanged.
+
 ## 2026-12-14 — Post-closure mount verification
 
 After isolated broker startup, quota_close.py verify-boot compares the

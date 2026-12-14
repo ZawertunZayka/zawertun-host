@@ -7,7 +7,9 @@ import quota_config_activation as activation
 from quota_config_plan import _POLICY
 from quota_config_snapshot import recover, _read
 from quota_cutover_plan import load, validate_cutover
-from shared_account_storage import SharedAccountStorage, directory
+from shared_account_storage import SharedAccountStorage, directory, MIB
+from storage import routing_digest
+from quota_preflight import broker
 
 
 def _check_mounts(engine, expected):
@@ -30,7 +32,27 @@ def _check_mounts(engine, expected):
             engine.verify_binding(pool / project, base / 'projects' / project, binding['uid'])
 
 
-def verify_boot(base, batch, direction, evidence, digest, saved, root, db):
+def check_broker(status, policy, expected):
+    if (not isinstance(status, dict) or status.get('ok') is not True or status.get('maintenance')
+            or status.get('storage_mode') != 'account'):
+        raise ValueError('Broker unavailable')
+    limits = {
+        'account_quota_mb': int(policy['USER_STORAGE_MB']),
+        'max_projects': int(policy['MAX_PROJECTS']),
+        'active_storage_limit': int(policy['PLATFORM_STORAGE_MB']) * MIB,
+        'disk_free_reserve': int(policy['HOST_DISK_RESERVE_MB']) * MIB,
+        'active_storage_reserved': sum(row['quota_mib'] for row in expected.values()) * MIB,
+    }
+    if any(type(status.get(key)) is not int or status[key] != value for key, value in limits.items()):
+        raise ValueError('Effective broker limits or reservations differ')
+    if type(status.get('disk_free')) is not int or status['disk_free'] < limits['disk_free_reserve']:
+        raise ValueError('Host free space below reserve')
+    bindings = {project: owner for owner, row in expected.items() for project in row['projects']}
+    if status.get('account_pool_ids') != sorted(expected) or status.get('routing_sha256') != routing_digest(bindings):
+        raise ValueError('Broker pool or routing inventory drift')
+
+
+def verify_boot(base, batch, direction, evidence, digest, saved, root, db, *, live=False):
     if base != activation.ENV_PATH.parent / 'data' or direction not in ('apply', 'rollback'):
         raise ValueError('Invalid recovery target')
     plan = recover(evidence, batch, digest)
@@ -57,3 +79,7 @@ def verify_boot(base, batch, direction, evidence, digest, saved, root, db):
             finally:
                 os.close(fd)
         _check_mounts(SharedAccountStorage(base), expected)
+
+    # Never wait for the broker's lifecycle lock while holding the writer lock.
+    if live:
+        check_broker(broker('quota-status'), _POLICY.parse_policy(settings[1].decode()), expected)

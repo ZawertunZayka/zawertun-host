@@ -616,3 +616,22 @@ Kontrola używa istniejącej blokady zapisu i niczego nie montuje. Jeśli
 blokada jest zajęta, poczekaj na zakończenie odtwarzania. W razie błędu
 pozostaw ruch wyłączony. Osobno sprawdź stan brokera, SQL i odpowiedzi
 aplikacji przed otwarciem ruchu. Polecenie nie testuje restartu całego hosta.
+
+### Kontrola działającego brokera
+
+Przed dopuszczeniem ruchu wykonaj pełną kontrolę na wersji brokera
+obsługującej quota-status. Obejmuje ona również weryfikację montowań.
+
+```sh
+sudo python3 -B scripts/quota_close.py verify-broker "$batch" "$direction" "$evidence" --snapshot-sha256 "$digest"
+```
+
+Wynik `broker_verified` wymaga zgodności aktywnych limitów konta, liczby
+projektów na konto, budżetu platformy i rezerwy dysku. Narzędzie porównuje
+też sumę rozmiarów aktywnych obrazów, listę pul i skrót mapy projektów
+w pamięci brokera. Sprawdza, czy na dysku pozostała wymagana rezerwa.
+Utrzymuj blokadę ruchu i zapisów przez cały czas kontroli. Zapytanie przez
+gniazdo następuje po zwolnieniu blokady plików, aby uniknąć zakleszczenia.
+Starszy broker bez quota-status nie przejdzie tej kontroli. Po wycofaniu
+konfiguracji użyj zgodnej wersji z przywróconymi limitami. Kontrola nie
+uruchamia usług ani nie potwierdza stanu SQL.

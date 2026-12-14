@@ -32,3 +32,56 @@ class PreflightTest(unittest.TestCase):
                       dict(active_storage_limit=True)]:
             with self.assertRaises(ValueError):
                 preview(self.env, self.policy, self.health, {**self.usage, **delta})
+
+
+class BrokerVerificationTest(unittest.TestCase):
+    def test_running_policy_and_routes_must_match(self):
+        from quota_boot import check_broker
+        from storage import routing_digest
+        policy = dict(USER_STORAGE_MB='512', PLATFORM_STORAGE_MB='163840',
+                      MAX_PROJECTS='5', HOST_DISK_RESERVE_MB='5120')
+        expected = {'a': dict(quota_mib=512, projects={'p': {}, 'q': {}}),
+                    'b': dict(quota_mib=512, projects={})}
+        status = dict(ok=True, storage_mode='account', account_quota_mb=512, max_projects=5,
+                      active_storage_limit=163840*MIB, active_storage_reserved=1024*MIB,
+                      disk_free_reserve=5120*MIB, disk_free=5120*MIB, account_pool_ids=['a', 'b'],
+                      routing_sha256=routing_digest({'q': 'a', 'p': 'a'}))
+        check_broker(status, policy, expected)
+        for key in status:
+            with self.subTest(missing=key), self.assertRaises(ValueError):
+                check_broker({k: v for k, v in status.items() if k != key}, policy, expected)
+        for delta in [dict(maintenance=True), dict(active_storage_limit=122880*MIB),
+                      dict(account_quota_mb=1200), dict(max_projects=1), dict(disk_free=5120*MIB-1),
+                      dict(account_pool_ids=['a']), dict(active_storage_reserved=512*MIB),
+                      dict(routing_sha256=routing_digest({'p': 'b', 'q': 'a'}))]:
+            with self.subTest(delta=delta), self.assertRaises(ValueError):
+                check_broker({**status, **delta}, policy, expected)
+
+    def test_private_socket_returns_actual_running_policy(self):
+        import os
+        import tempfile
+        import threading
+        from unittest.mock import patch
+        import quota_preflight
+        import storage
+        with tempfile.TemporaryDirectory() as tmp:
+            base = pathlib.Path(tmp)
+            sock = str(base / 'broker.sock')
+            with (patch.object(storage, 'BASE', base),
+                  patch.object(storage, 'SHARED_ENGINE', None),
+                  patch.object(storage, 'SHARED_BINDINGS', {}),
+                  patch.dict(os.environ, STORAGE_MODE='account', USER_STORAGE_MB='512', MAX_PROJECTS='5'),
+                  patch.object(quota_preflight, 'SOCKET', sock),
+                  storage.BoundedStorageServer(sock, storage.StorageHandler) as server):
+                worker = threading.Thread(target=server.serve_forever, daemon=True)
+                worker.start()
+                try:
+                    status = quota_preflight.broker('quota-status')
+                    self.assertEqual(status['account_pool_ids'], [])
+                    self.assertEqual(status['max_projects'], 5)
+                    self.assertEqual(status['account_quota_mb'], 512)
+                    self.assertEqual(status['active_storage_reserved'], 0)
+                    self.assertEqual(status['routing_sha256'], storage.routing_digest({}))
+                finally:
+                    server.shutdown()
+                    worker.join()

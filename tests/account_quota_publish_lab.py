@@ -437,9 +437,12 @@ def exercise_release(home, batch, digest_value, db, environment, proof, directio
     """Abort immediately before release, then test lost acknowledgement after rollback."""
     require_lab()
     child = """import os,sys,pathlib,json
+home=pathlib.Path(sys.argv[1])
+if sys.argv[4]=='mounted':
+ from quota_config_plan import _POLICY
+ os.environ.update(_POLICY.parse_policy((home/'policy').read_text()))
 import quota_config_activation as activation
 import quota_close,quota_finalize
-home=pathlib.Path(sys.argv[1])
 activation.ENV_PATH=home/'.env'
 activation.POLICY_PATH=home/'policy'
 quota_close.BASE=home/'data'
@@ -454,8 +457,28 @@ def interrupt(*args,**kwargs):
 quota_finalize.publication.rename_noreplace=interrupt
 args=(os.environ['LAB_BATCH'],sys.argv[3],home/'private',sys.argv[2])
 if step=='mounted':
- if quota_close.run('verify-boot',*args)!='mounts_verified':
-  raise RuntimeError('Mount inventory not verified')
+ import storage,quota_preflight,tempfile,threading
+ storage.BASE=home/'data'
+ lock=storage.acquire_service_lock()
+ storage.SHARED_BINDINGS=storage.account_engine().restore_accounts()
+ with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+  quota_preflight.SOCKET=tmp+'/test.sock'
+  with storage.BoundedStorageServer(quota_preflight.SOCKET,storage.StorageHandler) as server:
+   worker=threading.Thread(target=server.serve_forever,daemon=True)
+   worker.start()
+   try:
+    if quota_close.run('verify-broker',*args)!='broker_verified':
+     raise RuntimeError('Broker state not verified')
+    storage.SHARED_BINDINGS={}
+    try:
+     quota_close.run('verify-broker',*args)
+    except ValueError as exc:
+     if 'routing inventory drift' not in str(exc):raise
+    else:
+     raise RuntimeError('Empty broker routing map accepted')
+   finally:
+    server.shutdown()
+    worker.join()
 elif step=='lost':
  if quota_close.run('status',*args)!='archived' or quota_close.run('commit',*args)!='archived':
   raise RuntimeError('Lost acknowledgement was not recognized')
@@ -492,4 +515,4 @@ else:
                        env=environment, stdin=subprocess.DEVNULL, timeout=120, check=True)
 
     verify_boot(engine, batch[1], records, environment, quota, check_mounts=check_mounts)
-    print(f'quota_close_direction={direction} before_rename_fenced=true after_rename_checked=true lost_commit_replayed=true boot_after_release=true mounts_verified=true')
+    print(f'quota_close_direction={direction} before_rename_fenced=true after_rename_checked=true lost_commit_replayed=true boot_after_release=true mounts_verified=true broker_verified=true stale_routes_refused=true')

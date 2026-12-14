@@ -8,12 +8,13 @@ from pathlib import Path
 from quota_config_plan import _POLICY, plan_with_verified_budget
 
 MIB = 1024 ** 2
+SOCKET = '/run/zawertun-storage/storage.sock'
 
 
 def broker(op):
     result = subprocess.run(
         ['/usr/bin/curl', '-q', '--silent', '--fail', '--max-time', '10', '--noproxy', '*',
-         '--unix-socket', '/run/zawertun-storage/storage.sock', '-H', 'Content-Type: application/json',
+         '--unix-socket', SOCKET, '-H', 'Content-Type: application/json',
          '--data-binary', json.dumps({'op': op}), 'http://localhost/'],
         capture_output=True, check=True, timeout=12)
     return json.loads(result.stdout)

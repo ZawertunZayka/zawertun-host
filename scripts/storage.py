@@ -394,11 +394,20 @@ def dispatch(b):
  with LIFECYCLE_LOCK:
   return dispatch_locked(b)
 
+def routing_digest(bindings):
+ import hashlib
+ return hashlib.sha256(json.dumps(bindings,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+
 def dispatch_locked(b):
  if migration_pending():raise RuntimeError('Storage migration requires recovery')
  op=b.get('op')
  if op=='health': return dispatch({'op':'health'})
  if op=='expire-archives': return {'removed':expire_archives()+expire_archives(directory=BASE/'account-archives')}
+ if op=='quota-status' and storage_mode()=='account':
+  engine=account_engine()
+  usage=dispatch_locked({'op':'host-usage'})
+  return {**usage,**dispatch({'op':'health'}),'max_projects':engine.max_projects,
+          'routing_sha256':routing_digest(SHARED_BINDINGS)}
  if op=='host-usage':
   d=shutil.disk_usage(BASE);m={}
   for line in pathlib.Path('/proc/meminfo').read_text().splitlines():
