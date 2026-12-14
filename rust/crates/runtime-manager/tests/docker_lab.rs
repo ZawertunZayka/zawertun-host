@@ -272,6 +272,37 @@ async fn real_php_configuration_network_and_pinned_stop_start() {
         .unwrap_or_else(|error| panic!("real sleeping network rejected: {error:?}"));
     operations.start(project).await.unwrap();
     assert!(operations.inspect(project, owner).await.unwrap().running);
+    // Docker reports running while /bin/sh is still starting PHP-FPM.
+    // Wait for the actual two nginx processes and FPM before capturing
+    // the next recovery snapshot. The composed stop below must still pass
+    // on its first attempt without any retry or override of its guard.
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let top = docker
+                .top_processes(
+                    &container_id,
+                    Some(
+                        bollard::query_parameters::TopOptionsBuilder::default()
+                            .ps_args("-eo pid,ppid,comm")
+                            .build(),
+                    ),
+                )
+                .await
+                .unwrap();
+            let rows = top.processes.expect("missing Docker process list");
+            let count = |name: &str| {
+                rows.iter()
+                    .filter(|row| row.last().is_some_and(|s| s == name))
+                    .count()
+            };
+            if count("nginx") == 2 && count("php-fpm") == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("restarted nginx and PHP-FPM did not become ready");
     let restarted = docker.inspect_container(&container_id, None).await.unwrap();
     verify_php_configuration(&restarted, project, owner, &policy)
         .unwrap_or_else(|error| panic!("real restarted PHP configuration rejected: {error:?}"));
