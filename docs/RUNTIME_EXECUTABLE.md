@@ -348,3 +348,19 @@ has no public listener. Production still requires a trusted isolated connector,
 a complete request and response header policy, authenticated site sessions,
 custom domains, request bodies, overload handling and end-to-end testing.
 No migration or production activation is needed to roll back the lab.
+
+### Anonymous gateway in the disposable PHP exercise
+
+The lab now opens a temporary Unix socket inside its private directory.
+The gateway streams anonymous GET and HEAD, including empty responses. It
+only copies Content-Type, forces no-store and nosniff, and rejects redirects,
+Set-Cookie, encoded and partial replies. It never forwards panel credentials.
+Admission allows 32 simultaneous reads including SQL resolution. After the
+first lookup each owner can hold eight slots across all projects. This bound
+does not protect the initial SQL lookup against a flood. Saturation returns
+503 with Retry-After of five seconds. The adapter needs a trusted listener,
+request throttling and isolated per-site session support before public use.
+
+Run node --import tsx --test test/managedHttp.test.ts test/managedGateway.test.ts
+in apps/backend. The Docker job also verifies the PHP body and no-store
+header through the socket before running the existing manual-stop checks.

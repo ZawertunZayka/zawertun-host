@@ -1,3 +1,11 @@
+## 2026-12-14 — Private PHP gateway and quota recovery
+
+231 backend suite tests passed locally, including owner admission, streaming,
+HEAD, filtering, and overload. The disposable Docker job exercises the gateway
+on a Unix socket. Production still uses its existing Caddy routes.
+74 quota tests passed. Activation and recovery now reject unexpected hidden
+pool files. Production quotas have not been reduced.
+
 ## 2026-12-14 — PostgreSQL-backed cold HTTP read
 
 The [integrated Docker exercise](https://github.com/ZawertunZayka/zawertun-host/actions/runs/49330261852/job/151797162095)

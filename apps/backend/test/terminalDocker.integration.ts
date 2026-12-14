@@ -17,6 +17,8 @@ import {dirname} from 'node:path';
 import {createConnection,isIPv4} from 'node:net';
 import postgres from 'postgres';
 import {managedPhpResolver} from '../src/projectProxy.js';
+import {createServer,get} from 'node:http';
+import {managedGateway} from '../src/managedGateway.js';
 import {managedHttpReader} from '../src/managedHttp.js';
 
 const env=process.env;
@@ -96,10 +98,26 @@ if(read&&resolve&&sql){
  assert.ok(cached&&cached.project===env.ZAWERTUN_TEST_PROJECT&&cached.owner===env.ZAWERTUN_TEST_OWNER&&cached.container===id);
  await assert.rejects(read({...httpRequest,host:'missing.example.test'},async()=>{}),/PHP_ROUTE_UNAVAILABLE/);
  assert.equal(admissions,0);
- let body='';
- const status=await read(httpRequest,async(_,chunk)=>{body+=chunk.toString();});
- assert.equal(status,200);
- assert.equal(body,'ZSTI Docker lab OK');
+ const gateway=createServer(managedGateway(read));
+ const socketPath=root+'/gateway.sock';
+ gateway.listen(socketPath);
+ await once(gateway,'listening');
+ try{
+  await chmod(socketPath,0o600);
+  const response=await new Promise<import('node:http').IncomingMessage>((accept,reject)=>{
+   get({socketPath,path:httpRequest.path,headers:{Host:host},agent:false,signal:AbortSignal.timeout(45000)},accept)
+    .on('error',reject);
+  });
+  assert.equal(response.statusCode,200);
+  assert.equal(response.headers['cache-control'],'private, no-store');
+  let body='';
+  for await(const chunk of response)body+=chunk.toString();
+  assert.ok(response.complete);
+  assert.equal(body,'ZSTI Docker lab OK');
+ }finally{
+  gateway.closeAllConnections();
+  await new Promise<void>(resolve=>gateway.close(()=>resolve()));
+ }
  assert.equal(connections,1);
  await writeFile(root+'/http-finished','',{flag:'wx',mode:0o600});
  await waitFor(root+'/terminal-admitted',15);

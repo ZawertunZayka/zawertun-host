@@ -45,7 +45,7 @@ async function deliver(signal:AbortSignal,sink:Sink,response:IncomingMessage,chu
 export function managedHttpReader({acquire,resolve,connect}:Dependencies){
  const owners=new Map<string,number>();
  let pending=0;
- return async function read({host,path,method,signal}:Read,sink:Sink){
+ return async function read({host,path,method,signal}:Read,sink:Sink,onHeaders?:(response:IncomingMessage)=>void){
   if(pending>=32)throw new PhpBusy();
   if(!['GET','HEAD'].includes(method)||host.length>253||
     !host.includes('.')||!host.split('.').every(label=>/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))||
@@ -94,6 +94,9 @@ export function managedHttpReader({acquire,resolve,connect}:Dependencies){
      req.end();
     });
     let failed=false;
+    if(!delivery.aborted){
+     try{onHeaders?.(response);}catch{failed=true;}
+    }
     for await(const chunk of response){
      if(!failed&&!signal.aborted){
       try{await deliver(delivery,sink,response,chunk);}catch{failed=true;}
