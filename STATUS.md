@@ -1,3 +1,14 @@
+## 2026-12-14 — Server-side candidate preparation
+
+On Ubuntu 26.04, the isolated e37c3e9 worker prepared a 512 MiB candidate
+from a 1200 MiB single-pool daily backup. All 13 manifest entries verified.
+The trial compared 65 filesystem entries and verified original-image rollback.
+Candidate read-back and a separate read-only ext4 check on a private copy
+passed. The server ran 119 quota tests in a restricted transient unit.
+Subsequent local discovery passed 222 tests including the staging budget
+guard. The production broker still enforces 1200 MiB per account and
+122880 MiB globally. No live cutover or full platform recovery is claimed.
+
 ## 2026-12-14 — Sequential image batch publication and reversal
 
 quota_images.py checks the full batch against its verified journal and

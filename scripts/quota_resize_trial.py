@@ -184,7 +184,8 @@ def write_candidate(image, output):
 def trial_image(source, size, directory, *, candidate=None, source_sha256=None):
     if not TARGET < size <= 4096 * MIB or size % MIB:
         raise ValueError('unsupported source capacity')
-    if shutil.disk_usage(directory).free < 2 * size + 512 * MIB:
+    reserve = 512 * MIB if candidate is None else TARGET + 5120 * MIB
+    if shutil.disk_usage(directory).free < 2 * size + reserve:
         raise ValueError('insufficient staging space')
     with tempfile.TemporaryDirectory(dir=directory, prefix='quota-trial-') as work:
         image = Path(work) / 'copy.img'

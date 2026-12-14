@@ -815,3 +815,41 @@ zdejmuje blokady. Nie zmieniaj kierunku w trakcie publikacji. Niezgodność
 danych, niepełny zapis dziennika lub konieczność wycofania przed pełną
 aktywacją wymagają osobnego sprawdzenia stanu. Po odtworzeniu obrazów
 wykonaj procedurę zamknięcia w kierunku rollback.
+
+### Przygotowanie osobnego obrazu 512 MiB na serwerze
+
+Uruchamiaj z zaufanego katalogu wydania jako root. Wymagany jest chroniony
+katalog /opt/zh-releases root 0700, systemd i e2fsprogs. Źródło przekazuj
+przez deskryptor tylko do odczytu. Nie kieruj programu na zamontowany
+obraz. Do próby na działającej platformie używaj wyłącznie ukończonej
+kopii dziennej z jedną pulą i zachowaj blokadę rotacji kopii.
+
+```bash
+set -euo pipefail
+exec 8</run/zawertun-backup.lock
+flock -sn 8
+python3 -B scripts/quota_candidate.py backup "$archive_sha" < "$backup/account-storage.tar.gz"
+```
+
+Dla surowego pliku z jednej odłączonej puli użyj poniższego polecenia
+w oknie serwisowym. Osobno zapewnij blokadę zapisu, potwierdź brak
+mapowań loop i użyj zatwierdzonej sumy SHA-256 źródła z dziennika.
+
+```bash
+python3 -B scripts/quota_candidate.py image "$source_sha" < "$detached_image"
+```
+
+Usługa tymczasowa zh-quota-candidate.service ogranicza równoległość do jednej
+próby, CPU do 50% jednego rdzenia, pamięć do 384 MiB i czas do 480 s.
+Proces bez uprawnień root pracuje w prywatnym katalogu tymczasowym.
+Zaplanuj miejsce na dwie pełne kopie źródła, wynik i co najmniej 5 GiB
+rezerwy. Kontrola wolnego miejsca jest chwilowa. Nie uruchamiaj jednocześnie
+innych ciężkich zadań dyskowych.
+
+Pole staging wskazuje prywatny podkatalog /opt/zh-releases. Po poprawnym
+odczycie kontrolnym zawiera candidate.img i report.json. Pliki partial po
+przerwaniu wymagają osobnej kontroli. Wynik z kopii zapasowej służy wyłącznie
+do prób. Nie podmieniaj nim bieżącego obrazu. Przed publikacją wymagane są
+aktualne dane źródłowe, pełna weryfikacja metadanych i powiązanie kopii
+z dziennikiem pod blokadami. Skrypt nie przenosi obrazów do katalogu produkcji,
+nie zmienia limitów i nie uruchamia usług użytkowników.

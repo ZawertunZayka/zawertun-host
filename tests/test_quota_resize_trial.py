@@ -152,3 +152,15 @@ class Trial(unittest.TestCase):
             output.flush()
             with self.assertRaisesRegex(ValueError, 'Read-back'):
                 candidate.verify(output, report)
+
+    def test_candidate_budget_and_wrong_source_do_not_emit_bytes(self):
+        with tempfile.TemporaryFile(dir=self.root) as out, patch.object(trial.shutil, 'disk_usage') as disk:
+            size = 1024 * trial.MIB
+            disk.return_value.free = 2*size + trial.TARGET + 5120*trial.MIB - 1
+            with self.assertRaisesRegex(ValueError, 'insufficient staging space'):
+                trial.trial_image(io.BytesIO(), size, self.root, candidate=out)
+            disk.return_value.free += 1
+            with patch.object(trial, 'MIB', 1), patch.object(trial, 'TARGET', 512):
+                with self.assertRaisesRegex(ValueError, 'source image digest mismatch'):
+                    trial.trial_image(io.BytesIO(b'x'*1024), 1024, self.root, candidate=out, source_sha256='0'*64)
+            self.assertEqual(os.fstat(out.fileno()).st_size, 0)

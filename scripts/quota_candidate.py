@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Stage a single unmounted 512 MiB candidate in a fresh private directory."""
 import argparse
+import fcntl
 import hashlib
 import json
 import os
@@ -44,6 +45,8 @@ def stage(kind, digest):
     source = os.fstat(0)
     if not stat.S_ISREG(source.st_mode) or os.lseek(0, 0, os.SEEK_CUR) != 0:
         raise ValueError('A regular input file is required')
+    if fcntl.fcntl(0, fcntl.F_GETFL) & os.O_ACCMODE != os.O_RDONLY:
+        raise ValueError('Read-only source required')
     parent = _POLICY.protected_parent(STAGING / 'candidate')
     try:
         if stat.S_IMODE(os.fstat(parent).st_mode) != 0o700 or shutil.disk_usage(STAGING).free < TARGET + 5120*MIB:
@@ -58,7 +61,7 @@ def stage(kind, digest):
                       'NoNewPrivileges=yes', 'ProtectSystem=strict', 'ProtectHome=yes', 'CPUQuota=50%',
                       'IOWeight=10', 'Nice=15', 'MemoryMax=384M', 'TasksMax=10', 'RuntimeMaxSec=480',
                       'LimitFSIZE=4G', 'UMask=0077', 'CapabilityBoundingSet=')
-        command = ['/usr/bin/systemd-run', '--quiet', '--collect', '--wait', '--pipe']
+        command = ['/usr/bin/systemd-run', '--quiet', '--collect', '--wait', '--pipe', '--unit=zh-quota-candidate.service']
         for prop in properties:
             command.extend(['-p', prop])
         command.extend(['/usr/bin/python3', '-I', '-c', WORKER.read_text(), '--from-' + kind, digest])
