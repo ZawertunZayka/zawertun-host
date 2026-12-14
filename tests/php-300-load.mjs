@@ -1,4 +1,8 @@
 // Destructive load test: run ONLY on a disposable, isolated ZSTI Host VM.
+// ZAWERTUN_LOAD_PROFILE=mixed ZAWERTUN_LOAD_ACTIVE_PHP=30 selects 200 static
+// plus 100 PHP, manually stopping 70 PHP fixtures during provisioning.
+// Only project storage mode has verified archive cleanup paths in this script.
+import {probe,wave,workload} from './site-load-wave.mjs';
 import assert from 'node:assert/strict';
 import {randomBytes,randomUUID,createHash} from 'node:crypto';
 import {spawn,spawnSync} from 'node:child_process';
@@ -12,12 +16,13 @@ assert.equal(process.getuid?.(),0,'Run as root on the disposable VM');
 const marker=lstatSync('/etc/zsti-disposable-test');
 assert.ok(marker.isFile()&&marker.uid===0,'The disposable VM marker must be a root-owned regular file');
 const origin='https://localhost:8443';
-const count=300;
+const {projects,...plan}=workload(process.env.ZAWERTUN_LOAD_PROFILE,process.env.ZAWERTUN_LOAD_ACTIVE_PHP);
+const count=projects.length;
 const tag=randomBytes(6).toString('hex');
-const accounts=Array.from({length:count},(_,i)=>({id:randomUUID(),token:randomBytes(32).toString('hex'),username:`load_${tag}_${i}`,email:`load_${tag}_${i}@example.test`,slug:`load-${tag}-${i}`}));
+const accounts=Array.from({length:count},(_,i)=>({...projects[i],id:randomUUID(),token:randomBytes(32).toString('hex'),username:`load_${tag}_${i}`,email:`load_${tag}_${i}@example.test`,slug:`load-${tag}-${i}`}));
 const created=[];
-const results={target:count,created:0,createFailures:[],http:{},samples:[],cleanupFailures:[],passed:false,limitations:['Synthetic database sessions bypass registration and Microsoft login','Each synthetic user owns one PHP project','Traffic is local and does not include Cloudflare or external network','The platform limits remain enabled; refusing creation is a test failure']};
-results.fixtureUsers=accounts.map(({id,username,slug})=>({id,username,slug}));
+const results={plan,target:count,waves:[],created:0,createFailures:[],http:{},samples:[],cleanupFailures:[],passed:false,limitations:['Synthetic database sessions bypass registration and Microsoft login','One project per owner in project storage mode. Inactive PHP projects are manually stopped. No automatic wake test','Traffic is local and does not include Cloudflare or external network','The platform limits remain enabled; refusing creation is a test failure']};
+results.fixtureUsers=accounts.map(({id,username,slug,runtime,active})=>({id,username,slug,runtime,active}));
 mkdirSync('/var/lib/zawertun-test-evidence',{recursive:true,mode:0o700});
 const evidence=mkdtempSync('/var/lib/zawertun-test-evidence/php-300-');
 const report=()=>writeFileSync(`${evidence}/results.json`,JSON.stringify(results,null,2)+'\n',{mode:0o600});
@@ -35,13 +40,15 @@ function api(path,{method='GET',body,cookie}={}){return new Promise((resolve,rej
   res.on('error',reject);res.on('end',()=>{let body;try{body=JSON.parse(Buffer.concat(chunks).toString())}catch{body={}}resolve({status:res.statusCode,body});});
  });req.on('error',reject);req.on('timeout',()=>req.destroy(new Error('API request timeout')));req.end(data);
 });}
-function site(host){return new Promise(resolve=>{
+function site(account){return new Promise(resolve=>{
+ const host=account.slug+'.zawertun.com',expected=probe(account).body;
  const start=performance.now();
- const req=http.get('http://127.0.0.1/',{headers:{Host:host},timeout:30000},res=>{
+ const deadline=AbortSignal.timeout(30000);
+ const req=http.get('http://127.0.0.1/',{headers:{Host:host},signal:deadline},res=>{
   const chunks=[];let size=0;res.on('data',chunk=>{size+=chunk.length;if(size<=16384)chunks.push(chunk)});
-  res.on('end',()=>resolve({status:res.statusCode,valid:Buffer.concat(chunks).toString().includes('Zawertun Host works!'),ms:performance.now()-start}));
+  res.on('end',()=>resolve({status:res.statusCode,valid:size===Buffer.byteLength(expected)&&Buffer.concat(chunks).toString()===expected,ms:performance.now()-start}));
   res.on('error',()=>resolve({status:'response-error',valid:false,ms:performance.now()-start}));
- });req.on('error',()=>resolve({status:'request-error',valid:false,ms:performance.now()-start}));req.on('timeout',()=>req.destroy());
+ });req.on('error',()=>resolve({status:deadline.aborted?'timeout':'request-error',valid:false,ms:performance.now()-start}));
 });}
 function sample(label){
  const r=spawnSync('docker',['stats','--no-stream','--format','{{.Name}} {{.CPUPerc}} {{.MemUsage}}'],{encoding:'utf8',timeout:30000,maxBuffer:1024*1024});
@@ -62,24 +69,43 @@ try{
  const options=await api('/auth/options');
  assert.equal(options.status,200);assert.equal(options.body.mode,'legacy','Use legacy authentication on the isolated stack for synthetic sessions');assert.equal(options.body.registrationOpen,false,'Keep public registration closed');
  const health=await api('/health');assert.equal(health.status,200,'Stack must be healthy before test');
- const seed=`import {sql} from './src/db.ts';import {config} from './src/config.ts';import {CURRENT_TERMS_VERSION} from './src/terms.ts';import {createHash} from 'node:crypto';let input='';for await(const c of process.stdin)input+=c;const rows=JSON.parse(input);if(config.AUTH_MODE!=='legacy'||config.REGISTRATION_OPEN==='true')throw Error('Legacy closed fixture required');await sql.begin(async tx=>{for(const r of rows){await tx\`insert into users(id,username,email,password_hash,email_verified,terms_version,terms_accepted_at,max_projects) values (\${r.id},\${r.username},\${r.email},'fixture-no-password',true,\${CURRENT_TERMS_VERSION},now(),5)\`;await tx\`insert into sessions(id,user_id,expires_at,created_at,auth_method,mfa_verified) values(\${createHash('sha256').update(r.token).digest('hex')},\${r.id},now()+interval '12 hours',now(),'local',false)\`;}});await sql.end();`;
+ const seed=`import {sql} from './src/db.ts';import {config} from './src/config.ts';import {CURRENT_TERMS_VERSION} from './src/terms.ts';import {createHash} from 'node:crypto';let input='';for await(const c of process.stdin)input+=c;const rows=JSON.parse(input);if(config.STORAGE_MODE!=='project'||config.BASE_DOMAIN!=='zawertun.com')throw Error('Expected project storage and isolated test domain');if(config.AUTH_MODE!=='legacy'||config.REGISTRATION_OPEN==='true')throw Error('Legacy closed fixture required');await sql.begin(async tx=>{for(const r of rows){await tx\`insert into users(id,username,email,password_hash,email_verified,terms_version,terms_accepted_at,max_projects) values (\${r.id},\${r.username},\${r.email},'fixture-no-password',true,\${CURRENT_TERMS_VERSION},now(),5)\`;await tx\`insert into sessions(id,user_id,expires_at,created_at,auth_method,mfa_verified) values(\${createHash('sha256').update(r.token).digest('hex')},\${r.id},now()+interval '12 hours',now(),'local',false)\`;}});await sql.end();`;
  seeded=true;inside(seed,accounts);
  sample('before');
  const provisionStart=performance.now();
  for(const a of accounts){
   if(interrupted)throw new Error('Interrupted; starting fixture cleanup');
-  let response;try{response=await api('/projects',{method:'POST',cookie:a.token,body:{name:'Synthetic load fixture',slug:a.slug,runtime:'php',execution_mode:'docker'}});}catch(e){results.createFailures.push({index:created.length,error:String(e.message)});break;}
+  let response;try{response=await api('/projects',{method:'POST',cookie:a.token,body:{name:'Synthetic load fixture',slug:a.slug,runtime:a.runtime,execution_mode:a.execution_mode}});}catch(e){results.createFailures.push({index:created.length,error:String(e.message)});break;}
   if(response.status!==201||!response.body?.id){results.createFailures.push({index:created.length,status:response.status,error:String(response.body?.error??'unexpected response').slice(0,200)});break;}
   created.push({id:response.body.id,account:a});results.created=created.length;
-  if(created.length%25===0){console.log(`Created ${created.length}/${count} PHP projects`);report();}
+  const projectPath='/projects/'+response.body.id;
+  const write=await api(projectPath+'/files',{method:'POST',cookie:a.token,body:{op:'write',...probe(a).file}});
+  assert.equal(write.status,200,'Failed to write the per-site marker');
+  if(!a.active){
+   const stop=await api(projectPath+'/stop',{method:'POST',cookie:a.token});
+   assert.equal(stop.status,200,'Inactive PHP fixture could not be stopped');
+  }
+  if(created.length%25===0){console.log(`Created ${created.length}/${count} projects`);report();}
  }
  results.provisionMs=Math.round(performance.now()-provisionStart);sample('after-provision');
  if(created.length!==count)throw new Error(`Only ${created.length} of ${count} projects could be created; see createFailures`);
- const start=performance.now();const requests=created.map(({account:a})=>site(`${a.slug}.zawertun.com`));
- const concurrentSample=sampleConcurrent();const outcomes=await Promise.all(requests);const requestDuration=performance.now()-start;await concurrentSample;
- const durations=outcomes.map(x=>x.ms).sort((a,b)=>a-b);const statuses={};for(const o of outcomes)statuses[o.status]=(statuses[o.status]??0)+1;
- results.http={total:outcomes.length,statuses,matchingResponses:outcomes.filter(x=>x.valid).length,totalMs:Math.round(requestDuration),p50Ms:Math.round(durations[Math.floor(durations.length*.5)]),p95Ms:Math.round(durations[Math.floor(durations.length*.95)]),p99Ms:Math.round(durations[Math.floor(durations.length*.99)])};
- sample('after-concurrent-http');assert.equal(outcomes.filter(x=>x.status===200&&x.valid).length,count,'All 300 PHP sites must return the expected HTTP response');
+ const active=accounts.filter(a=>a.active);
+ // Interleave PHP with static targets, even in the smaller waves.
+ const targets=active.map((a,i)=>({a,key:(a.runtime==='static'?i/plan.staticCount:(i-plan.staticCount)/plan.activePhp)}))
+  .sort((a,b)=>a.key-b.key).map(({a})=>a);
+ for(const clients of plan.clients){
+  if(interrupted)throw new Error('Interrupted; starting fixture cleanup');
+  const concurrentSample=sampleConcurrent();
+  const metrics=await wave(targets,clients,site);
+  await concurrentSample;
+  results.waves.push(metrics);
+  results.http=metrics; // Preserve historical PHP-only report shape.
+  report();
+ }
+ sample('after-concurrent-http');
+ assert.ok(!interrupted,'Interrupted during final wave');
+ assert.ok(results.waves.every(w=>w.successful===w.total),'HTTP status or project marker mismatch');
+ assert.ok(results.samples.every(s=>!s.error),'Missing Docker statistics');
  results.passed=true;
 }catch(e){results.error=String(e.message);console.error(`FAIL: ${results.error}`);}
 finally{
