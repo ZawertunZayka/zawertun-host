@@ -1,3 +1,11 @@
+## 2026-12-15 — Runtime scheduler
+
+- Preserve worker capacity and release the project entry after a panic
+  during start construction.
+- Retire the timeout task on completion and include scheduling delay
+  in the queue deadline.
+- Add a hosted Docker crash scenario during a pending manual stop.
+
 ## 2026-12-15 — Restore validation
 
 - Reject empty or invalid compressed PostgreSQL and MariaDB dumps before

@@ -323,7 +323,7 @@ async fn dropping_last_handle_finishes_active_work_and_rejects_queued_work() {
 #[tokio::test(start_paused = true)]
 async fn old_deadline_cannot_remove_a_new_start_for_the_same_project() {
     let scheduler = Scheduler::new_fair(1, 2, seconds(10), 3).unwrap();
-    // Job A completes, but its ten-second timeout task still exists.
+    // Job A completes before its original ten-second deadline.
     scheduler
         .start_for(id(1), id(2), seconds(30), || async { Ok(()) })
         .await
@@ -580,5 +580,26 @@ async fn aborted_and_timed_out_waiters_release_only_wait_slots_not_admitted_work
     finish_tx.send(()).unwrap();
     joined.await.unwrap().unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(scheduler.waiters(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn panic_before_future_creation_does_not_strand_the_worker_or_project() {
+    let scheduler = Scheduler::new(1, 0, seconds(5)).unwrap();
+    let result = scheduler
+        .start_for_classified(
+            id(1),
+            id(2),
+            seconds(10),
+            || -> std::future::Ready<Result<(), zawertun_scheduler::OperationError>> {
+                panic!("start factory failed")
+            },
+        )
+        .await;
+    assert_eq!(result, Err(StartError::OperationPanicked));
+    scheduler
+        .start_for(id(1), id(2), seconds(10), || async { Ok(()) })
+        .await
+        .unwrap();
     assert_eq!(scheduler.waiters(), 0);
 }

@@ -1,3 +1,13 @@
+## 2026-12-15 — Scheduler lifecycle
+
+Two regressions were reproduced before the change. A synchronous panic
+constructing a classified start lost its worker, and completed starts kept
+deadline tasks alive. The scheduler now isolates operation construction,
+uses a common monotonic clock and stops waiting when the job reports a
+result. All 20 scheduler tests passed locally, including 300 sequential
+completions with a frozen clock and retry after panic. This is a queue
+test, not a 300-site trial. The production writer remains unchanged.
+
 ## 2026-12-15 — Ubuntu release and migration baseline
 
 [cbc1267](https://github.com/ZawertunZayka/zawertun-host/actions/runs/49638356938)

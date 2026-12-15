@@ -13,10 +13,10 @@ use std::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Weak,
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 use tokio::sync::{watch, Mutex, Notify, OnceCell, Semaphore};
-use tokio::time::timeout;
+use tokio::time::{timeout, Instant};
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -289,10 +289,11 @@ impl Scheduler {
                 // Timeout tasks can outlive a completed job. Bind removal to
                 // this queue entry, never a later wake of the same project.
                 let identity = Arc::new(());
+                let inserted = Instant::now();
                 let job = Queued {
                     project,
                     identity: identity.clone(),
-                    inserted: Instant::now(),
+                    inserted,
                     operation: Some(Box::new(move || Box::pin(operation()))),
                     result: sender,
                 };
@@ -303,8 +304,15 @@ impl Scheduler {
                 state.outstanding += 1;
                 state.in_flight.insert(project, (owner, receiver.clone()));
                 let inner = self.0.clone();
+                // A completed start must not leave a timer and its scheduler
+                // reference behind until the queue deadline. Wait on the same
+                // result as callers, independent of individual cancellations.
+                let mut completed = receiver.clone();
                 tokio::spawn(async move {
-                    tokio::time::sleep(inner.max_queue_wait).await;
+                    let remaining = inner.max_queue_wait.saturating_sub(inserted.elapsed());
+                    if timeout(remaining, completed.changed()).await.is_ok() {
+                        return;
+                    }
                     let mut state = inner.state.lock().await;
                     let queued = state.queue.remove(owner, |job| {
                         job.project == project && Arc::ptr_eq(&job.identity, &identity)
@@ -372,7 +380,10 @@ async fn worker(inner: Arc<Inner>) {
         let result = if job.inserted.elapsed() >= inner.max_queue_wait {
             Err(StartError::QueueTimeout)
         } else {
-            match tokio::spawn(job.operation.expect("queued operation exists")()).await {
+            // The factory can panic before it even returns a future.
+            // Isolate both construction and polling from the worker loop.
+            let operation = job.operation.expect("queued operation exists");
+            match tokio::spawn(async move { operation().await }).await {
                 Ok(Ok(())) => Ok(()),
                 Ok(Err(error)) => Err(error.into()),
                 Err(_) => Err(StartError::OperationPanicked),
@@ -474,5 +485,31 @@ mod waiter_tests {
             .start(project, Duration::from_secs(1), || async { Ok(()) })
             .await
             .unwrap();
+    }
+    #[tokio::test(start_paused = true)]
+    async fn completed_starts_release_deadline_tasks_without_advancing_the_clock() {
+        let scheduler = Scheduler::new(1, 1, Duration::from_secs(3600)).unwrap();
+        let weak = Arc::downgrade(&scheduler.0);
+        let before = tokio::time::Instant::now();
+        for n in 1..=300 {
+            scheduler
+                .start(Uuid::from_u128(n), Duration::from_secs(1), || async {
+                    Ok(())
+                })
+                .await
+                .unwrap();
+        }
+        drop(scheduler);
+        for _ in 0..32 {
+            tokio::task::yield_now().await;
+            if weak.upgrade().is_none() {
+                break;
+            }
+        }
+        assert_eq!(before.elapsed(), Duration::ZERO);
+        assert!(
+            weak.upgrade().is_none(),
+            "completed jobs retained scheduler state"
+        );
     }
 }
