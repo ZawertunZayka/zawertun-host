@@ -11,7 +11,7 @@ function hold(){
 test('rotates projects and checks current authorization only after a slot opens',async()=>{
  const run=staticAdmission('python');
  const busy=()=>assert.fail('unexpected rejection');
- const gates=[hold(),hold(),hold()];
+ const gates=[hold(),hold()];
  const inflight=gates.map(g=>run('site',()=>g.wait,busy));
  const order:string[]=[];
  let enabled=true;
@@ -47,11 +47,24 @@ test('one project cannot fill the queue and failures return permits',async()=>{
 test('expired requests never execute a late query',async()=>{
  const run=staticAdmission('python',10);
  const gate=hold();
- const jobs=Array.from({length:3},()=>run('one',()=>gate.wait,()=>assert.fail()));
+ const jobs=Array.from({length:2},()=>run('one',()=>gate.wait,()=>assert.fail()));
  let queries=0;
  const read=async()=>++queries;
  assert.equal(await run('expired',read,()=>0),0);
  gate.release();
  await Promise.all(jobs);
  assert.equal(await run('fresh',read,()=>0),1);
+});
+
+test('Python static traffic occupies at most two of four broker slots',async()=>{
+ const run=staticAdmission('python');
+ let peak=0,active=0;
+ const jobs=Array.from({length:30},(_,i)=>run(String(i),async()=>{
+  peak=Math.max(peak,++active);
+  await new Promise(resolve=>setImmediate(resolve));
+  active--;
+ },()=>assert.fail('unexpected refusal')));
+ await Promise.all(jobs);
+ assert.equal(peak,2);
+ assert.equal(active,0);
 });

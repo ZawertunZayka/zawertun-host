@@ -3,7 +3,7 @@ import type {StaticDeliveryMode} from './staticTransport.js';
 // Wait before SQL so a suspended site cannot reuse an old authorization.
 // Round robin across project IDs. One slot covers the complete response.
 export function staticAdmission(mode:StaticDeliveryMode,waitMs=1000){
- const slots=mode==='rust'?32:3; // Leave room for broker maintenance.
+ const slots=mode==='rust'?32:2; // Leave room for broker maintenance.
  type Entry={grant:()=>void};
  const queues=new Map<string,Set<Entry>>();
  let waiting=0,running=0;

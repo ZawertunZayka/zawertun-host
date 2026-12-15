@@ -114,3 +114,15 @@ p50/95/99 wyniosły 2/4/5 ms. Szczyt pamięci całej jednostki wyniósł
 124,2 MiB. To pojedyncze pomiary. Koszt kolejki wymaga ponownego
 pomiaru na serwerze testowym. W tej próbie SQL zastępują przygotowane
 obiekty projektów. Nie zmieniono limitów produkcyjnych.
+
+## Python przez ten sam transport
+
+W powyższym poleceniu dodaj argument `python` po `test/static-wave.mjs`.
+W tym wariancie lokalny skrypt tworzy tymczasowe katalogi i uruchamia
+BoundedStorageServer. Nie korzysta z produkcyjnego gniazda ani wolumenów.
+Trzy równoległe odczyty dały 74 066 poprawnych odpowiedzi na 74 195,
+127 błędów 503 i 2 błędy 502. Przy dwóch odczytach pierwsza minuta
+dała 72 559 poprawnych odpowiedzi bez błędów, p50/95/99 25/28/30 ms.
+Pozostawiamy dwa z czterech miejsc na kończenie pracy wątków i operacje
+brokera. To ograniczenie dotyczy jednego procesu backendu i nie daje
+gwarancji dostępności przy innych obciążeniach.

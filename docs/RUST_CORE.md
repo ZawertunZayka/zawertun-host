@@ -2,7 +2,7 @@
 
 Opcjonalny keep-alive kończy odpowiedź nagłówkiem Connection: close
 w ostatniej części czasu życia gniazda. Twardy limit nadal wynosi 15 s.
-Backend wpuszcza 32 operacje dla Rust lub 3 dla Pythona, maksymalnie
+Backend wpuszcza 32 operacje dla Rust lub 2 dla Pythona, maksymalnie
 300 razem z kolejką i 64 oczekujących na projekt. Po 1 s oczekiwania
 zwraca 503. Dopiero po przyznaniu miejsca odczytuje bieżące uprawnienia.
 Tryb kont ze wspólnym dyskiem nadal wymaga potwierdzenia powiązań
