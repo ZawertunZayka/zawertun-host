@@ -415,9 +415,16 @@ Local checks from apps/backend:
 
     node --import tsx --test test/managedGateway*.test.ts test/managedHttp.test.ts
 
-This socket is not a general Caddy endpoint. The fixture uses an isolated
-directory and test connector. No production service should share access to
-the runtime control directory.
+In the hosted exercise Caddy receives a read-only mount of the dedicated
+gateway directory at /run/zh-gateway. Its UID matches the gateway owner.
+The control, terminal, Docker and raw HTTP bridge sockets stay outside
+the mount. The Caddy container runs without a network or published ports.
+The generated school route uses a fixed Host, removes authorization headers,
+caps upstream connections at 64 and sets a four-second keep-alive. The
+private listener closes idle connections after five seconds. Gateway
+connection errors receive a non-cacheable 503 with Retry-After 5. The
+production route generator still uses the established direct deployment
+until an exclusive handoff is available.
 
 ### Project sessions and opt-in school forms
 
@@ -496,8 +503,8 @@ stream alone never releases a lease. An uncertain transfer needs reconciliation.
 
 The bridge trusts the backend to send one request, maintain HTTP policy and
 complete leases honestly. It forwards bytes and does not parse HTTP. Keep
-the socket away from Caddy and user containers. The lab checks nine relays
-including POST and multipart. It does not activate a production listener.
+the socket away from Caddy and user containers. The lab expects eleven relays including the
+composed gateway wake, Caddy request, POST, multipart and manual drain. It does not activate a production listener.
 
 ### Client pool comparison, 2026-12-15
 

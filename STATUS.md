@@ -1,3 +1,14 @@
+## 2026-12-15 — Caddy and private socket lifecycle
+
+The isolated Caddy probe checks 503, Retry-After and no-store without a
+gateway. The first hosted attempt stopped during the successful request.
+A separate reproduction returned HTTP 499 when nc closed the request side.
+An HTTP client retrieved the complete fixture body on Ubuntu. The lab now
+uses wget for successful responses. Runtime sockets are pinned by inode
+and checked before cleanup. Local tests passed 249 backend tests, 233
+runtime tests and the separately run Node/Unix integration. The production
+edge and quotas remain unchanged.
+
 ## 2026-12-15 — Database restore checks
 
 [CI at 0858713](https://github.com/ZawertunZayka/zawertun-host/actions/runs/49415096702)
