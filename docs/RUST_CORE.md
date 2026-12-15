@@ -618,3 +618,21 @@ image preparation and reports host PSI, load, available memory and cgroup
 limits before the test and on failure. The PHP start still goes through
 the same ledger and pressure policy with the same 60-second deadline.
 A hosted runner result does not establish capacity on the target HDD.
+
+## 2026-12-15 — Private PHP gateway composition
+
+`openRuntimeGateway` accepts a dedicated PostgreSQL route reader, separate
+private directories for the manager and gateway, and the school base
+domain. It verifies both manager sockets before binding. The SQL startup
+check requires zh_route_reader, no inherited roles, statement_timeout
+between 1 and 3000 ms, public schema resolution and only the routing
+columns on public tables. The disposable lab grants are in
+`scripts/test-runtime-docker.sh`. Keep the pool dedicated throughout the
+listener lifetime and close it after awaiting gateway.close(). Recheck
+permissions on each restart. The check is not continuous role monitoring.
+
+The hosted Docker test requests the panel host and the PHP project over
+the gateway Unix socket. Registration, route generation and the PHP reader
+share the same reserved labels. Forms and uploads remain opt-in. The
+production edge still requires exclusive runtime handoff and a separate
+private socket access design for Caddy before traffic can be switched.

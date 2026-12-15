@@ -17,7 +17,7 @@ const identity=(s:unknown):s is string=>typeof s==='string'&&
 function unavailable():never{throw Error('RUNTIME_ACTIVITY_UNAVAILABLE');}
 class Unconfirmed extends Error{constructor(){super('RUNTIME_ACTIVITY_UNCONFIRMED');}}
 
-async function checkSocket(path:string){
+export async function checkSocket(path:string){
  const parent=dirname(path);
  const [dir,file,resolved]=await Promise.all([lstat(parent),lstat(path),realpath(path)]);
  const uid=process.geteuid?.();

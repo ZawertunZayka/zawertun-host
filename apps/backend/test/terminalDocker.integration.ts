@@ -17,6 +17,7 @@ import {dirname} from 'node:path';
 import postgres from 'postgres';
 import {managedPhpResolver} from '../src/projectProxy.js';
 import {request} from 'node:http';
+import {openRuntimeGateway} from '../src/runtimeGateway.js';
 import {openManagedGateway} from '../src/managedGatewaySocket.js';
 import {managedHttpReader} from '../src/managedHttp.js';
 
@@ -123,6 +124,24 @@ async function throughGateway(reader:ReturnType<typeof managedHttpReader>,name:s
 }
 if(read&&resolve&&sql){
  await waitFor(root+'/http-admitted',40);
+ const gatewayDir=await mkdtemp(root+'/reader-');
+ const gateway=await openRuntimeGateway(sql,{runtimeDirectory:root,directory:gatewayDir,baseDomain:'example.test'});
+ try{
+  for(const [name,status] of [['www.example.test',404],[host,200]] as const){
+   const response=await new Promise<import('node:http').IncomingMessage>((accept,reject)=>{
+    request({socketPath:gateway.socketPath,headers:{Host:name},path:'/',agent:false,
+     signal:AbortSignal.timeout(45000)},accept).on('error',reject).end();
+   });
+   assert.equal(response.statusCode,status);
+   assert.equal(response.headers['cache-control'],'private, no-store');
+   let body='';
+   for await(const chunk of response)body+=chunk.toString();
+   assert.ok(response.complete);
+   if(status===200)assert.equal(body,'ZSTI Docker lab OK');
+   else assert.doesNotMatch(body,/ZSTI Docker lab OK/);
+  }
+ }finally{await gateway.close();}
+ console.log('restricted_gateway_woke_php=true reserved_panel_refused=true');
  const [permissions]=await sql`select current_user as username,
   has_table_privilege(current_user,'projects','UPDATE') as can_update,
   has_table_privilege(current_user,'rust_project_intents','UPDATE') as can_change_intent`;
