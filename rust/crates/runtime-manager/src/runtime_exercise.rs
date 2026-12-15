@@ -2,6 +2,7 @@
 //! Not a deployment mode or public API. A failure is an uncertain lab outcome:
 //! its independent fixture must stop/remove its exact owned resources before
 //! another writer is admitted. No automatic production handoff is attempted.
+use crate::private_socket::PrivateSocket;
 use sqlx::{
     postgres::{PgConnectOptions, PgPoolOptions},
     ConnectOptions,
@@ -9,7 +10,7 @@ use sqlx::{
 use std::{
     env,
     fs::{File, OpenOptions},
-    os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     str::FromStr,
     time::Duration,
@@ -154,21 +155,6 @@ async fn stop_over_socket(
         return Err("disposable control stop not confirmed".to_owned());
     }
     Ok(())
-}
-
-struct PrivateSocket {
-    path: PathBuf,
-    dev: u64,
-    ino: u64,
-}
-impl Drop for PrivateSocket {
-    fn drop(&mut self) {
-        if let Ok(now) = std::fs::symlink_metadata(&self.path) {
-            if now.file_type().is_socket() && now.dev() == self.dev && now.ino() == self.ino {
-                let _ = std::fs::remove_file(&self.path);
-            }
-        }
-    }
 }
 
 // These empty, exclusive markers only coordinate the two hosted fixture
@@ -722,17 +708,8 @@ pub async fn run(socket: &str, mode: Mode) -> Result<(), String> {
         .parent()
         .ok_or("invalid disposable runtime root")?
         .join("control.sock");
-    let listener = tokio::net::UnixListener::bind(&control_path)
-        .map_err(|_| "disposable control bind failed")?;
-    std::fs::set_permissions(&control_path, std::fs::Permissions::from_mode(0o600))
-        .map_err(|_| "disposable control permissions failed")?;
-    let original = std::fs::symlink_metadata(&control_path)
-        .map_err(|_| "disposable control identity unavailable")?;
-    let control_socket = PrivateSocket {
-        path: control_path.clone(),
-        dev: original.dev(),
-        ino: original.ino(),
-    };
+    let (listener, control_socket) =
+        PrivateSocket::bind(&control_path).map_err(|_| "private control_socket bind failed")?;
     let (shutdown, shutdown_requested) = tokio::sync::oneshot::channel::<()>();
     let app = runtime_api::router(commands.clone(), unsafe { libc::geteuid() });
     let server = tokio::spawn(async move {
@@ -755,8 +732,8 @@ pub async fn run(socket: &str, mode: Mode) -> Result<(), String> {
         // The backend must wake the initially stopped PHP container through
         // the HTTP lease alone. Only the lab manager can observe its address.
         let socket=lab.join("http.sock");
-        let listener=tokio::net::UnixListener::bind(&socket).map_err(|_|"HTTP bridge bind failed")?;
-        std::fs::set_permissions(&socket,std::fs::Permissions::from_mode(0o600)).map_err(|_|"HTTP socket permissions failed")?;
+        let (listener, http_socket) = PrivateSocket::bind(&socket)
+            .map_err(|_| "private http_socket bind failed")?;
         let (http_shutdown,stop_http)=tokio::sync::oneshot::channel();
         use zawertun_runtime_inspector::http_bridge::{self,HttpPin};
         let pins=std::collections::HashMap::from([(project,HttpPin{owner,container:container_id.clone(),network:network_id.clone()})]);
@@ -764,10 +741,8 @@ pub async fn run(socket: &str, mode: Mode) -> Result<(), String> {
         signal_terminal(&lab.join("http-admitted"))?;
         wait_for_signal(&lab.join("http-finished"),95).await?;
         let term_path = lab.join("terminal.sock");
-        let listener = tokio::net::UnixListener::bind(&term_path)
-            .map_err(|_| "terminal socket bind failed")?;
-        std::fs::set_permissions(&term_path, std::fs::Permissions::from_mode(0o600))
-            .map_err(|_| "terminal socket permissions failed")?;
+        let (listener, terminal_socket) = PrivateSocket::bind(&term_path)
+            .map_err(|_| "private terminal_socket bind failed")?;
         let (terminal_shutdown,stop_accepting)=tokio::sync::oneshot::channel();
         let session=tokio::spawn(zawertun_runtime_inspector::terminal_listener::listen(
             listener,commands.clone(),unsafe{libc::geteuid()},stop_accepting,
@@ -839,7 +814,8 @@ pub async fn run(socket: &str, mode: Mode) -> Result<(), String> {
             .map_err(|_|"HTTP bridge drain timeout")?.map_err(|_|"HTTP bridge failed")??;
         // One composed gateway wake, a Caddy read, eight reader exchanges and the draining request.
         if served!=11 {return Err(format!("expected eleven confirmed HTTP exchanges, got {served}"));}
-        std::fs::remove_file(socket).map_err(|_|"HTTP socket cleanup failed")?;
+        terminal_socket.remove().map_err(|_|"terminal socket cleanup failed")?;
+        http_socket.remove().map_err(|_|"HTTP socket cleanup failed")?;
         eprintln!("private_http_bridge=true relayed={served}");
         eprintln!("rust_terminal_exec=true terminal_exit_before_release=true terminal_disconnect_recovered=true");
         tokio::time::timeout(Duration::from_secs(40), async {

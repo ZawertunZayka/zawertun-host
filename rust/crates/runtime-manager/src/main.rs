@@ -1,12 +1,7 @@
 //! Experimental private inspection/audits; Docker mutations only in the guarded disposable CI exercise.
-use std::{
-    env,
-    os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt},
-    path::PathBuf,
-    str::FromStr,
-    time::Duration,
-};
-use tokio::net::UnixListener;
+use std::{env, path::PathBuf, str::FromStr, time::Duration};
+mod private_socket;
+use private_socket::PrivateSocket;
 use zawertun_runtime_inspector::{docker_transport::connect_with_pinned_api, router, Inspector};
 mod runtime_exercise;
 
@@ -71,34 +66,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("usage: zawertun-runtime-inspector DOCKER_SOCKET PRIVATE_SOCKET | --audit-native-sftp DOCKER_SOCKET | --audit-php DOCKER_SOCKET | --audit-approved-php DOCKER_SOCKET".into());
     }
     let socket = PathBuf::from(&args[2]);
-    let parent = socket.parent().ok_or("socket needs a private directory")?;
-    let directory = std::fs::symlink_metadata(parent)?;
-    // The parent is private before bind, preventing a world-accessible window.
-    if !directory.file_type().is_dir()
-        || directory.mode() & 0o077 != 0
-        || directory.uid() != unsafe { libc::geteuid() }
-    {
-        return Err("socket directory must be owned by the current user and mode 0700".into());
-    }
     let docker_path = PathBuf::from(&args[1]);
     let docker_path = docker_path.to_str().ok_or("invalid Docker socket path")?;
     let docker = connect_with_pinned_api(docker_path, 5).await?;
-    let listener = UnixListener::bind(&socket)?; // refuses to overwrite an existing socket or file
-    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))?;
-    let original = std::fs::symlink_metadata(&socket)?;
+    let (listener, guard) = PrivateSocket::bind(&socket)?;
     tracing::info!("experimental read-only runtime inspector started");
     let result = axum::serve(listener, router(Inspector::new(docker)))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })
         .await;
-    // Do not unlink a replacement at this pathname.
-    if let Ok(now) = std::fs::symlink_metadata(&socket) {
-        if now.file_type().is_socket() && now.dev() == original.dev() && now.ino() == original.ino()
-        {
-            let _ = std::fs::remove_file(&socket);
-        }
-    }
+    guard.remove()?;
     result?;
     Ok(())
 }
