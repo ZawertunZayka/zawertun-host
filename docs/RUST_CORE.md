@@ -608,3 +608,13 @@ stop with two terminal shells attached. After two supervisor sweeps the
 first shell releases PHP. The lab requires HTTP 200 and another two sweeps
 with only the terminals active. Nine authorized relays must complete.
 Run 49366234856 passed on e789817. This covers the private bridge only.
+
+## 2026-12-15 — Docker lab and admission pressure
+
+The first run at 571b980 reported ResourceDenied for the full 60-second
+restart window after compilation. The log did not identify a specific
+resource. The lab now builds the test binary with one Cargo job before
+image preparation and reports host PSI, load, available memory and cgroup
+limits before the test and on failure. The PHP start still goes through
+the same ledger and pressure policy with the same 60-second deadline.
+A hosted runner result does not establish capacity on the target HDD.

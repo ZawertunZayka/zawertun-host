@@ -49,7 +49,22 @@ sftp_image_tag="zawertun-disposable/sftp-adoption:$project"
 image_tag="zawertun-disposable/php-adoption:$project"
 marker=php-adoption-v1
 
+pressure_summary() {
+  local metric
+  {
+    printf 'Docker lab CPUs=%s load1=%s\n' "$(nproc)" "$(cut -d' ' -f1 /proc/loadavg)"
+    grep -E '^(MemAvailable|MemTotal):' /proc/meminfo
+    for metric in /proc/pressure/{cpu,io,memory} /sys/fs/cgroup/{cpu.max,memory.current,memory.max,memory.events}; do
+      if [[ -r "$metric" ]]; then
+        printf '%s: ' "$metric"
+        cat "$metric"
+      fi
+    done
+  } >&2
+}
+
 diagnostics() {
+  pressure_summary
   echo 'Disposable PHP lab diagnostics (no environment variables or raw inspect):' >&2
   if [[ -n $container_id ]]; then
     docker inspect "$container_id" --format '{{json .}}' | python3 -c '
@@ -278,6 +293,12 @@ echo "ZSTI Docker lab OK";
 PHP
 chmod 644 "$projects_root/$project/index.php"
 
+# Keep compilation out of the measured restart window. Bound compiler
+# parallelism before building the image so PSI can settle during setup.
+lab_test=(cargo +1.99.1 test --locked --manifest-path rust/Cargo.toml
+  -p zawertun-runtime-inspector --test docker_lab)
+timeout --kill-after=10s 600s "${lab_test[@]}" --jobs 1 --no-run
+
 ZAWERTUN_LAB_DOCKER_TIMEOUT_SECONDS=480 docker build \
   --label "zawertun.disposable-test=$marker" --label "zawertun.project=$project" \
   -t "$image_tag" -f docker/php/Dockerfile docker/php
@@ -350,8 +371,8 @@ export ZAWERTUN_TEST_DOCKER_SOCKET=/var/run/docker.sock
   cd apps/backend
   timeout --kill-after=5s 30s node --import tsx test/terminalDocker.integration.ts
 )
-timeout --kill-after=10s 600s cargo +1.99.1 test --locked --manifest-path rust/Cargo.toml \
-  -p zawertun-runtime-inspector --test docker_lab -- --ignored --nocapture
+pressure_summary
+timeout --kill-after=10s 600s "${lab_test[@]}" --jobs 1 -- --ignored --nocapture
 probe_php
 assert_kernel_limits
 
