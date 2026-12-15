@@ -1,3 +1,13 @@
+## 15 grudnia 2026 — Połączenia czytnika statycznego
+
+Opcjonalny keep-alive kończy odpowiedź nagłówkiem Connection: close
+w ostatniej części czasu życia gniazda. Twardy limit nadal wynosi 15 s.
+Backend wpuszcza 32 operacje dla Rust lub 3 dla Pythona, maksymalnie
+300 razem z kolejką i 64 oczekujących na projekt. Po 1 s oczekiwania
+zwraca 503. Dopiero po przyznaniu miejsca odczytuje bieżące uprawnienia.
+Tryb kont ze wspólnym dyskiem nadal wymaga potwierdzenia powiązań
+przed włączeniem Rust. [Wyniki](test-results/static-matrix-2026-12-15.md).
+
 # Rust core — etap eksperymentalny
 
 ## Wynik shared storage core — 7 grudnia 2026

@@ -1,3 +1,14 @@
+## 2026-12-15 — Static admission and PHP completion
+
+Run 49636062649 exposed a race between multipart response completion
+and closing the upload descriptor. The fix waits for cleanup and has
+a slow-close regression test. The backend passed 253 local tests, the
+static Rust crate passed 36 tests, fmt and clippy. The static route
+now queues before checking account state, narrows the SQL projection
+and returns 503 with Retry-After on overload. Queue rotation, expiry
+and permit recovery have dedicated tests. See [measurements and failed
+bursts](docs/test-results/static-matrix-2026-12-15.md).
+
 ## 2026-12-15 — Static read safeguards
 
 The Python reader now refuses multiply linked input on the opened

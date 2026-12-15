@@ -22,6 +22,7 @@ import {RuntimeConfigurationStore} from './runtimeConfiguration.js';
 import {PassThrough} from 'node:stream';
 import {normalizeExecutionMode} from './executionMode.js';
 import {applyStaticProjectAction,hasProjectContainer,projectStatus,requireProjectContainer,withProjectContainer} from './projectLifecycle.js';
+import {staticAdmission} from './staticAdmission.js';
 import {serveStaticProjectFile} from './staticDelivery.js';
 import {createStaticFileTransport,readStaticDeliveryMode} from './staticTransport.js';
 import {registerProjectMembersApi,type ProjectMemberStore} from './projectMembersApi.js';
@@ -38,6 +39,7 @@ import {adminProjectSnapshots} from './adminProjectSnapshot.js';
 const params=(req:any)=>req.params as {id:string};
 const staticDeliveryMode=readStaticDeliveryMode(process.env);
 const staticFileTransport=createStaticFileTransport(staticDeliveryMode);
+const admitStatic=staticAdmission(staticDeliveryMode);
 async function removeProjectData(p:any){
  await withProjectContainer(p,async()=>{
   await removeProjectRuntime(p.id);
@@ -85,11 +87,18 @@ export async function routes(app:FastifyInstance,terminalRuntime?:TerminalRuntim
  });
  app.route({method:['GET','HEAD'],url:'/_public/:id/*',config:{rateLimit:{max:6000,timeWindow:'1 minute'}},handler:async(req:any,reply:any)=>{
   const parsed=z.uuid().safeParse(params(req).id);if(!parsed.success)return reply.code(404).send();
-  const id=parsed.data,[row]=await db.select({project:projects,disabled:users.disabled,banned:users.banned,bannedUntil:users.banned_until}).from(projects).innerJoin(users,eq(projects.user_id,users.id)).where(eq(projects.id,id)).limit(1);
-  const project=row?{...row.project,ownerBlocked:isUserBlocked(row)}:null;
+  const id=parsed.data;
   const requestPath=String(req.raw.url??'').split('?',1)[0],prefix=`/_public/${id}`;
   if(requestPath!==prefix&&!requestPath.startsWith(prefix+'/'))return reply.code(404).send();
-  return serveStaticProjectFile(project??null,req.headers.host,requestPath.slice(prefix.length)||'/',config.BASE_DOMAIN,staticFileTransport,reply,req.method==='HEAD'?'HEAD':'GET',req.headers);
+  return admitStatic(id.toLowerCase(),async()=>{
+   if(reply.raw.destroyed)return;
+   const [row]=await db.select({
+    id:projects.id,slug:projects.slug,runtime:projects.runtime,execution_mode:projects.execution_mode,
+    status:projects.status,disabled:users.disabled,banned:users.banned,bannedUntil:users.banned_until,
+   }).from(projects).innerJoin(users,eq(projects.user_id,users.id)).where(eq(projects.id,id)).limit(1);
+   const project=row?{...row,ownerBlocked:isUserBlocked(row)}:null;
+   return serveStaticProjectFile(project,req.headers.host,requestPath.slice(prefix.length)||'/',config.BASE_DOMAIN,staticFileTransport,reply,req.method==='HEAD'?'HEAD':'GET',req.headers);
+  },()=>reply.header('Retry-After','1').header('Cache-Control','no-store').code(503).send('Serwer jest zajęty. Spróbuj ponownie za chwilę.'));
  }});
  app.get('/api/health',async(req,reply)=>{
   const snapshot=await healthSnapshot();

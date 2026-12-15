@@ -104,3 +104,13 @@ systemd-run --user --pipe --collect --wait --working-directory="$PWD" \
  --setenv=ZAWERTUN_RUST_STATIC_TEST_BIN="$PWD/../../rust/target/release/zawertun-static-service" \
  "$(command -v node)" --import tsx test/static-wave.mjs
 ```
+
+Kolejna próba bez kompilacji zakończyła się błędem. W fali 300 klientów
+było 12 odpowiedzi 503, chociaż późniejsza minuta z 30 klientami miała
+1 380 145 poprawnych odpowiedzi przy 23 002 RPS. Po dodaniu kolejki
+przed SQL wszystkie pięć fal zakończyło się po 300 poprawnych odpowiedzi.
+Minuta z 30 klientami dała 1 174 974 poprawne odpowiedzi (19 583 RPS),
+p50/95/99 wyniosły 2/4/5 ms. Szczyt pamięci całej jednostki wyniósł
+124,2 MiB. To pojedyncze pomiary. Koszt kolejki wymaga ponownego
+pomiaru na serwerze testowym. W tej próbie SQL zastępują przygotowane
+obiekty projektów. Nie zmieniono limitów produkcyjnych.

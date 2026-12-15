@@ -7,6 +7,7 @@ import {once} from 'node:events';
 import assert from 'node:assert/strict';
 import {createStaticFileTransport,checkRustStaticService} from '../src/staticTransport.ts';
 import {serveStaticProjectFile} from '../src/staticDelivery.ts';
+import {staticAdmission} from '../src/staticAdmission.ts';
 import {soak,wave} from '../../../tests/site-load-wave.mjs';
 
 const binary=process.env.ZAWERTUN_RUST_STATIC_TEST_BIN;
@@ -34,6 +35,7 @@ try{
  }
  await checkRustStaticService({socketPath:socket});
  const transport=createStaticFileTransport('rust',{rustSocket:socket});
+ const admit=staticAdmission('rust');
  const request=async p=>{
   const t=performance.now();
   let status=200,body='';
@@ -44,7 +46,7 @@ try{
     if(stream&&status===200)for await(const chunk of stream)body+=chunk.toString();
    }
   };
-  try{await serveStaticProjectFile(p,p.slug+'.example.test','/','example.test',transport,reply);}
+  try{await admit(p.id,()=>serveStaticProjectFile(p,p.slug+'.example.test','/','example.test',transport,reply),()=>{status=503;});}
   catch{status='error';}
   return {status,valid:body===p.id.padEnd(1024,'x'),ms:performance.now()-t};
  };
