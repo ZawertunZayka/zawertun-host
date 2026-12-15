@@ -34,6 +34,7 @@ if "name=apparmor" not in options or "name=seccomp,profile=builtin" not in optio
 
 project=$(python3 -c 'import uuid; print(uuid.uuid4())')
 owner=$(python3 -c 'import uuid; print(uuid.uuid4())')
+edge_pid=''
 lab_root=$(mktemp -d /tmp/zh-php-adoption-XXXXXXXX)
 chmod 700 "$lab_root"
 printf '%s\n' "$project" > "$lab_root/.zawertun-disposable-lab"
@@ -135,6 +136,10 @@ cleanup() {
   local result=$? failed=0 actual
   trap - EXIT INT TERM
   set +e
+  if [[ -n $edge_pid ]]; then
+    kill "$edge_pid" 2>/dev/null
+    wait "$edge_pid" 2>/dev/null
+  fi
   if [[ -n $terminal_pid ]]; then
     kill "$terminal_pid" 2>/dev/null
     wait "$terminal_pid" 2>/dev/null
@@ -683,6 +688,48 @@ runtime_binary="$root/rust/target/debug/zawertun-runtime-inspector"
 # probes have completed; this one isolated PHP workload is now explicitly idle.
 docker stop --time 5 "$container_id" >/dev/null
 [[ $(docker inspect "$container_id" --format '{{.State.Running}}') == false ]] || exit 1
+# Only the gateway socket directory is mounted. No project network, runtime
+# control socket, manager credentials or backend source enters the edge.
+edge_image=$(awk '/^FROM caddy:/{print $2}' infra/caddy/Dockerfile)
+[[ $edge_image =~ ^caddy:[a-z0-9.-]+@sha256:[0-9a-f]{64}$ ]]
+ZAWERTUN_LAB_DOCKER_TIMEOUT_SECONDS=120 docker pull "$edge_image" >/dev/null
+mkdir -m 700 "$lab_root/reader"
+(
+  unset ZAWERTUN_AUDIT_DATABASE_URL
+  cd apps/backend
+  node --import tsx --input-type=module <<'JS'
+import {managedPhpSite} from './src/projectProxy.ts';
+const block=managedPhpSite({id:process.env.ZAWERTUN_TEST_PROJECT,slug:'ci-php-lab',
+ runtime:'php',execution_mode:'docker',status:'running'},'example.test');
+if(!block)throw Error('Missing private route');
+console.log('{\n admin off\n auto_https off\n http_port 8080\n}\n'+block);
+JS
+) > "$lab_root/Caddyfile"
+edge_probe() {
+  ZAWERTUN_LAB_DOCKER_TIMEOUT_SECONDS=65 docker run --pull=never --rm --network none --read-only \
+    --cap-drop ALL --security-opt=no-new-privileges \
+    --pids-limit=48 --cpus=0.5 --memory=96m --memory-swap=96m --user "$(id -u):$(id -g)" \
+    --tmpfs /tmp:rw,noexec,nosuid,nodev,size=8m,mode=1777 \
+    --tmpfs /data:rw,noexec,nosuid,nodev,size=1m --tmpfs /config:rw,noexec,nosuid,nodev,size=1m \
+    --mount "type=bind,src=$lab_root/reader,dst=/run/zh-gateway,readonly" \
+    --mount "type=bind,src=$lab_root/Caddyfile,dst=/etc/caddy/Caddyfile,readonly" \
+    --mount "type=bind,src=$root/tests/caddy-runtime-probe.sh,dst=/probe.sh,readonly" \
+    --entrypoint /bin/sh "$edge_image" /probe.sh "$1"
+}
+edge_probe absent
+(
+  unset ZAWERTUN_AUDIT_DATABASE_URL
+  for _ in {1..600}; do
+    if [[ -f $lab_root/edge-ready ]]; then
+      edge_probe ready
+      (umask 077; set -C; : > "$lab_root/edge-finished")
+      exit 0
+    fi
+    sleep .1
+  done
+  exit 1
+) &
+edge_pid=$!
 # The separate terminal fixture cannot read the manager's database URL.
 (
   unset ZAWERTUN_AUDIT_DATABASE_URL
@@ -691,6 +738,8 @@ docker stop --time 5 "$container_id" >/dev/null
 ) &
 terminal_pid=$!
 exercise_result=$(timeout --kill-after=10s 180s "$runtime_binary" --exercise-php-runtime /var/run/docker.sock)
+wait "$edge_pid"
+edge_pid=
 wait "$terminal_pid"
 terminal_pid=
 [[ $exercise_result == 'php_runtime_exercised=1 writer_ready=false host_attestation=false' ]] || {

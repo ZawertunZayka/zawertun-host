@@ -124,7 +124,7 @@ async function throughGateway(reader:ReturnType<typeof managedHttpReader>,name:s
 }
 if(read&&resolve&&sql){
  await waitFor(root+'/http-admitted',40);
- const gatewayDir=await mkdtemp(root+'/reader-');
+ const gatewayDir=root+'/reader';
  const gateway=await openRuntimeGateway(sql,{runtimeDirectory:root,directory:gatewayDir,baseDomain:'example.test'});
  try{
   for(const [name,status] of [['www.example.test',404],[host,200]] as const){
@@ -140,6 +140,8 @@ if(read&&resolve&&sql){
    if(status===200)assert.equal(body,'ZSTI Docker lab OK');
    else assert.doesNotMatch(body,/ZSTI Docker lab OK/);
   }
+  await writeFile(root+'/edge-ready','',{flag:'wx',mode:0o600});
+  await waitFor(root+'/edge-finished',55);
  }finally{await gateway.close();}
  console.log('restricted_gateway_woke_php=true reserved_panel_refused=true');
  const [permissions]=await sql`select current_user as username,
