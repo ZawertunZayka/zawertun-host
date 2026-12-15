@@ -23,6 +23,11 @@ jobs:
         env:
           ZAWERTUN_DISPOSABLE_DOCKER_TESTS: '1'
         run: bash scripts/test-runtime-docker.sh
+      - name: Kill the disposable Rust writer during a committed manual drain
+        env:
+          ZAWERTUN_DISPOSABLE_DOCKER_TESTS: '1'
+          ZAWERTUN_TEST_CRASH_DRAIN: '1'
+        run: bash scripts/test-runtime-docker.sh
       - name: Node writer image and shared kernel lease
         env:
           ZAWERTUN_DISPOSABLE_DOCKER_TESTS: '1'

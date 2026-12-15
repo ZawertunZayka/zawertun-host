@@ -688,6 +688,43 @@ runtime_binary="$root/rust/target/debug/zawertun-runtime-inspector"
 # probes have completed; this one isolated PHP workload is now explicitly idle.
 docker stop --time 5 "$container_id" >/dev/null
 [[ $(docker inspect "$container_id" --format '{{.State.Running}}') == false ]] || exit 1
+if [[ ${ZAWERTUN_TEST_CRASH_DRAIN:-0} == 1 ]]; then
+  # The normal lifecycle runs separately. This fresh fixture never clears
+  # the dirty marker or reuses an earlier manager's socket directory.
+  "$runtime_binary" --exercise-php-runtime /var/run/docker.sock > "$lab_root/writer.log" &
+  terminal_pid=$!
+  (
+    unset ZAWERTUN_AUDIT_DATABASE_URL
+    cd apps/backend
+    timeout --kill-after=5s 135s node --import tsx test/runtimeCrash.integration.mjs
+  )
+  state() {
+    docker inspect "$container_id" --format '{{.Id}}:{{.State.Running}}:{{.State.StartedAt}}:{{.State.Pid}}'
+  }
+  before=$(state)
+  [[ $before == "$container_id:true:"* ]]
+  fence=$(stat -c '%d:%i' "$lab_root/runtime-recovery.required")
+  if timeout 20s "$runtime_binary" --exercise-php-runtime /var/run/docker.sock > "$lab_root/contender.log" 2>&1; then
+    echo 'Second manager acquired the active writer lease.' >&2; exit 1
+  fi
+  grep -Fq 'disposable writer lease unavailable' "$lab_root/contender.log"
+  kill -KILL "$terminal_pid"
+  killed=0
+  wait "$terminal_pid" || killed=$?
+  terminal_pid=
+  [[ $killed == 137 && $(state) == "$before" ]]
+  if timeout 20s "$runtime_binary" --exercise-php-runtime /var/run/docker.sock > "$lab_root/fenced.log" 2>&1; then
+    echo 'Restart admitted a writer with unresolved leases.' >&2; exit 1
+  fi
+  grep -Fq 'disposable runtime recovery required' "$lab_root/fenced.log"
+  result=$(timeout 45s "$runtime_binary" --audit-pending-stop /var/run/docker.sock)
+  [[ $result == 'manual_stop_pending=1 fence_retained=true writer_ready=false host_attestation=false' ]]
+  [[ $(state) == "$before" && $(stat -c '%d:%i' "$lab_root/runtime-recovery.required") == "$fence" ]]
+  [[ $(docker inspect "$sftp_container_id" --format '{{.State.Running}}') == false ]]
+  probe_php
+  echo 'Verified SIGKILL during committed manual drain, exclusive writer, persistent fence and unchanged PHP process.'
+  exit 0
+fi
 # Only the gateway socket directory is mounted. No project network, runtime
 # control socket, manager credentials or backend source enters the edge.
 edge_image=$(awk '/^FROM caddy:/{print $2}' infra/caddy/Dockerfile)

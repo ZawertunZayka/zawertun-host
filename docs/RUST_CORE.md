@@ -646,3 +646,15 @@ the gateway Unix socket. Registration, route generation and the PHP reader
 share the same reserved labels. Forms and uploads remain opt-in. The
 production edge still requires exclusive runtime handoff and a separate
 private socket access design for Caddy before traffic can be switched.
+
+## Awaria po zatwierdzeniu zatrzymania
+
+Drugi przebieg test-runtime-docker.sh w GitHub Actions tworzy osobny
+projekt, bazę i katalog gniazd. Klient Node uzyskuje rezerwację HTTP
+i żąda ręcznego zatrzymania przez prywatne API. Po odpowiedzi draining
+test wyklucza drugiego zarządcę, przerywa pierwszego przez SIGKILL
+i sprawdza blokadę po restarcie. Odczyt SQL i stanu Dockera musi
+rozpoznać niezakończone zatrzymanie bez zmiany procesu PHP. Test
+sprawdza też tożsamość znacznika awarii i stan towarzyszącego SFTP.
+Nie potwierdza odtworzenia sesji, wznowienia zapisu ani restartu hosta.
+Nie uruchamiać na działającej instalacji.
