@@ -104,7 +104,7 @@ export function managedGateway(read:ReturnType<typeof managedHttpReader>,allowFo
     upload=await spoolForm(req,client.signal,uploadDir!);
     return upload;
    }:undefined;
-   const status=await read({form,session:browserSession(req.headers.cookie),host:req.headers.host??'',method:req.method??'',path:req.url??'',signal:client.signal},
+   const reading=read({form,session:browserSession(req.headers.cookie),host:req.headers.host??'',method:req.method??'',path:req.url??'',signal:client.signal},
     async(_,chunk)=>{
      if(!res.write(chunk))await once(res,'drain',{signal:client.signal});
     },
@@ -119,6 +119,13 @@ export function managedGateway(read:ReturnType<typeof managedHttpReader>,allowFo
      // A form always transitions to GET. Never resend its body on redirect.
      res.writeHead(location&&post?303:code);
     });
+   // Do not complete the HTTP response while the upload still occupies
+   // a slot. The next request can arrive as soon as the client sees EOF.
+   const status=await (multipart?reading.finally(async()=>{
+    if(!reserved)return;
+    try{await upload?.file.close();}
+    finally{uploads--;}
+   }):reading);
    if(!status||!res.headersSent)return error(502,'Nieprawidłowa odpowiedź projektu.');
    res.end();
   }catch(e){
@@ -129,11 +136,7 @@ export function managedGateway(read:ReturnType<typeof managedHttpReader>,allowFo
    if(e instanceof Error&&e.message==='RUNTIME_ACTIVITY_UNAVAILABLE')return error(503,'Środowisko PHP jest chwilowo niedostępne.');
    error(502,'Nie udało się pobrać odpowiedzi projektu.');
   }finally{
-   try{await upload?.file.close();}
-   finally{
-    if(reserved)uploads--;
-    leave?.();
-   }
+   leave?.();
   }
  };
 }

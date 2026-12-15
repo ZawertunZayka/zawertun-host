@@ -229,3 +229,33 @@ test('multipart uses an unlinked file, bounds body size and releases both slots'
  assert.equal(await submit(),200);
  assert.equal(active,3);
 });
+
+test('multipart response waits for the private descriptor to close',async t=>{
+ const {mkdtemp,rmdir}=await import('node:fs/promises');
+ const directory=await mkdtemp('/tmp/zh-multipart-');
+ t.after(()=>rmdir(directory));
+ let closed=false;
+ const port=await listen(t,managedGateway(async({form},_sink,headers)=>{
+  const upload=await form!();
+  assert.ok(!Buffer.isBuffer(upload));
+  const close=upload.file.close.bind(upload.file);
+  upload.file.close=async()=>{
+   await new Promise(resolve=>setTimeout(resolve,50));
+   await close();
+   closed=true;
+  };
+  headers!({statusCode:200,headers:{}} as import('node:http').IncomingMessage);
+  return 200;
+ },true,directory));
+ await new Promise<void>((resolve,reject)=>{
+  const req=request({host:'127.0.0.1',port,method:'POST',agent:false,headers:{
+   Host:'a.example.test',Origin:'https://a.example.test',
+   'Content-Type':'multipart/form-data; boundary=ZSTI1234','Content-Length':14
+  }},res=>{
+   res.resume();
+   res.on('end',()=>res.statusCode===200?resolve():reject(Error(String(res.statusCode))));
+  });
+  req.on('error',reject);req.end('--ZSTI1234--\r\n');
+ });
+ assert.equal(closed,true);
+});
