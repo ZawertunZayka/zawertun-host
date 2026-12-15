@@ -1,3 +1,13 @@
+## 2026-12-15 — Static read safeguards
+
+The Python reader now refuses multiply linked input on the opened
+descriptor and bounds public streaming to the advertised length. Both
+the current tree and a backport to 4691db3 passed 25 storage tests.
+The benchmark now requires a 404 for the same-filesystem hardlink case.
+See [three repetitions per configuration](docs/test-results/static-matrix-2026-12-15.md).
+The Rust admission counters attributed every observed 503 to queue
+capacity. No full-stack acceptance or production reader switch is implied.
+
 ## 2026-12-15 — Backend rollout and recovery evidence
 
 [CI for d9815c6](https://github.com/ZawertunZayka/zawertun-host/actions/runs/49632859654)

@@ -100,6 +100,9 @@ def parts(s):
  if not isinstance(s,str) or len(s)>1024 or s.startswith('/') or '\\' in s or '\0' in s or any(x in ('.','..') for x in s.split('/')): raise ValueError('Invalid path')
  return [x for x in s.split('/') if x]
 
+def single_regular_file(info):
+ return stat.S_ISREG(info.st_mode) and info.st_nlink==1
+
 def open_static_file(root,request_path):
  decoded=urllib.parse.unquote(request_path,errors='strict')
  trailing=decoded.endswith('/')
@@ -108,8 +111,9 @@ def open_static_file(root,request_path):
   raise ValueError('Hidden paths are not public')
  current=os.open(root,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
  try:
+  served_name='index.html'
   if not names:
-   name='index.html'
+   name=served_name
    result=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=current)
   else:
    result=None
@@ -125,15 +129,15 @@ def open_static_file(root,request_path):
       if last:
        result=os.open('index.html',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=current)
      elif last and stat.S_ISREG(info.st_mode):
-      result=child;child=-1
+      served_name=name;result=child;child=-1
      else: raise ValueError('Static path is not a regular file')
     finally:
      if child>=0: os.close(child)
    if result is None: raise ValueError('Static file not found')
   info=os.fstat(result)
-  if not stat.S_ISREG(info.st_mode) or info.st_size>MAX:
+  if not single_regular_file(info) or info.st_size>MAX:
    os.close(result);raise ValueError('Static file is not a bounded regular file')
-  suffix=pathlib.PurePosixPath(names[-1] if names else 'index.html').suffix.lower()
+  suffix=pathlib.PurePosixPath(served_name).suffix.lower()
   return result,STATIC_MIME.get(suffix,'application/octet-stream'),info.st_size
  finally: os.close(current)
 
@@ -172,7 +176,7 @@ def extract_zip(root,p,owner=1000):
  try:
   archive_fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=fd)
   with os.fdopen(archive_fd,'rb') as source:
-   if not stat.S_ISREG(os.fstat(source.fileno()).st_mode): raise ValueError('Archive must be a regular file')
+   if not single_regular_file(os.fstat(source.fileno())): raise ValueError('Archive must be a regular file')
    stem=name[:-4] if name.lower().endswith('.zip') else ''
    if not stem or stem in ('.','..') or ':' in stem: raise ValueError('Expected a .zip file')
    try: os.stat(stem,dir_fd=fd,follow_symlinks=False)
@@ -267,7 +271,7 @@ def fileop(root,b,owner=1000):
    f=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=fd)
    with os.fdopen(f,'rb') as h:
     s=os.fstat(h.fileno())
-    if not stat.S_ISREG(s.st_mode) or s.st_size>MAX: raise ValueError('Not a regular file or too large')
+    if not single_regular_file(s) or s.st_size>MAX: raise ValueError('Not a regular file or too large')
     if format=='utf8' and s.st_size>EDITOR_MAX: raise ValueError('Editor file limit is 2 MiB')
     data=h.read(MAX+1)
     if len(data)>MAX: raise ValueError('Too large')
@@ -537,10 +541,12 @@ class StorageHandler(http.server.BaseHTTPRequestHandler):
   try:
    self.send_response(200);self.send_header('Content-Type',mime);self.send_header('Content-Length',str(size));self.send_header('X-Content-Type-Options','nosniff');self.send_header('Cache-Control','no-cache');self.end_headers()
    if send_body:
-    while True:
-     chunk=os.read(fd,64*1024)
+    remaining=size
+    while remaining:
+     chunk=os.read(fd,min(remaining,64*1024))
      if not chunk: break
      self.wfile.write(chunk)
+     remaining-=len(chunk)
   finally: os.close(fd)
  def do_GET(self): self._static(True)
  def do_HEAD(self): self._static(False)

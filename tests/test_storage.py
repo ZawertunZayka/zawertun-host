@@ -104,6 +104,37 @@ class StorageTests(unittest.TestCase):
   self.assertIn('200 OK',headers);self.assertIn('Content-Type: text/html',headers);self.assertIn('nosniff',headers.lower());self.assertEqual(body,b'<h1>Static</h1>')
   headers,body=self.storage_request('GET',f'/public/{ident}/assets/app.js')
   self.assertIn('200 OK',headers);self.assertIn('application/javascript',headers);self.assertEqual(body,b'console.log(1)')
+ def test_hardlinked_inputs_refused_for_static_editor_download_and_extract(self):
+  ident='123e4567-e89b-42d3-a456-426614174000'
+  project=self.root/'projects'/ident
+  project.mkdir(parents=True)
+  archive=self.root/'outside.zip'
+  with zipfile.ZipFile(archive,'w') as z: z.writestr('page.txt','fixture')
+  os.link(archive,project/'index.html')
+  os.link(archive,project/'site.zip')
+  for method,path in [('GET',''),('HEAD','site.zip')]:
+   headers,body=self.storage_request(method,f'/public/{ident}/{path}')
+   self.assertIn('404',headers)
+   self.assertEqual(body,b'')
+  for op in [{'op':'read'},{'op':'read','format':'base64'},{'op':'extract'}]:
+   with self.assertRaises(ValueError):fileop(project,{**op,'path':'site.zip'})
+  self.assertFalse((project/'site').exists())
+ def test_directory_index_uses_html_mime_and_bounded_stream(self):
+  ident='123e4567-e89b-42d3-a456-426614174000'
+  directory=self.root/'projects'/ident/'docs.js'
+  directory.mkdir(parents=True)
+  page=directory/'index.html'
+  page.write_bytes(b'page')
+  original=storage.open_static_file
+  def grow(*args):
+   result=original(*args)
+   with page.open('ab') as stream:stream.write(b'new')
+   return result
+  with patch.object(storage,'open_static_file',grow):
+   headers,body=self.storage_request('GET',f'/public/{ident}/docs.js/')
+  self.assertIn('Content-Type: text/html',headers)
+  self.assertIn('Content-Length: 4',headers)
+  self.assertEqual(body,b'page')
  def test_public_static_head_has_content_length_and_no_body(self):
   ident='123e4567-e89b-42d3-a456-426614174000';project_root=self.root/'projects'/ident;project_root.mkdir(parents=True);(project_root/'index.html').write_bytes(b'hello')
   headers,body=self.storage_request('HEAD',f'/public/{ident}/')

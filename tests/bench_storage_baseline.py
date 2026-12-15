@@ -229,7 +229,7 @@ def main():
                 'head': security_request(f'/public/{project}/index.html', 'HEAD'),
             }
             if any(isolation[name]['status'] != 404 or isolation[name]['sentinel_exposed']
-                   for name in ('encoded_traversal', 'symlink', 'unknown_project')):
+                   for name in ('encoded_traversal', 'symlink', 'unknown_project', 'hardlink_same_filesystem')):
                 raise RuntimeError(f'path isolation failed: {isolation}')
             if isolation['head'] != {'status': 200, 'sentinel_exposed': False}:
                 raise RuntimeError(f'HEAD check failed: {isolation["head"]}')

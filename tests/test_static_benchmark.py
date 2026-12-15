@@ -25,14 +25,9 @@ class StaticBenchmarkTest(unittest.TestCase):
             self.assertEqual(item['connect_attempts'], 12)
             self.assertEqual(item['connections_opened'], 12)
             self.assertIn('200', item['by_status_latency_ms'])
-        for name in ('encoded_traversal', 'symlink', 'unknown_project'):
+        for name in ('encoded_traversal', 'symlink', 'unknown_project', 'hardlink_same_filesystem'):
             self.assertEqual(report['path_isolation'][name], {'status': 404, 'sentinel_exposed': False})
         self.assertEqual(report['path_isolation']['head']['status'], 200)
-        # Record the observed hardlink policy; supporting a future security fix
-        # must not require keeping the Python implementation vulnerable.
-        hardlink = report['path_isolation']['hardlink_same_filesystem']
-        self.assertIn(hardlink['status'], (200, 404))
-        self.assertEqual(hardlink['sentinel_exposed'], hardlink['status'] == 200)
 
     def test_invalid_load_or_missing_socket_is_rejected(self):
         for args in (['--requests', '0'], ['--concurrency', '513'], ['--server-command', 'true']):

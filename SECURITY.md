@@ -332,3 +332,14 @@ pozostać zgodne podczas wybudzania. Niepewnego żądania nie wolno ponawiać.
 Przerwana odpowiedź wymaga sprawdzenia stanu pracy przed zwolnieniem
 rezerwacji. Nie podłączaj tego klienta do publicznego ruchu przed odbiorem
 izolacji sieci, obsługi nagłówków i sesji oraz odzyskiwania po awarii.
+
+## Storage read policy (2026-12-15)
+
+The Python broker requires an open regular file with exactly one link for
+public delivery, editor reads, downloads and ZIP input. Directory index MIME
+follows the actual index file. Existing multi-link files remain on disk but
+must be replaced with independent copies before these operations work.
+This descriptor check does not establish file provenance after a link has
+been removed. Keep project identity, filesystem boundaries and kernel
+hardlink restrictions in place. The same-filesystem benchmark uses temporary
+files and does not demonstrate access across deployed project mounts.
