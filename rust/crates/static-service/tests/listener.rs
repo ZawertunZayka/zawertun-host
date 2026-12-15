@@ -272,3 +272,46 @@ async fn deadline_cancels_handler_even_when_it_is_not_polling_the_socket() {
     stop.send(()).unwrap();
     task.await.unwrap().unwrap();
 }
+
+#[tokio::test]
+async fn late_response_retires_keepalive_before_hard_cutoff() {
+    let fixture = tempdir().unwrap();
+    let path = fixture.path().join("retire.sock");
+    let listener = UnixListener::bind(&path).unwrap();
+    let app = axum::Router::new().route(
+        "/",
+        axum::routing::get(|| async {
+            sleep(Duration::from_millis(4100)).await;
+            "complete"
+        }),
+    );
+    let (stop, signal) = oneshot::channel::<()>();
+    let task = tokio::spawn(serve_bounded_with_keepalive(
+        listener,
+        app,
+        1,
+        Duration::from_secs(5),
+        true,
+        async {
+            let _ = signal.await;
+        },
+    ));
+    let mut stream = UnixStream::connect(&path).await.unwrap();
+    stream
+        .write_all(b"GET / HTTP/1.1\r\nHost: local\r\n\r\n")
+        .await
+        .unwrap();
+    let mut bytes = Vec::new();
+    timeout(Duration::from_secs(6), stream.read_to_end(&mut bytes))
+        .await
+        .unwrap()
+        .unwrap();
+    let reply = String::from_utf8(bytes).unwrap();
+    assert!(reply.starts_with("HTTP/1.1 200"));
+    assert!(reply
+        .lines()
+        .any(|line| line.eq_ignore_ascii_case("connection: close")));
+    assert!(reply.ends_with("\r\n\r\ncomplete"));
+    stop.send(()).unwrap();
+    task.await.unwrap().unwrap();
+}

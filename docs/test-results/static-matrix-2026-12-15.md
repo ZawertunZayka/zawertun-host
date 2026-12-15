@@ -81,3 +81,26 @@ systemd-run --user --scope --quiet -p MemoryMax=13G -p MemorySwapMax=0 -p CPUQuo
  ZAWERTUN_STATIC_WORKERS=8 ZAWERTUN_STATIC_QUEUE=256 ZAWERTUN_STATIC_WAIT_MS=250 \
  ZAWERTUN_STATIC_KEEP_ALIVE=1 rust/target/release/zawertun-static-service '{base}/projects' '{socket}'
 ```
+
+## Transport Node i Rust
+
+Osobna próba obejmuje funkcje backendu sprawdzające host i treść oraz
+rzeczywisty proces Rust na prywatnym gnieździe. Nie uruchamia Fastify,
+SQL ani Cloudflare. Po pięciu falach po 300 żądań następuje 60 sekund z
+30 klientami. Pierwsza próba przy ustawieniu 8-256-250-1 miała 3 odpowiedzi
+502 i jeden błąd transmisji na 1 760 235 żądań. Przy aktywnym połączeniu
+twardy limit 15 sekund mógł przerwać kolejne żądanie. Czytnik informuje
+teraz o zamknięciu w ostatniej sekundzie, zachowując twardy limit.
+Pierwsze powtórzenie przy równoległej kompilacji zakończyło się wynikiem
+1 263 655/1 263 655, p50/95/99 wyniosły 2/4/5 ms. Różne obciążenia
+procesora uniemożliwiają przypisanie zmiany RPS poprawce. Brak ponowień.
+Test trwa minutę, wymagany test pełnej platformy trwa co najmniej godzinę.
+
+```bash
+cd apps/backend
+systemd-run --user --pipe --collect --wait --working-directory="$PWD" \
+ -p MemoryMax=13G -p MemorySwapMax=0 -p CPUQuota=400% -p AllowedCPUs=0-3 \
+ -p RuntimeMaxSec=100 \
+ --setenv=ZAWERTUN_RUST_STATIC_TEST_BIN="$PWD/../../rust/target/release/zawertun-static-service" \
+ "$(command -v node)" --import tsx test/static-wave.mjs
+```

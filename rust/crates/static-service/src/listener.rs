@@ -2,7 +2,11 @@
 //! headers and stalled response bodies. This is separate from the four file
 //! slots and their bounded request queue.
 use axum::Router;
-use hyper::server::conn::http1;
+use hyper::{
+    header::{HeaderValue, CONNECTION},
+    server::conn::http1,
+    service::{service_fn, Service},
+};
 use hyper_util::{rt::TokioIo, service::TowerToHyperService};
 use std::{future::Future, io, os::fd::AsRawFd, sync::Arc, time::Duration};
 use tokio::{net::UnixListener, sync::Semaphore, task::JoinSet};
@@ -78,7 +82,20 @@ where
                 // Deadline begins at accept, even if the executor is busy
                 // and does not immediately poll the spawned connection task.
                 let deadline=tokio::time::Instant::now()+lifetime;
-                let service=TowerToHyperService::new(app.clone());
+                let upstream=TowerToHyperService::new(app.clone());
+                let retire=deadline-(lifetime/5).min(Duration::from_secs(1));
+                // Retire busy pooled sockets on a complete response before the
+                // hard deadline can interrupt a subsequent request.
+                let service=service_fn(move |request| {
+                    let result=upstream.call(request);
+                    async move {
+                        let mut response=result.await?;
+                        if keep_alive && tokio::time::Instant::now()>=retire {
+                            response.headers_mut().insert(CONNECTION,HeaderValue::from_static("close"));
+                        }
+                        Ok::<_,std::convert::Infallible>(response)
+                    }
+                });
                 tasks.spawn(async move {
                     let _permit=permit;
                     let mut builder=http1::Builder::new();
