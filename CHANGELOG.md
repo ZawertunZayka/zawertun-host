@@ -1,3 +1,11 @@
+## 2026-12-15 — Restore validation
+
+- Reject empty or invalid compressed PostgreSQL and MariaDB dumps before
+  restoring settings, including damaged trailing gzip members.
+- Bound checksum manifest reads according to the actual artifact names.
+- Check SQL streams once during backup while retaining gzip checks for
+  the remaining archives.
+
 ## 2026-12-15 — Ubuntu backend
 
 - Apply reserved subdomain checks and MariaDB provisioning safeguards.

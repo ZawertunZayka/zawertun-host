@@ -59,6 +59,28 @@ class MigrationSnapshotTest(unittest.TestCase):
         manifest = ''.join(f'{migration.digest(self.snapshot / name)}  ./{name}\n' for name in sorted(files))
         (self.snapshot / 'SHA256SUMS').write_text(manifest)
 
+    def test_matching_hash_cannot_hide_broken_or_empty_sql_dump(self):
+        for name in ('postgres.sql.gz', 'mariadb.sql.gz'):
+            path = self.snapshot / name
+            original = path.read_bytes()
+            for data in (b'', gzip.compress(b''), original[:-1], original + original[:-4],
+                         original[:-8] + bytes(8), b'invalid'):
+                with self.subTest(name=name, length=len(data)):
+                    path.write_bytes(data)
+                    self.checksum()
+                    with self.assertRaisesRegex(ValueError, 'SQL dump'):
+                        migration.verify(self.snapshot)
+            path.write_bytes(original)
+        self.checksum()
+        migration.verify(self.snapshot)
+
+    def test_inventory_read_has_a_bound_derived_from_actual_files(self):
+        manifest = self.snapshot / 'SHA256SUMS'
+        with manifest.open('wb') as stream:
+            stream.truncate(8 * migration.MIB)
+        with self.assertRaisesRegex(ValueError, 'Invalid checksum inventory'):
+            migration.verify(self.snapshot)
+
     def test_restored_inventory_checks_owner_and_all_project_fields(self):
         path = self.snapshot / 'project-state.json'
         row = json.loads(path.read_text())[0]

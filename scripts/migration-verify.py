@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Verify the checksum inventory and bounded system archives of a migration snapshot."""
 import argparse
+import gzip
 import hashlib
+import zlib
 import io
 import json
 import pathlib
@@ -606,8 +608,23 @@ def capture_account_storage(root, installation):
                 raise ValueError('Shared pool thaw failed; keep all mutators stopped')
 
 
+def check_sql_dump(path):
+    # A checksum can match a truncated dump if compression failed before
+    # inventory capture. Read to EOF to validate every gzip member and CRC.
+    try:
+        with gzip.open(path, 'rb') as source:
+            if not source.read(1):
+                raise ValueError(f'Empty SQL dump: {path.name}')
+            while source.read(MIB):
+                pass
+    except (gzip.BadGzipFile, EOFError, zlib.error):
+        raise ValueError(f'Invalid compressed SQL dump: {path.name}') from None
+
+
 def check_content(root):
     files = inventory(root)
+    for name in ('postgres.sql.gz', 'mariadb.sql.gz'):
+        check_sql_dump(root / name)
     check_entries(root / 'project-images.tar.gz', 'images', is_image)
     if 'operator-config.tar.gz' in files:
         check_operator_archive(root / 'operator-config.tar.gz')
@@ -683,7 +700,14 @@ def verify(root):
         if path.is_symlink() or not path.is_file():
             raise ValueError('Snapshot does not have a completion marker and checksum inventory')
     seen = set()
-    for entry in (root / 'SHA256SUMS').read_text().splitlines():
+    # Names are ASCII and bounded by the inventory allowlist. Reject
+    # oversized input before allocating it, including a file growing in place.
+    limit = sum(len(name) + 71 for name in files)
+    with (root / 'SHA256SUMS').open('rb') as stream:
+        raw = stream.read(limit + 1)
+    if len(raw) > limit or not raw.isascii():
+        raise ValueError('Invalid checksum inventory')
+    for entry in raw.decode('ascii').splitlines():
         match = re.fullmatch(r'([a-f0-9]{64}) [ *]\./(.+)', entry)
         if not match or match[2] not in files or match[2] in seen:
             raise ValueError('Invalid checksum inventory')

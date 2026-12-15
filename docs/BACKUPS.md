@@ -28,3 +28,13 @@ Nowe migawki codzienne i tryb `backup.sh --migration` mają ten sam pełny forma
 Starsze migawki z plikiem `projects.tar.gz` zachowują projekty jako drzewa katalogów. Wymagają ręcznego odzyskiwania poszczególnych plików i logicznych danych bazy na izolowanej kopii. Do odzyskiwania ręcznego użyj bezpiecznego katalogu roboczego i narzędzi danej bazy. Przed jakąkolwiek podmianą zachowaj kopię aktualnych danych. Przy imporcie SQL nie kontynuuj po błędzie. Nie rozpakowuj niezaufanego archiwum jako root.
 
 Jeśli kopia zawiera pustą gałąź danych, sprawdź, czy obrazy były zamontowane w jej oknie wykonywania. Po odzyskaniu sprawdź uprawnienia plików, działanie logowania i współdzielonych projektów, a także dostęp do bazy z poprawnego projektu. Próba techniczna powinna się odbywać bez publicznego ruchu oraz bez aktywnego konektora Cloudflare.
+
+### Kontrola przed przywróceniem
+
+Uruchom `sudo bash scripts/restore-migration.sh --verify /ścieżka/do/migawki`.
+Weryfikator sprawdza sumy SHA-256 i odczytuje strumienie SQL do końca
+w blokach po 1 MiB. Odrzuca uszkodzone archiwa gzip i puste zrzuty.
+Przy braku baz użytkowników skrypt tworzy zrzut MariaDB z komentarzem.
+Weryfikacja formatu nie sprawdza poprawności zapytań SQL ani możliwości
+odtworzenia uprawnień. Przed przełączeniem wykonaj próbę przywrócenia
+z niezależnej kopii na odizolowanym hoście.

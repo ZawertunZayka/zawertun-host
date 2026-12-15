@@ -197,7 +197,8 @@ fi
 
 (
   cd "$staging"
-  find . -type f -name '*.gz' -print0 | xargs -0 gzip -t --
+  # check-content streams both SQL dumps through EOF and rejects empty output.
+  find . -type f -name '*.gz' ! -name '*.sql.gz' -print0 | xargs -0 -r gzip -t --
   find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum -- > SHA256SUMS
   sha256sum -c SHA256SUMS >/dev/null
   python3 "$script_dir/migration-verify.py" check-content .

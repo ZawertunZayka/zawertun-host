@@ -126,3 +126,11 @@ dała 72 559 poprawnych odpowiedzi bez błędów, p50/95/99 25/28/30 ms.
 Pozostawiamy dwa z czterech miejsc na kończenie pracy wątków i operacje
 brokera. To ograniczenie dotyczy jednego procesu backendu i nie daje
 gwarancji dostępności przy innych obciążeniach.
+
+Druga minuta Pythona z dwoma miejscami w wersji cbc1267 dała 70 627
+poprawnych odpowiedzi bez błędów, p50/95/99 wyniosły 24/33/83 ms.
+Dodatkowy lokalny przebieg z Fastify inject, syntetycznym katalogiem tras
+w pamięci i rzeczywistym brokerem Python trwał 180 s przy 30 klientach.
+Wynik to 217 538/217 538, około 1208 RPS, p50/95/99 25/29/32 ms.
+Szczyt pamięci całej jednostki wyniósł 184,7 MiB. To pomiar komponentów
+bez SQL, PHP, TLS i dysku HDD. Nie zastępuje testu odbiorczego.

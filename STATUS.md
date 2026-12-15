@@ -1,3 +1,21 @@
+## 2026-12-15 — Ubuntu release and migration baseline
+
+[cbc1267](https://github.com/ZawertunZayka/zawertun-host/actions/runs/49638356938)
+passed 20 jobs. The installed backend matched the source and image, returned
+200 for health and a public static HEAD, and had no restarts after activation.
+The Python broker patch is on disk only. Docker requires this service.
+The account migration preflight confirmed 1200 → 512 MiB and 120 → 160 GiB
+with five projects per account. A root-only baseline was captured and
+checked. No pools or limits were changed. The host has one disk and no
+configured external restic repository. A fresh independent restore point
+and offline cutover remain necessary.
+
+Local Python discovery passed 237 tests including empty, truncated and
+CRC-invalid SQL dumps with matching SHA-256. A restricted Ubuntu worker
+verified the previous daily archive and separately read both newer SQL
+streams. The daily snapshot predates project changes. Neither operation
+certifies a current independent backup or a full machine restore.
+
 ## 2026-12-15 — Static admission and PHP completion
 
 Run 49636062649 exposed a race between multipart response completion
