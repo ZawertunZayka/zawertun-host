@@ -13,13 +13,20 @@ for i in $(seq 1 50); do
   wget -T 1 -O /dev/null http://127.0.0.1:8080/ 2>/tmp/ready && break
   sleep .1
 done
-if [ "$1" = absent ]; then
+if [ "$1" = absent ] || [ "$1" = blocked ]; then
   # BusyBox wget hides response headers on HTTP errors.
   { printf 'GET / HTTP/1.1\r\nHost: ci-php-lab.example.test\r\nConnection: close\r\n\r\n'; sleep 1; } |
     nc -w 5 127.0.0.1 8080 > /tmp/response
   tr -d '\r' </tmp/response | sed '/^$/q' > /tmp/headers
-  grep -Eq '^HTTP/[0-9.]+ 503' /tmp/headers
-  grep -iq '^Retry-After: 5$' /tmp/headers
+  if [ "$1" = absent ]; then
+    grep -Eq '^HTTP/[0-9.]+ 503 ' /tmp/headers
+    grep -iq '^Retry-After: 5$' /tmp/headers
+  else
+    test -S /run/zh-gateway/gateway.sock
+    grep -Eq '^HTTP/[0-9.]+ 404 ' /tmp/headers
+    grep -Fq 'Projekt jest niedostępny.' /tmp/response
+    if grep -Fq 'ZSTI Docker lab OK' /tmp/response; then exit 1; fi
+  fi
 else
   test "$1" = ready
   test -S /run/zh-gateway/gateway.sock

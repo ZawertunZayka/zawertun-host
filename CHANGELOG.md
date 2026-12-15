@@ -1,3 +1,11 @@
+## 2026-12-15 — Ubuntu backend
+
+- Apply reserved subdomain checks and MariaDB provisioning safeguards.
+- Limit statements for newly provisioned and restored tenant accounts to
+  ten seconds. Existing database accounts retain their grants.
+- Extend the disposable PHP routing test to disable the owner after a
+  successful request and require a private 404 through the same route.
+
 ## 2026-12-14 — Private PHP HTTP reads
 
 - Add bounded GET and HEAD streaming to the experimental backend reader.

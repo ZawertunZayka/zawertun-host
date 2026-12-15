@@ -1,3 +1,16 @@
+## 2026-12-15 — Backend rollout and recovery evidence
+
+[CI for d9815c6](https://github.com/ZawertunZayka/zawertun-host/actions/runs/49632859654)
+passed all 20 jobs. The Ubuntu backend alone was replaced after checking
+three backup digests and restoring fresh PostgreSQL and MariaDB dumps into
+isolated containers. Both scratch databases survived restart. This checks
+database recovery only. Tenant credentials, files and a complete host
+restore still need rehearsal. The previous image and source are retained.
+All 88 deployed backend source files matched the new image. The public
+home page and health endpoint returned 200. The experimental PHP gateway
+remains off. The account limit remains 1200 MiB until offline cutover.
+The 300-site mixed workload has not passed acceptance.
+
 ## 2026-12-15 — Caddy and private socket lifecycle
 
 The isolated Caddy probe checks 503, Retry-After and no-store without a

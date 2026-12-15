@@ -722,6 +722,18 @@ edge_probe absent
   for _ in {1..600}; do
     if [[ -f $lab_root/edge-ready ]]; then
       edge_probe ready
+      # Keep the published route and gateway alive across revocation. Only
+      # the fixture controller can change SQL, never the reader or Caddy.
+      set_owner_disabled() {
+        local changed
+        changed=$(docker exec "$postgres_id" psql -XAtq -v ON_ERROR_STOP=1 \
+          -h /run/zh-postgres -U zawertun -d zawertun_runtime_exercise_test \
+          -c "UPDATE users SET disabled=$1 WHERE id='$owner' AND disabled IS NOT $1 RETURNING id")
+        [[ $changed == "$owner" ]] || exit 1
+      }
+      set_owner_disabled true
+      edge_probe blocked
+      set_owner_disabled false
       (umask 077; set -C; : > "$lab_root/edge-finished")
       exit 0
     fi
