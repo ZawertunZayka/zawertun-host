@@ -498,3 +498,32 @@ The bridge trusts the backend to send one request, maintain HTTP policy and
 complete leases honestly. It forwards bytes and does not parse HTTP. Keep
 the socket away from Caddy and user containers. The lab checks nine relays
 including POST and multipart. It does not activate a production listener.
+
+### Client pool comparison, 2026-12-15
+
+Run `bash tests/gateway-transport-wave.sh` from the repository with backend
+dependencies installed, Linux CPUs 0–3 and a systemd user manager. The script
+runs 3 passes of 6 configurations with 10, 30, 50, 100, 300 and 30 clients.
+Each wave visits 300 names. All 32,400 request times include client queueing
+and failures. The 300-client rows below sum counts over three runs and give
+the median of each per-run percentile and successful requests per second.
+
+| Client transport | OK | 503 | p50 ms | p95 ms | p99 ms | OK/s |
+|---|---:|---:|---:|---:|---:|---:|
+| TCP default | 719 | 181 | 298.7 | 410.5 | 424.4 | 524.8 |
+| TCP 32 | 900 | 0 | 256.1 | 405.8 | 421.5 | 678.2 |
+| Unix 32 | 900 | 0 | 303.0 | 477.2 | 477.5 | 595.4 |
+| Unix 64 | 900 | 0 | 261.6 | 405.4 | 418.5 | 680.6 |
+| Unix 96 | 900 | 0 | 315.5 | 447.7 | 456.1 | 612.9 |
+| Unix 64, fresh connections | 900 | 0 | 176.2 | 293.5 | 296.7 | 968.3 |
+
+The default TCP wave exceeded the admission queue. Limiting in-flight
+connections at the client shifted waiting to the client and avoided 503
+on both transports. No other errors occurred. The gateway retained the
+32-read limit and all activity counters returned to zero. No production
+queue setting was changed. The single local Node process included both
+client and gateway, a synthetic resolver, leases and a 10 ms echo server.
+This was an i5-12450H with CPUQuota=400%, AllowedCPUs=0-3, MemoryMax=1G
+and no swap. Wall time was 75 s, CPU time 92.1 s and highest sampled
+process RSS under 124 MiB. No real PHP, PostgreSQL, HDD or Caddy was
+involved. Results cannot establish school hosting capacity.

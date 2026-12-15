@@ -1128,3 +1128,13 @@ one changing pool and 299 unchanged pools. Configuration activation and reversal
 passed with 153600 MiB committed in the model. Images are scaled to bytes and
 host checks are mocked. This is not a storage or site load test.
 Run `python3 -m unittest discover -s tests -p test_quota_config_activation.py`.
+
+## 2026-12-15 — PHP gateway integration
+
+The composed private gateway uses a dedicated PostgreSQL route role and
+the Rust HTTP lease socket. The first hosted run woke PHP and refused
+the panel hostname. Its final bridge assertion still expected nine
+requests. The new wake makes ten. The exact count is updated.
+Local backend tests passed 248 cases. See the [synthetic client pool
+comparison](docs/RUNTIME_EXECUTABLE.md#client-pool-comparison-2026-12-15)
+for overload results. Public routes have not been switched.
