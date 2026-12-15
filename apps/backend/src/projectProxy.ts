@@ -56,3 +56,34 @@ export function managedPhpResolver(sql:Sql,baseDomain:string){
   return {...row,container:row.container,host};
  };
 }
+
+// Dedicated Caddy route only after the manager owns this project. A missing
+// gateway must never fall back to the project's private Docker address.
+export function managedPhpSite(project:ProjectRoute,baseDomain:string):string|null{
+ if(project.runtime!=='php'||project.execution_mode!=='docker'||project.status!=='running'||
+    !validId(project.id)||!validSlug(project.slug)||baseDomain!==baseDomain.toLowerCase())return null;
+ const host=project.slug+'.'+baseDomain;
+ if(!validDomain(host))return null;
+ return `http://${host} {
+${edgeRedirect(host)}
+ reverse_proxy unix//run/zh-gateway/gateway.sock {
+  header_up Host ${host}
+  header_up -Authorization
+  header_up -Proxy-Authorization
+  header_up -X-Forwarded-Host
+  transport http {
+   dial_timeout 2s
+   response_header_timeout 50s
+   max_conns_per_host 64
+   keepalive 4s
+   compression off
+  }
+ }
+ handle_errors {
+  header Cache-Control "private, no-store"
+  header Retry-After 5
+  respond "Środowisko PHP jest chwilowo niedostępne." 503
+ }
+}
+`;
+}

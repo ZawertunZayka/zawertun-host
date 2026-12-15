@@ -49,3 +49,17 @@ test('infrastructure hosts never route to projects or query tenant data',async()
  await resolve('student.example.test');
  assert.equal(calls,1);
 });
+
+test('managed edge pins the school host, omits direct upstreams and rejects unmanaged routes',async()=>{
+ const {managedPhpSite}=await import('../src/projectProxy.js');
+ const row={id,slug:'student-site',runtime:'php',execution_mode:'docker',status:'running'};
+ for(const change of [{slug:'www'},{id:'invalid'},{runtime:'static'},{execution_mode:'shared_php'},{status:'stopped'},{status:'deleting'}]){
+  assert.equal(managedPhpSite({...row,...change},'example.test'),null);
+ }
+ for(const domain of ['Example.test','test\n{}','example.test:80',''])assert.equal(managedPhpSite(row,domain),null);
+ const route=managedPhpSite(row,'example.test')!;
+ assert.match(route,/reverse_proxy unix\/\/run\/zh-gateway\/gateway.sock/);
+ assert.match(route,/header_up Host student-site\.example\.test/);
+ assert.match(route,/header Retry-After 5/);
+ assert.doesNotMatch(route,/zh-p-|backend:|control\.sock|http\.sock/);
+});
