@@ -31,6 +31,12 @@ jobs:
         env:
           ZAWERTUN_DISPOSABLE_DOCKER_TESTS: '1'
         run: bash scripts/test-native-sftp.sh
+      - name: Isolated MariaDB dump, restore and restart
+        run: |
+          image=$(awk '/^    image: mariadb:11[.]4@sha256:/ {print $2}' docker-compose.yml)
+          test "$image" = "$(sed -n 's/^image=//p' tests/mariadb-restore-trial.sh)"
+          docker pull "$image"
+          bash tests/mariadb-restore-trial.sh
       - name: Shared account disk pool and kernel quota isolation
         run: |
           sudo env GITHUB_ACTIONS="$GITHUB_ACTIONS" CI="$CI" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" ZAWERTUN_DISPOSABLE_SHARED_STORAGE_TEST=1 python3 tests/shared_account_pool.py

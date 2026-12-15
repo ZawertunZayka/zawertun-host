@@ -124,3 +124,15 @@ jest dopuszczalny tylko dla woluminu bez zapisanego kontenera lub w stanie
 created. Nie zastępuj uszkodzonej pary nową podczas migracji. Porównaj ją
 z wcześniejszą zaufaną kopią. Zgodność pary nie potwierdza jeszcze logowania
 przez SFTP ani zgodności odcisku z zapisem po stronie klienta.
+
+### Próba odtworzenia MariaDB
+
+Z katalogu repozytorium po pobraniu obrazu MariaDB wskazanego w Compose
+uruchom `bash tests/mariadb-restore-trial.sh`. Test używa wyłącznie
+tymczasowego systemu plików w kontenerze bez sieci i bez katalogów hosta.
+Tworzy trzy bazy, eksportuje dwie i sprawdza ich zawartość po imporcie
+do nowego katalogu danych oraz restarcie. Trzecia baza ma pozostać poza
+kopią. Test sprawdza też funkcję, wyzwalacz, UTF-8 i dane binarne.
+Ustawienie event_scheduler=OFF pozwala na eksport z --events bez
+uruchamiania zdarzeń. DISABLED blokuje SHOW EVENTS w MariaDB 11.4.
+Próba nie potwierdza odtworzenia kont, uprawnień ani haseł użytkowników.

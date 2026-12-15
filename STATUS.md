@@ -1,3 +1,15 @@
+## 2026-12-15 — Database restore checks
+
+[CI at 0858713](https://github.com/ZawertunZayka/zawertun-host/actions/runs/49415096702)
+passed 20 jobs, including the interrupted update and journal capture.
+On Ubuntu the latest daily backup passed 13 checksum checks. Restoring
+PostgreSQL and restarting the scratch cluster yielded one account,
+three projects, zero tenant databases and zero unvalidated constraints.
+A separate disposable MariaDB 11.4 trial restored two synthetic schemas
+and verified text, binary values, a trigger and a stored function after
+restart. No tenant grants or real MariaDB data were tested. The active
+storage policy has not been changed.
+
 ## 2026-12-15 — Interrupted quota activation
 
 Rollback after replacing only the first configuration file now records
