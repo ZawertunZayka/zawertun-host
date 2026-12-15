@@ -837,9 +837,10 @@ pub async fn run(socket: &str, mode: Mode) -> Result<(), String> {
         http_shutdown.send(()).map_err(|_|"HTTP bridge stopped early")?;
         let served=tokio::time::timeout(Duration::from_secs(5),bridge).await
             .map_err(|_|"HTTP bridge drain timeout")?.map_err(|_|"HTTP bridge failed")??;
-        if served!=9 {return Err(format!("expected nine confirmed HTTP exchanges, got {served}"));}
+        // One composed gateway wake, eight reader exchanges and the draining request.
+        if served!=10 {return Err(format!("expected ten confirmed HTTP exchanges, got {served}"));}
         std::fs::remove_file(socket).map_err(|_|"HTTP socket cleanup failed")?;
-        eprintln!("private_http_bridge=true relayed=9");
+        eprintln!("private_http_bridge=true relayed={served}");
         eprintln!("rust_terminal_exec=true terminal_exit_before_release=true terminal_disconnect_recovered=true");
         tokio::time::timeout(Duration::from_secs(40), async {
             loop {
