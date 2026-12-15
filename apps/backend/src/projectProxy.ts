@@ -1,6 +1,6 @@
 import type {Sql} from 'postgres';
 type ProjectRoute={id:string;slug:string;runtime:string;execution_mode?:string;status:string};
-const validSlug=(value:string)=>/^[a-z][a-z0-9-]{1,30}[a-z0-9]$/.test(value);
+import {projectLabel as validSlug} from './projectLabel.js';
 const validDomain=(value:string)=>value.length<=253&&value.split('.').every(label=>label.length>0&&label.length<=63&&/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(label));
 const validId=(value:string)=>/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(value);
 

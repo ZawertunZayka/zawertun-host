@@ -33,3 +33,19 @@ test('HTTP redirects use the configured host and original URI before any rewrite
   assert.doesNotMatch(block,/\{host\}/);
  }
 });
+
+test('infrastructure hosts never route to projects or query tenant data',async()=>{
+ const {managedPhpResolver}=await import('../src/projectProxy.js');
+ const {slug:label}=await import('../src/security.js');
+ let calls=0;
+ const sql=async()=>{calls++;return [];};
+ const resolve=managedPhpResolver(sql as unknown as Parameters<typeof managedPhpResolver>[0],'example.test');
+ for(const slug of ['www','db','admin','api','dashboard','mail','host','sftp','pgadmin']){
+  assert.equal(label.safeParse(slug).success,false);
+  assert.equal(projectProxySite({id,slug,runtime:'php',execution_mode:'docker',status:'running'},'example.test'),null);
+  assert.equal(await resolve(slug+'.example.test'),null);
+ }
+ assert.equal(calls,0);
+ await resolve('student.example.test');
+ assert.equal(calls,1);
+});
