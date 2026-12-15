@@ -1,3 +1,4 @@
+import {provisionTenant} from './mariaTenant.js';
 import {healthSnapshot} from './health.js';
 import {sftpPublicKey} from './sftpConfiguration.js';
 import {FastifyInstance} from 'fastify';
@@ -184,12 +185,9 @@ export async function routes(app:FastifyInstance,terminalRuntime?:TerminalRuntim
   const p=await owned(req,'databases');requireProjectContainer(p);const [{count}]=await sql`select count(*)::int as count from databases d join projects p on p.id=d.project_id where p.user_id=${p.user_id}`;
   if(count>=config.MAX_DATABASES)throw fail(409,'Database quota reached');
   const name='p'+p.id.replaceAll('-','').slice(0,12)+'x'+randomBytes(3).toString('hex'),password=randomBytes(24).toString('hex');
-  await maria.query('CREATE DATABASE ?? CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci',[name]);
-  try{await maria.query('CREATE USER ?@\'%\' IDENTIFIED BY ? WITH MAX_USER_CONNECTIONS 5 MAX_QUERIES_PER_HOUR 100000',[name,password]);
-   await maria.query('GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, INDEX, ALTER, CREATE TEMPORARY TABLES, LOCK TABLES, EXECUTE, CREATE VIEW, SHOW VIEW, TRIGGER ON ??.* TO ?@\'%\'',[name,name]);
-   await maria.query("GRANT ALL PRIVILEGES ON ??.* TO 'zh_admin'@'%'",[name]);
+  await provisionTenant(maria,name,password,async()=>{
    await db.insert(databases).values({id:randomUUID(),project_id:p.id,db_name:name,db_user:name,encrypted_password:encrypt(password)});
-  }catch(e){await maria.query('DROP DATABASE IF EXISTS ??',[name]);await maria.query('DROP USER IF EXISTS ?@\'%\'',[name]);throw e;}
+  });
   await audit(req.user.id,`database.create:${p.id}`);reply.code(201);return {ok:true};
  }));
  app.post('/api/projects/:id/packages',async(req:any)=>exclusive(async()=>{

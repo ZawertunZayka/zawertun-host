@@ -1,3 +1,4 @@
+import {restoreTenant} from './mariaTenant.js';
 import {stdin} from 'node:process';
 import {resumeRestoredRuntime} from './restoreAdmission.js';
 import {sftpPublicKey,restoredSftpKey} from './sftpConfiguration.js';
@@ -48,9 +49,7 @@ try{
   const [schemas]=await maria.query('SELECT SCHEMA_NAME AS name FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME=?',[database.db_name]);
   if(!Array.isArray(schemas)||schemas.length!==1)throw new Error(`Restored MariaDB schema is missing: ${database.id}`);
   const password=decrypt(database.encrypted_password);
-  await maria.query("CREATE USER IF NOT EXISTS ?@'%' IDENTIFIED BY ? WITH MAX_USER_CONNECTIONS 5 MAX_QUERIES_PER_HOUR 100000",[database.db_user,password]);
-  await maria.query("ALTER USER ?@'%' IDENTIFIED BY ? WITH MAX_USER_CONNECTIONS 5 MAX_QUERIES_PER_HOUR 100000",[database.db_user,password]);
-  await maria.query("GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, INDEX, ALTER, CREATE TEMPORARY TABLES, LOCK TABLES, EXECUTE, CREATE VIEW, SHOW VIEW, TRIGGER ON ??.* TO ?@'%'",[database.db_name,database.db_user]);
+  await restoreTenant(maria,database.db_user,password);
  }
  await ensureAdminMariaDb();
  const projectById=new Map((await db.select().from(projects)).map(project=>[project.id,project]));

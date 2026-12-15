@@ -660,3 +660,10 @@ approved reservations. A stale plan aborts the entire batch.
 - Add a private activity client and test its Unix protocol against Axum.
 - Bound terminal setup and reauthorization, preserve split UTF-8 output and
   coalesce resize requests. Verify normal shell exit in the hosted Docker lab.
+
+## 2026-12-15
+
+- Fixed rollback after interrupted quota activation and automated private journal capture.
+- Added a disposable MariaDB dump, restart, restore and cross-schema access check.
+- Shared tenant grants and query limits between provisioning and restoration. A failed
+  CREATE USER no longer triggers deletion of a pre-existing account.

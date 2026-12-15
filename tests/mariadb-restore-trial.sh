@@ -57,6 +57,21 @@ init /tmp/restored
 gzip -dc /tmp/tenant.sql.gz | "${client[@]}" --binary-mode
 stop
 start /tmp/restored
+tenant=p000000000001xschool
+secret=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
+"${client[@]}" <<SQL
+CREATE USER IF NOT EXISTS '$tenant'@'%' IDENTIFIED BY '$secret' WITH MAX_USER_CONNECTIONS 5 MAX_QUERIES_PER_HOUR 100000 MAX_STATEMENT_TIME 10;
+ALTER USER '$tenant'@'%' IDENTIFIED BY '$secret' WITH MAX_USER_CONNECTIONS 5 MAX_QUERIES_PER_HOUR 100000 MAX_STATEMENT_TIME 10;
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, INDEX, ALTER, CREATE TEMPORARY TABLES, LOCK TABLES, EXECUTE, CREATE VIEW, SHOW VIEW, TRIGGER ON $tenant.* TO '$tenant'@'%';
+SQL
+reader=(mariadb --no-defaults --protocol=socket --socket=/tmp/isolated.sock -u"$tenant" --batch --skip-column-names)
+[[ $(MYSQL_PWD="$secret" "${reader[@]}" -e "SELECT COUNT(*) FROM $tenant.entries") == 1 ]]
+[[ $(MYSQL_PWD="$secret" "${reader[@]}" -e 'SELECT @@max_statement_time=10 AND @@max_user_connections=5') == 1 ]]
+if MYSQL_PWD="$secret" "${reader[@]}" -e 'SELECT COUNT(*) FROM p000000000002xschool.entries' >/dev/null 2>/tmp/denied; then
+  exit 1
+fi
+grep -q 'ERROR 1142' /tmp/denied
+unset secret
 result=$("${client[@]}" <<'SQL'
 SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name='unrelated';
 USE p000000000001xschool;

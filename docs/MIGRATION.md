@@ -136,3 +136,11 @@ kopią. Test sprawdza też funkcję, wyzwalacz, UTF-8 i dane binarne.
 Ustawienie event_scheduler=OFF pozwala na eksport z --events bez
 uruchamiania zdarzeń. DISABLED blokuje SHOW EVENTS w MariaDB 11.4.
 Próba nie potwierdza odtworzenia kont, uprawnień ani haseł użytkowników.
+
+Nowe i odtwarzane konta MariaDB mają wspólne ustawienia w
+`apps/backend/src/mariaTenant.ts`. Każde konto ma pięć połączeń,
+100000 zapytań na godzinę i domyślny limit czasu zapytania 10 s.
+Nie jest to twarda kwota miejsca na dysku. Wdrożenie kodu nie zmienia
+istniejących kont. Test odtworzenia zakłada konto z wygenerowanym
+hasłem, sprawdza jego ustawienia sesji i odczyt własnej tabeli.
+Próba odczytu tabeli drugiego konta musi zakończyć się błędem 1142.
