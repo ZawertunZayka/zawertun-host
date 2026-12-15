@@ -31,6 +31,11 @@ Co minutę zapisuje liczniki CPU i dysku z /proc, PSI, dostępną pamięć i lic
 OOM całej VM. Zmiana licznika OOM przerywa test. Percentyle fazy ciągłej
 obejmują błędy i są zaokrąglane w górę do 1 ms. Powyżej 60 s histogram
 zwraca null dla percentyla poza skalą i osobną liczbę przekroczeń.
+Pole `soak.byRuntime` rozdziela statystyki PHP i plików statycznych.
+RPS każdej grupy odnosi się do czasu całej fazy. Trzy histogramy zajmują
+łącznie około 1,4 MiB niezależnie od długości próby. Pole `bodyMismatches`
+liczy odpowiedzi HTTP 200 z błędną treścią. Do zaliczenia testu wymagana
+jest co najmniej jedna pełna runda po aktywnych witrynach bez błędów.
 Raporty komponentów nie potwierdzają wydajności i5 ani HDD.
 
 ## Historyczny scenariusz 300 jednoczesnych PHP — 2 grudnia 2026

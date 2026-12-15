@@ -101,3 +101,27 @@ test('soak drains in-flight requests on stop and checkpoint failure',async()=>{
  }),/disk full/);
  assert.equal(pending,0);
 });
+
+test('mixed soak exposes PHP failures and wrong bodies hidden by fast static traffic',async()=>{
+ const {soak}=await import('./site-load-wave.mjs');
+ let time=0;
+ const targets=[{runtime:'static'},{runtime:'php'}];
+ const result=await soak(targets,{durationMs:4000,clients:1},async target=>{
+  time+=1000;
+  if(target.runtime==='static')return {status:200,valid:true,ms:1.2};
+  return {status:time===2000?503:200,valid:false,ms:time===2000?70000:300};
+ },{now:()=>time});
+ const {php,static:files}=result.byRuntime;
+ assert.equal(files.successfulRps,.5);
+ assert.equal(files.p99Ms,2);
+ assert.equal(php.total,2);
+ assert.equal(php.p50Ms,300);
+ assert.equal(php.p99Ms,null);
+ assert.equal(php.latencyOverflowAbove60s,1);
+ assert.equal(php.successful,0);
+ assert.equal(php.bodyMismatches,1);
+ assert.equal(php.http503,1);
+ assert.equal(result.otherErrors,1);
+ assert.equal(result.bodyMismatches,1);
+ assert.equal(result.rps,php.rps+files.rps);
+});

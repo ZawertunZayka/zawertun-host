@@ -67,7 +67,7 @@ export async function wave(targets,clients,request){
  return {clients,...summarize(outcomes,elapsed),byRuntime};
 }
 
-// Long runs retain one bounded latency histogram, never a list of requests.
+// Long runs retain bounded latency histograms, never a list of requests.
 // Bucket upper bounds are in whole milliseconds. Overflow is reported explicitly.
 export function soakOptions(minutes='0',clients='30'){
  assert.match(minutes,/^(0|[1-9][0-9]{0,2})$/);
@@ -81,24 +81,24 @@ export async function soak(targets,{durationMs,clients},request,{
 }={}){
  assert.ok(targets.length&&Number.isInteger(clients)&&clients>0&&clients<=300);
  assert.ok(Number.isInteger(durationMs)&&durationMs>0&&durationMs<=480*60000);
- const histogram=new Float64Array(60001);
- const statuses=Object.create(null);
+ const aggregate=latencyMeter();
+ const byRuntime=new Map();
+ for(const {runtime} of targets){
+  if((runtime==='static'||runtime==='php')&&!byRuntime.has(runtime))byRuntime.set(runtime,latencyMeter());
+ }
  const start=now(),end=start+durationMs;
- let next=0,total=0,successful=0,overflow=0,checkpointAt=start+60000,failure;
+ let next=0,checkpointAt=start+60000,failure;
  async function worker(){
   try{
    while(!failure&&!stop()&&now()<end){
-    const {status,valid,ms}=await request(targets[next++%targets.length]);
-    assert.ok(Number.isFinite(ms)&&ms>=0);
-    if(ms>60000)overflow++;
-    else histogram[Math.ceil(ms)]++;
-    statuses[status]=(statuses[status]??0)+1;
-    total++;
-    if(status===200&&valid)successful++;
+    const target=targets[next++%targets.length];
+    const outcome=await request(target);
+    aggregate.record(outcome);
+    byRuntime.get(target.runtime)?.record(outcome);
     const time=now();
     if(time>=checkpointAt){
      checkpointAt=time+60000;
-     checkpoint({elapsedMs:time-start,total,successful,http503:statuses[503]??0});
+     checkpoint({elapsedMs:time-start,...aggregate.counts()});
     }
    }
   }catch(error){failure=error;}
@@ -106,6 +106,25 @@ export async function soak(targets,{durationMs,clients},request,{
  await Promise.all(Array.from({length:clients},worker));
  if(failure)throw failure;
  const totalMs=now()-start;
+ return {durationMs,clients,totalMs,interrupted:stop(),...aggregate.report(totalMs),
+  byRuntime:Object.fromEntries([...byRuntime].map(([key,meter])=>[key,meter.report(totalMs)]))};
+}
+
+function latencyMeter(){
+ const histogram=new Float64Array(60001);
+ const statuses=Object.create(null);
+ let total=0,successful=0,overflow=0,bodyMismatches=0;
+ function record({status,valid,ms}){
+  assert.ok(Number.isFinite(ms)&&ms>=0);
+  if(ms>60000)overflow++;
+  else histogram[Math.ceil(ms)]++;
+  statuses[status]=(statuses[status]??0)+1;
+  total++;
+  if(status===200){
+   if(valid)successful++;
+   else bodyMismatches++;
+  }
+ }
  function quantile(p){
   let remaining=Math.ceil(total*p);
   if(!remaining)return null;
@@ -115,8 +134,12 @@ export async function soak(targets,{durationMs,clients},request,{
   }
   return null;
  }
- const http503=statuses[503]??0;
- return {durationMs,clients,totalMs,total,successful,statuses,http503,otherErrors:total-successful-http503,
-  interrupted:stop(),successRate:total?successful/total:0,rps:totalMs?1000*total/totalMs:0,
-  latencyOverflowAbove60s:overflow,p50Ms:quantile(.5),p95Ms:quantile(.95),p99Ms:quantile(.99)};
+ function counts(){return {total,successful,http503:statuses[503]??0,bodyMismatches};}
+ function report(totalMs){
+  return {...counts(),statuses,otherErrors:total-successful-(statuses[503]??0),
+   successRate:total?successful/total:0,rps:totalMs?1000*total/totalMs:0,
+   successfulRps:totalMs?1000*successful/totalMs:0,
+   latencyOverflowAbove60s:overflow,p50Ms:quantile(.5),p95Ms:quantile(.95),p99Ms:quantile(.99)};
+ }
+ return {record,counts,report};
 }

@@ -126,7 +126,7 @@ try{
     assert.equal(current.oomKills,results.baseline.oomKills,'VM OOM during soak');
    },
   });
-  assert.ok(!results.soak.interrupted&&results.soak.total>0&&results.soak.totalMs>=longRun.durationMs);
+  assert.ok(!results.soak.interrupted&&results.soak.total>=targets.length&&results.soak.totalMs>=longRun.durationMs);
   assert.equal(results.soak.successful,results.soak.total,'Soak HTTP or site isolation failure');
  }
  sample('after-concurrent-http');
