@@ -163,11 +163,11 @@ class SharedAccountStorage:
   if images:raise PoolRecoveryRequired('Unclaimed account image or unfinished quota operation')
   return ready,bindings
 
- def restore_accounts(self):
+ def restore_accounts(self,*,progress=None):
   """Return ready bindings only after every required mount has been verified."""
   with self.locked():
    ready,bindings=self._boot_inventory()
-   for data in ready:
+   for completed,data in enumerate(ready,1):
     owner=data['owner'];image=self.image(owner);pool=self.pool(owner)
     if not pool.exists():pool.mkdir(mode=0o700);sync_directory(pool.parent)
     directory(pool);mount_image(image,pool,noatime=True);self.verify_pool(data);self.recover_thaw(data)
@@ -185,6 +185,7 @@ class SharedAccountStorage:
      subprocess.run(['mount','--bind',str(source),str(target)],check=True,timeout=10)
      subprocess.run(['mount','-o','remount,bind,nodev,nosuid,noexec,noatime',str(target)],check=True,timeout=10)
      self.verify_binding(source,target,uid)
+    if progress is not None:progress(completed,len(ready))
    return bindings
 
  def resolve_project(self,owner,project):

@@ -1271,3 +1271,15 @@ python3 -B scripts/quota_broker.py inspect
 Po powrocie do starego kodu quota-status pozostaje niedostępne.
 Nie odblokowuj ruchu na podstawie samego wyniku wymiany. Zachowaj
 aktualny broker do odbioru verify-broker także po cofnięciu samych kwot.
+
+### Powolny start wielu pul na HDD
+
+W trybie account broker wysyła powiadomienia systemd po weryfikacji
+kolejnej puli i jej powiązań, najwyżej raz na 30 sekund. Pierwsza pula
+musi zostać zweryfikowana przed upływem początkowych 180 sekund.
+Każdy sygnał daje do 180 sekund na dalszy postęp. Łączny budżet od
+uruchomienia procesu wynosi 15 minut. Sam upływ czasu nie odnawia
+limitu. Gotowość następuje dopiero po utworzeniu gniazda brokera.
+Tryb --restore nie przedłuża limitu. Sprawdź stan i dziennik jednostki
+zawertun-storage.service zanim odblokujesz Docker po awarii.
+Zasady TimeoutStartSec opisuje [systemd.service](https://man7.org/linux/man-pages/man5/systemd.service.5.html).

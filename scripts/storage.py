@@ -331,12 +331,32 @@ def mount(ident):
  root,img=location(ident)
  mount_image(img,root)
 
-def notify_ready():
+def _notify_systemd(payload):
  address=os.environ.get('NOTIFY_SOCKET')
  if address:
   if address.startswith('@'): address='\0'+address[1:]
   with socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM) as signal:
-   signal.sendto(b'READY=1\nSTATUS=Mounted project filesystems and listening',address)
+   signal.sendto(payload,address)
+
+def notify_ready():
+ _notify_systemd(b'READY=1\nSTATUS=Mounted project filesystems and listening')
+
+def restore_notifier(started):
+ # Match TimeoutStartSec=180. Never extend on a timer or on an unverified
+ # mount. Even steady progress may only extend startup to 15 minutes.
+ if not os.environ.get('NOTIFY_SOCKET'):return None
+ last_sent=started
+ deadline=started+900
+ def progress(completed,total):
+  nonlocal last_sent
+  now=time.monotonic()
+  remaining_us=int((deadline-now)*1_000_000)
+  if remaining_us<=0:raise TimeoutError('Storage restore exceeded startup budget')
+  if now-last_sent<30:return
+  window_us=min(180_000_000,remaining_us)
+  _notify_systemd(f'EXTEND_TIMEOUT_USEC={window_us}\nSTATUS=Verified {completed}/{total} account pools'.encode('ascii'))
+  last_sent=now
+ return progress
 
 def image_bytes(folder):
  return sum(path.stat().st_size for path in folder.glob('*.img'))
@@ -577,6 +597,7 @@ class StorageHandler(http.server.BaseHTTPRequestHandler):
  def do_PATCH(self): self._empty(405)
  def do_OPTIONS(self): self._empty(405)
 if __name__=='__main__':
+ started=time.monotonic()
  BASE.mkdir(exist_ok=True)
  service_lock=acquire_service_lock()
  if migration_pending():raise RuntimeError('Storage migration requires recovery before startup')
@@ -589,7 +610,8 @@ if __name__=='__main__':
   create_image(service_image,4096*MIB)
  mount_image(service_image,service_root)
  if mode=='account':
-  SHARED_BINDINGS=account_engine().restore_accounts()
+  progress=None if '--restore' in sys.argv else restore_notifier(started)
+  SHARED_BINDINGS=account_engine().restore_accounts(progress=progress)
  else:
   for img in (BASE/'images').glob('*.img'): mount(img.stem)
  if '--restore' in sys.argv: sys.exit(0)
