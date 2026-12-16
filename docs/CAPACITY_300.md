@@ -1,6 +1,6 @@
 # Odbiór szkolnej pojemności 200 statycznych + 100 PHP
 
-## Profil mieszany — 14 grudnia 2026
+## Profil mieszany — 16 grudnia 2026
 
 Domyślny budżet 160 GiB obejmuje 300 kont po 512 MiB (150 GiB łącznie).
 Pozostałe 10 GiB w tym budżecie nie stanowi rezerwy na kopie zapasowe.
@@ -14,16 +14,36 @@ poniższego testu, uruchom profil mieszany poleceniem
 
 ```sh
 sudo env ZAWERTUN_DISPOSABLE_STACK=true ZAWERTUN_LOAD_PROFILE=mixed \
-  ZAWERTUN_LOAD_ACTIVE_PHP=30 ZAWERTUN_SOAK_MINUTES=60 \
+  ZAWERTUN_LOAD_STORAGE=account ZAWERTUN_LOAD_ACTIVE_PHP=30 ZAWERTUN_SOAK_MINUTES=60 \
   ZAWERTUN_SOAK_CLIENTS=30 node tests/php-300-load.mjs
 ```
 
 Skrypt tworzy 300 kont z sesjami testowymi w trybie legacy i 300 projektów
-przez API w trybie storage project. Dla 200 stron statycznych i 30 aktywnych
+przez API. Dla 200 stron statycznych i 30 aktywnych
 PHP sprawdza treść właściwą dla każdej domeny przy 10, 30, 50, 100 i 300
 klientach. Pozostałe 70 PHP zatrzymuje ręcznie. Profil nie sprawdza logowania
-Entra, współdzielonych pul ani automatycznego wybudzania. Nie zwiększaj
+Entra, dwóch witryn tego samego właściciela ani automatycznego wybudzania. Nie zwiększaj
 limitów, żeby wymusić ukończenie testu. Odmowa przyjęcia projektu to wynik.
+
+Użyj pustej maszyny testowej z plikiem /etc/zsti-disposable-test opisanym
+poniżej, zamkniętą rejestracją i AUTH_MODE=legacy. Nie podłączaj domeny
+publicznej ani tunelu. Ustaw ZAWERTUN_LOAD_STORAGE=account wyłącznie dla
+profilu mixed. Ten parametr nie zmienia konfiguracji serwera. Wymaga
+STORAGE_MODE=account, MAX_PROJECTS=2 i USER_STORAGE_MB=512 w backendzie
+i brokerze, PLATFORM_STORAGE_MB=163840 w brokerze oraz obsługi quota-status.
+Brak parametru zachowuje wcześniejszy wariant STORAGE_MODE=project.
+
+Próba account wymaga pustej bazy użytkowników, wolnych pul i braku archiwów.
+Pola storageBefore, storageLoaded i storageAfter w results.json podają liczbę
+aktywnych pul, limity, rezerwacje i logiczny rozmiar archiwów. Przed ruchem
+HTTP skrypt wymaga dokładnie 300 pul, 150 GiB rezerwacji i zgodności skrótu
+mapowania wszystkich projektów na właścicieli, także dla zatrzymanych PHP.
+Po usunięciu projektów przez API skrypt sprawdza właścicieli w SQL,
+zwalnia puste pule przez broker i sprawdza brak aktywnych rezerwacji.
+Prywatne archiwa pozostają w maszynie testowej. Zapewnij miejsce na obrazy
+i archiwa jednocześnie, do 300 GiB łącznie plus rezerwa systemu. Po zebraniu
+wyników wycofaj całą jednorazową VM. Wariant account ma testy jednostkowe,
+próba 300 rzeczywistych witryn na VM pozostaje do wykonania.
 
 Opcjonalny test ciągły trwa od 1 do 480 minut po udanych falach.
 Domyślnie trwa 0 minut. Obsługiwane liczby klientów odpowiadają falom.
@@ -46,7 +66,7 @@ w toku. Generator rozpoczyna najwyżej 30 żądań na sekundę w całej grupie.
 
 ```sh
 sudo env ZAWERTUN_DISPOSABLE_STACK=true ZAWERTUN_LOAD_PROFILE=mixed \
-  ZAWERTUN_LOAD_ACTIVE_PHP=30 ZAWERTUN_SOAK_MINUTES=60 \
+  ZAWERTUN_LOAD_STORAGE=account ZAWERTUN_LOAD_ACTIVE_PHP=30 ZAWERTUN_SOAK_MINUTES=60 \
   ZAWERTUN_SOAK_CLIENTS=30 ZAWERTUN_SOAK_MAX_RPS=30 node tests/php-300-load.mjs
 ```
 

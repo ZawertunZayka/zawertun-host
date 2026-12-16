@@ -218,3 +218,69 @@ test('fixture seed serializes account capacity checks and uses the configured pe
  assert.match(log[3][0],/insert into sessions/);
  assert.equal(log[3][1][0],createHash('sha256').update(rows[0].token).digest('hex'));
 });
+
+test('school profile checks 300 distinct broker pools and project-to-owner routing, including stopped PHP',async()=>{
+ const {accountInventory}=await import('./site-load-wave.mjs');
+ const {createHash}=await import('node:crypto');
+ const keys=workload('mixed').projects.map((_,i)=>({
+  id:'project-'+String(i).padStart(3,'0'),account:{id:'owner-'+String(i).padStart(3,'0')}
+ }));
+ const status={
+  ok:true,storage_mode:'account',max_projects:2,account_quota_mb:512,active_storage_limit:160*1024**3,
+  active_storage_reserved:150*1024**3,archive_storage_reserved:0,
+  account_pool_ids:keys.map(p=>p.account.id),
+  routing_sha256:createHash('sha256').update(JSON.stringify(Object.fromEntries(keys.map(p=>[p.id,p.account.id])))).digest('hex'),
+ };
+ assert.equal(accountInventory(status,[...keys].reverse()).reservedBytes,150*1024**3);
+ const swapped=keys.map((p,i)=>({...p,account:keys[(i+1)%keys.length].account}));
+ assert.throws(()=>accountInventory(status,swapped),/routing/);
+ assert.throws(()=>accountInventory(status,[keys[0],...keys]),/one site/);
+ assert.throws(()=>accountInventory(status,[{...keys[0],id:keys[1].id},...keys.slice(1)]),/Duplicate/);
+ for(const change of [{max_projects:5},{account_quota_mb:1200},{active_storage_limit:120*1024**3},
+  {active_storage_reserved:0},{account_pool_ids:[]},{storage_mode:'project'},{maintenance:true},{ok:false}]){
+  assert.throws(()=>accountInventory({...status,...change},keys));
+ }
+ const empty={...status,account_pool_ids:[],active_storage_reserved:0,routing_sha256:createHash('sha256').update('{}').digest('hex')};
+ assert.equal(accountInventory(empty,[]).pools,0);
+});
+
+test('account fixtures require an empty user database even when registration would allow more',async()=>{
+ const {seedUsers}=await import('./site-load-wave.mjs');
+ const queries=[];
+ const tx=async parts=>{queries.push(parts.join('?'));return [{count:1}]};
+ assert.equal(await seedUsers(tx,{STORAGE_MODE:'account',MAX_USERS:500,MAX_PROJECTS:2},[{}]),false);
+ assert.equal(queries.length,2);
+ assert.ok(queries.every(q=>!q.includes('insert')));
+});
+
+test('shared fixture cleanup locks and verifies identity, requires an empty account and broker acknowledgement',async()=>{
+ const {cleanupFixture}=await import('./site-load-wave.mjs');
+ const fixture={id:'owner',username:'load_name',email:'load@example.test'};
+ async function run({mode='account',found=true,projects=0,ok=true}={}){
+  const events=[];
+  const tx=async(parts,...values)=>{
+   const q=parts.join('?');
+   if(q.startsWith('select id')){
+    assert.match(q,/role='user' and password_hash='fixture-no-password' for update/);
+    assert.deepEqual(values,[fixture.id,fixture.username,fixture.email]);
+    events.push('locked');
+    return found?[fixture]:[];
+   }
+   if(q.includes('from projects')){events.push('checked');return [{n:projects}];}
+   events.push(q);
+  };
+  const storage=async request=>{
+   assert.deepEqual(request,{op:'account-release',account:fixture.id});events.push('released');return {ok};
+  };
+  const task=cleanupFixture(tx,fixture,mode,storage);
+  if(!found||projects||!ok||mode==='other')await assert.rejects(task,/identity|projects remain|release failed|storage mode/);
+  else await task;
+  return events;
+ }
+ assert.deepEqual(await run({found:false}),['locked']);
+ for(const cfg of [{projects:1},{mode:'other'}])assert.deepEqual(await run(cfg),['locked','checked']);
+ assert.deepEqual(await run({ok:false}),['locked','checked','released']);
+ const removed=['delete from audit_logs where user_id=?','delete from users where id=?'];
+ assert.deepEqual(await run({mode:'project'}),['locked','checked',...removed]);
+ assert.deepEqual(await run(),['locked','checked','released',...removed]);
+});

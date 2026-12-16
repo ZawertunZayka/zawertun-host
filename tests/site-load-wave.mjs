@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {performance} from 'node:perf_hooks';
 import {setTimeout as delay} from 'node:timers/promises';
 
@@ -8,6 +9,7 @@ export async function seedUsers(tx,config,rows,termsVersion,createHash){
  // Same capacity lock and account defaults as the registration endpoints.
  await tx`select pg_advisory_xact_lock(1539869213)`;
  const [{count}]=await tx`select count(*)::int as count from users`;
+ if(config.STORAGE_MODE==='account'&&count!==0)return false;
  if(count+rows.length>config.MAX_USERS||config.MAX_PROJECTS<1)return false;
  for(const r of rows){
   await tx`insert into users(id,username,email,password_hash,email_verified,terms_version,terms_accepted_at,max_projects)
@@ -16,6 +18,42 @@ export async function seedUsers(tx,config,rows,termsVersion,createHash){
     values(${createHash('sha256').update(r.token).digest('hex')},${r.id},now()+interval '12 hours',now(),'local',false)`;
  }
  return true;
+}
+
+// The test runs on a fresh VM. Never accept another owner's pool, even when
+// the aggregate byte count and the list of pool IDs happen to be correct.
+export function accountInventory(status,projects){
+ assert.ok(status.ok===true&&status.storage_mode==='account'&&!status.maintenance,'Account broker unavailable');
+ assert.equal(status.max_projects,2,'Broker must enforce two sites per owner');
+ assert.equal(status.account_quota_mb,512,'Expected a 512 MiB pool');
+ assert.equal(status.active_storage_limit,160*1024**3,'Expected a 160 GiB active storage budget');
+ const owners=projects.map(p=>p.account.id).sort();
+ assert.equal(new Set(owners).size,projects.length,'Expected one site per fixture owner');
+ assert.deepEqual(status.account_pool_ids,owners,'Unexpected pool inventory');
+ assert.equal(status.active_storage_reserved,owners.length*512*1024**2,'Unexpected account disk reservation');
+ const entries=projects.map(p=>[p.id,p.account.id]).sort(([a],[b])=>a<b?-1:a>b?1:0);
+ const bindings=Object.fromEntries(entries);
+ assert.equal(Object.keys(bindings).length,entries.length,'Duplicate fixture project');
+ const digest=createHash('sha256').update(JSON.stringify(bindings)).digest('hex');
+ assert.equal(status.routing_sha256,digest,'Unexpected storage routing bindings');
+ return {pools:owners.length,reservedBytes:status.active_storage_reserved,limitBytes:status.active_storage_limit,
+  accountMiB:status.account_quota_mb,maxProjects:status.max_projects,archiveBytes:status.archive_storage_reserved};
+}
+
+// Runs inside the backend container. Never unlink shared images or archives.
+// The broker refuses release if any binding, unclaimed file or mount remains.
+export async function cleanupFixture(tx,r,storageMode,storage){
+ const users=await tx`select id from users where id=${r.id} and username=${r.username} and email=${r.email}
+  and role='user' and password_hash='fixture-no-password' for update`;
+ if(users.length!==1)throw Error('Fixture identity mismatch');
+ const [p]=await tx`select count(*)::int as n from projects where user_id=${r.id}`;
+ if(p.n!==0)throw Error('Fixture projects remain');
+ if(storageMode==='account'){
+  const released=await storage({op:'account-release',account:r.id});
+  if(released?.ok!==true)throw Error('Account pool release failed');
+ }else if(storageMode!=='project')throw Error('Unexpected storage mode');
+ await tx`delete from audit_logs where user_id=${r.id}`;
+ await tx`delete from users where id=${r.id}`;
 }
 
 export function workload(profile='php',active=profile==='mixed'?'30':'300'){

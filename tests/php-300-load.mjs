@@ -1,8 +1,8 @@
 // Destructive load test: run ONLY on a disposable, isolated ZSTI Host VM.
 // ZAWERTUN_LOAD_PROFILE=mixed ZAWERTUN_LOAD_ACTIVE_PHP=30 selects 200 static
 // plus 100 PHP, manually stopping 70 PHP fixtures during provisioning.
-// Only project storage mode has verified archive cleanup paths in this script.
-import {seedUsers,resourceWindow,probe,wave,workload,soak,soakOptions} from './site-load-wave.mjs';
+// Shared pools require explicit opt-in and retain their private archives on the throwaway VM.
+import {accountInventory,cleanupFixture,seedUsers,resourceWindow,probe,wave,workload,soak,soakOptions} from './site-load-wave.mjs';
 import assert from 'node:assert/strict';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {spawn,spawnSync} from 'node:child_process';
@@ -18,11 +18,15 @@ assert.ok(marker.isFile()&&marker.uid===0,'The disposable VM marker must be a ro
 const origin='https://localhost:8443';
 const {projects,...plan}=workload(process.env.ZAWERTUN_LOAD_PROFILE,process.env.ZAWERTUN_LOAD_ACTIVE_PHP);
 const longRun=soakOptions(process.env.ZAWERTUN_SOAK_MINUTES,process.env.ZAWERTUN_SOAK_CLIENTS,process.env.ZAWERTUN_SOAK_MAX_RPS);
+const storageMode=process.env.ZAWERTUN_LOAD_STORAGE??'project';
+assert.ok(storageMode==='project'||(storageMode==='account'&&plan.profile==='mixed'),'Shared storage requires the mixed profile');
+plan.storageMode=storageMode;
 const count=projects.length;
 const tag=randomBytes(6).toString('hex');
 const accounts=Array.from({length:count},(_,i)=>({...projects[i],id:randomUUID(),token:randomBytes(32).toString('hex'),username:`load_${tag}_${i}`,email:`load_${tag}_${i}@example.test`,slug:`load-${tag}-${i}`}));
 const created=[];
-const results={plan,soakOptions:longRun,target:count,waves:[],created:0,createFailures:[],http:{},samples:[],cleanupFailures:[],passed:false,limitations:['Synthetic database sessions bypass registration and Microsoft login','One project per owner in project storage mode. Inactive PHP projects are manually stopped. No automatic wake test','Traffic is local and does not include Cloudflare or external network','The platform limits remain enabled; refusing creation is a test failure']};
+const results={plan,soakOptions:longRun,target:count,waves:[],created:0,createFailures:[],http:{},samples:[],cleanupFailures:[],passed:false,limitations:['Synthetic database sessions bypass registration and Microsoft login','One project per owner. Inactive PHP projects are manually stopped. No automatic wake test','Traffic is local and does not include Cloudflare or external network','The platform limits remain enabled; refusing creation is a test failure']};
+if(storageMode==='account')results.limitations.push('Private account archives remain on the disposable VM. Discard the VM after collecting evidence.');
 results.fixtureUsers=accounts.map(({id,username,slug,runtime,active})=>({id,username,slug,runtime,active}));
 mkdirSync('/var/lib/zawertun-test-evidence',{recursive:true,mode:0o700});
 const evidence=mkdtempSync('/var/lib/zawertun-test-evidence/php-300-');
@@ -46,6 +50,11 @@ function docker(args,input){
  return r.stdout;
 }
 function inside(source,payload){return docker(['exec','-i','zh-backend','node','--import','tsx','--input-type=module','-e',source],JSON.stringify(payload));}
+function accountSnapshot(rows){
+ const source=`import {storage} from './src/storage.ts';
+  console.log(JSON.stringify(await storage({op:'quota-status'})));`;
+ return accountInventory(JSON.parse(inside(source,{})),rows);
+}
 function api(path,{method='GET',body,cookie}={}){return new Promise((resolve,reject)=>{
  const data=body===undefined?undefined:JSON.stringify(body);
  const req=https.request(origin+'/api'+path,{method,rejectUnauthorized:false,timeout:120000,headers:{Origin:origin,...(cookie?{Cookie:`__Host-zh=${cookie}`}:{ }),...(data?{'Content-Type':'application/json','Content-Length':Buffer.byteLength(data)}:{})}},res=>{
@@ -82,6 +91,10 @@ try{
  const options=await api('/auth/options');
  assert.equal(options.status,200);assert.equal(options.body.mode,'legacy','Use legacy authentication on the isolated stack for synthetic sessions');assert.equal(options.body.registrationOpen,false,'Keep public registration closed');
  const health=await api('/health');assert.equal(health.status,200,'Stack must be healthy before test');
+ if(storageMode==='account'){
+  results.storageBefore=accountSnapshot([]);
+  assert.equal(results.storageBefore.archiveBytes,0,'Use a fresh disposable VM without archives');
+ }
  const seed=`
   import {sql} from './src/db.ts';
   import {config} from './src/config.ts';
@@ -89,7 +102,8 @@ try{
   import {createHash} from 'node:crypto';
   let input='';for await(const c of process.stdin)input+=c;
   const rows=JSON.parse(input);
-  if(config.STORAGE_MODE!=='project'||config.BASE_DOMAIN!=='zawertun.com')throw Error('Expected project storage and isolated test domain');
+  if(config.STORAGE_MODE!==${JSON.stringify(storageMode)}||config.BASE_DOMAIN!=='zawertun.com')throw Error('Unexpected storage mode or test domain');
+  if(config.STORAGE_MODE==='account'&&(config.USER_STORAGE_MB!==512||config.MAX_PROJECTS!==2))throw Error('Expected school account limits');
   if(config.AUTH_MODE!=='legacy'||config.REGISTRATION_OPEN==='true')throw Error('Legacy closed fixture required');
   const accepted=await sql.begin(tx=>(${seedUsers.toString()})(tx,config,rows,CURRENT_TERMS_VERSION,createHash));
   await sql.end();
@@ -111,6 +125,7 @@ try{
   let response;try{response=await api('/projects',{method:'POST',cookie:a.token,body:{name:'Synthetic load fixture',slug:a.slug,runtime:a.runtime,execution_mode:a.execution_mode}});}catch(e){results.createFailures.push({index:created.length,error:String(e.message)});break;}
   if(response.status!==201||!response.body?.id){results.createFailures.push({index:created.length,status:response.status,error:String(response.body?.error??'unexpected response').slice(0,200)});break;}
   created.push({id:response.body.id,account:a});results.created=created.length;
+  if(storageMode==='account')assert.equal(response.body.storage_mb,512,'Wrong project reservation size');
   const projectPath='/projects/'+response.body.id;
   const write=await api(projectPath+'/files',{method:'POST',cookie:a.token,body:{op:'write',...probe(a).file}});
   assert.equal(write.status,200,'Failed to write the per-site marker');
@@ -122,6 +137,10 @@ try{
  }
  results.provisionMs=Math.round(performance.now()-provisionStart);sample('after-provision');
  if(created.length!==count)throw new Error(`Only ${created.length} of ${count} projects could be created; see createFailures`);
+ if(storageMode==='account'){
+  results.storageLoaded=accountSnapshot(created);
+  report();
+ }
  const active=accounts.filter(a=>a.active);
  // Interleave PHP with static targets, even in the smaller waves.
  const targets=active.map((a,i)=>({a,key:(a.runtime==='static'?i/plan.staticCount:(i-plan.staticCount)/plan.activePhp)}))
@@ -180,12 +199,23 @@ finally{
  }catch(e){cleanupSafe=false;results.cleanupFailures.push({error:`Fixture inventory failed: ${e.message}`});}}
  // Deletion is restricted to fixture-owned IDs and the owner's session.
  for(const project of cleanupSafe?created:[]){try{const result=await api(`/projects/${project.id}`,{method:'DELETE',cookie:project.account.token});if(result.status!==200)throw Error(`HTTP ${result.status}`);
+  if(storageMode==='account')continue;
   const marker=`/opt/zawertun-host/data/archived/${project.id}.retired`;const image=`/opt/zawertun-host/data/archived/${project.id}.img`;
   const metadata=JSON.parse(readFileSync(marker,'utf8'));if(metadata.owner!==project.account.id)throw Error('Archive owner mismatch');unlinkSync(image);unlinkSync(marker);
  }catch(e){results.cleanupFailures.push({id:project.id,error:String(e.message)});}}
  if(cleanupSafe){try{
-  const cleanup=`import {sql} from './src/db.ts';let input='';for await(const c of process.stdin)input+=c;for(const r of JSON.parse(input)){await sql.begin(async tx=>{const [p]=await tx\`select count(*)::int as n from projects where user_id=\${r.id}\`;if(p.n)throw Error('fixture projects remain');await tx\`delete from audit_logs where user_id=\${r.id}\`;await tx\`delete from users where id=\${r.id} and username=\${r.username} and email=\${r.email}\`;});}await sql.end();`;
-  inside(cleanup,accounts.map(({id,username,email})=>({id,username,email})));
+  const cleanup=`import {sql} from './src/db.ts';
+   import {config} from './src/config.ts';
+   import {storage} from './src/storage.ts';
+   if(config.STORAGE_MODE!==${JSON.stringify(storageMode)}||config.AUTH_MODE!=='legacy'||config.REGISTRATION_OPEN!=='false')throw Error('Fixture configuration changed');
+   let input='';for await(const c of process.stdin)input+=c;
+   for(const r of JSON.parse(input))await sql.begin(tx=>(${cleanupFixture.toString()})(tx,r,config.STORAGE_MODE,storage));
+   await sql.end();`;
+  // Bound each docker exec independently of the total number of unmounts.
+  for(let i=0;i<accounts.length;i+=10){
+   inside(cleanup,accounts.slice(i,i+10).map(({id,username,email})=>({id,username,email})));
+  }
+  if(storageMode==='account')results.storageAfter=accountSnapshot([]);
  }catch(e){results.cleanupFailures.push({error:`Fixture account cleanup: ${e.message}`});}}
  if(results.cleanupFailures.length)results.passed=false;
  report();console.log(`Evidence: ${evidence}/results.json`);
