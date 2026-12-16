@@ -1,3 +1,10 @@
+## 16 grudnia 2026 — Odbiór
+
+- [x] Odzyskanie rezerwacji działającego PHP w odizolowanej próbie po SIGKILL.
+- [x] Kontrola niezmienionych obrazów w partii mieszanej i test odczytu restic.
+- [ ] Pełne odtworzenie z niezależnego repozytorium i odbiór po migracji.
+- [ ] Próba ruchu szkolnego i osobna próba przeciążenia całej instalacji.
+
 ## Aktualne priorytety — 14 grudnia 2026
 
 - [x] Nowe defaults: 512 MiB na konto i 160 GiB globalnego budżetu; jawna konfiguracja istniejących instalacji zachowana.

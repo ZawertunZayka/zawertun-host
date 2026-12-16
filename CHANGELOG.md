@@ -1,3 +1,10 @@
+## 2026-12-16 — Backup verification, quotas and load tests
+
+- Check every restic snapshot against the source inventory before retention.
+- Bind existing 512 MiB images to the original mixed-batch evidence.
+- Add an optional aggregate soak request rate and count HTTP 429 responses.
+- Honor the configured user and project limits during account seeding.
+
 ## 2026-12-16 — Runtime recovery and backend dependencies
 
 - Verify active PHP recovery with PostgreSQL and Docker after manager death.

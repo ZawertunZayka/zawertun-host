@@ -1,3 +1,20 @@
+## 2026-12-16 — Recovery and capacity evidence
+
+[3b44bf8 passed all 20 jobs](https://github.com/ZawertunZayka/zawertun-host/actions/runs/49794928619).
+The earlier dependency failure was corrected. Ubuntu came back online after
+boot and the missed daily backup. Backend semver 7.8.6 was deployed separately,
+with the former image retained. Public health returned 200. Network wait timed
+out on boot and the backup temporarily interrupted API access.
+
+Mixed-pool publication now validates unchanged image hashes from the verified
+export. Encrypted backup read-back must succeed before local rotation.
+241 local Python tests passed, including a real restore with restic 0.20.0 in
+a temporary repository. The archive contained test data only. 11 generator
+tests passed. A paced soak and an unpaced stress run have distinct settings.
+These changes do not migrate live pools or raise the 30-account pilot limit.
+Still required: external repository, complete independent restore, offline
+migration and full-stack 200 + 100 acceptance on a separate machine.
+
 ## 2026-12-16 — Recovered budget verification
 
 The lab checks the actual ledger after startup, including zero pending
