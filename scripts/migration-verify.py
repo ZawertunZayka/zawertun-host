@@ -693,13 +693,13 @@ def digest(path):
     return checksum.hexdigest()
 
 
-def verify(root):
+def snapshot_checksums(root):
     files = inventory(root)
     for name in ('SHA256SUMS', '.complete'):
         path = root / name
         if path.is_symlink() or not path.is_file():
             raise ValueError('Snapshot does not have a completion marker and checksum inventory')
-    seen = set()
+    seen = {}
     # Names are ASCII and bounded by the inventory allowlist. Reject
     # oversized input before allocating it, including a file growing in place.
     limit = sum(len(name) + 71 for name in files)
@@ -712,11 +712,17 @@ def verify(root):
         if not match or match[2] not in files or match[2] in seen:
             raise ValueError('Invalid checksum inventory')
         relative = match[2]
-        seen.add(relative)
-        if digest(root / relative) != match[1]:
-            raise ValueError(f'Checksum failed for {relative}')
-    if seen != files:
+        seen[relative] = match[1]
+    if seen.keys() != files:
         raise ValueError('Incomplete checksum inventory')
+    return seen, hashlib.sha256(raw).hexdigest()
+
+
+def verify(root):
+    checksums, _ = snapshot_checksums(root)
+    for relative, expected in checksums.items():
+        if digest(root / relative) != expected:
+            raise ValueError(f'Checksum failed for {relative}')
     check_content(root)
 
 
@@ -785,14 +791,22 @@ def runtime_manifest(root, images_dir):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('project-query', 'compare-projects', 'verify', 'check-content', 'check-capacity', 'check-sftp-mounts', 'validate-database-names', 'write-artifact', 'manifest', 'running', 'capture-secrets', 'restore-secrets', 'storage-mode', 'capture-account-storage'))
+    parser.add_argument('action', choices=('upload-restic', 'project-query', 'compare-projects', 'verify', 'check-content', 'check-capacity', 'check-sftp-mounts', 'validate-database-names', 'write-artifact', 'manifest', 'running', 'capture-secrets', 'restore-secrets', 'storage-mode', 'capture-account-storage'))
     parser.add_argument('snapshot', type=pathlib.Path)
     parser.add_argument('--images', type=pathlib.Path)
     parser.add_argument('--installation', type=pathlib.Path)
     parser.add_argument('--system-root', type=pathlib.Path, default=pathlib.Path('/'))
     args = parser.parse_args()
     try:
-        if args.action == 'project-query':
+        if args.action == 'upload-restic':
+            from restic_readback import upload
+            try:
+                checksums, manifest_hash = snapshot_checksums(args.snapshot)
+                snapshot_id = upload(args.snapshot, checksums, manifest_hash)
+            except (OSError, ValueError, KeyError, TypeError, tarfile.TarError, subprocess.SubprocessError):
+                parser.exit(1, 'Restic upload or read-back failed. Preserve the local snapshot.\n')
+            print(f'Restic snapshot verified: {snapshot_id}')
+        elif args.action == 'project-query':
             print(project_query(args.snapshot))
         elif args.action == 'compare-projects':
             count = compare_projects(args.snapshot, sys.stdin.buffer)

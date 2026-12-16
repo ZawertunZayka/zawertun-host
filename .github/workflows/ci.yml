@@ -150,6 +150,9 @@ jobs:
           npm run build
       - name: Storage, configuration and shell checks
         run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq install --no-install-recommends -y restic
+          restic version
           bash tests/install-ubuntu.sh
           python3 -m unittest discover -s tests -p 'test_*.py'
           release_dir=$(mktemp -d)

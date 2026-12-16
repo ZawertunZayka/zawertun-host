@@ -206,7 +206,7 @@ fi
 )
 mv -T -- "$staging" "$target"
 if [[ -n ${RESTIC_REPOSITORY:-} ]]; then
-  restic backup --tag zawertun-host -- "$target"
+  python3 -B "$script_dir/migration-verify.py" upload-restic "$target"
 fi
 
 if "$hold_source"; then

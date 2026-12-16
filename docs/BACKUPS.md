@@ -21,6 +21,24 @@ Pełny zrzut PostgreSQL zachowuje także istniejące historyczne tabele wycofane
 
 Zainstaluj restic na serwerze, przygotuj repozytorium i utwórz `/etc/zawertun/backup.env` z właścicielem root i trybem 0600. Ustaw `RESTIC_REPOSITORY` oraz `RESTIC_PASSWORD_FILE` wskazujący osobny chroniony plik. Jeśli repozytorium wymaga własnych poświadczeń transportu, przekaż je z tego samego chronionego środowiska. Backup zapisuje osobną zaszyfrowaną migawkę z tagiem `zawertun-host`. Retencję repozytorium ustal niezależnie od lokalnej i okresowo uruchamiaj `restic check` oraz próbne `restic restore`. Trzymaj klucz odtworzenia w bezpiecznym miejscu poza serwerem. [Dokumentacja repozytoriów restic](https://restic.readthedocs.io/en/stable/045_working_with_repos.html)
 
+Przy ustawionym RESTIC_REPOSITORY zadanie pobiera identyfikator z wyniku
+konkretnej operacji backup. Następnie odczytuje całą migawkę przez
+`restic --no-cache dump` i porównuje listę plików, rozmiary oraz SHA-256
+z lokalnym wykazem, łącznie z samym wykazem i znacznikiem .complete.
+Dane przechodzą przez potok bez rozpakowywania do katalogu roboczego.
+Zaplanuj ruch powrotny o rozmiarze pełnej kopii także dla kopii
+przyrostowej oraz czas na odczyt przed limitem usługi (6 godzin).
+Niepowodzenie przerywa bieżącą rotację lokalną. Lokalny znacznik .complete
+dotyczy tylko lokalnej kopii. Sukces zdalny wymaga wpisu
+`Restic snapshot verified` i poprawnego zakończenia usługi.
+Po awarii zachowaj kopię i sprawdź log usługi, dostęp do repozytorium
+oraz `restic check`. Nie usuwaj automatycznie niezweryfikowanej migawki.
+
+Do sprawdzenia lokalnej wersji restic na danych testowych uruchom
+`python3 -B -m unittest discover -s tests -p test_restic_readback.py -v`.
+Test używa tymczasowego repozytorium i nowego hasła. Wymaga programu
+restic w PATH. Sprawdź, czy próba odtworzenia nie została pominięta.
+
 ## Odtwarzanie
 
 Nowe migawki codzienne i tryb `backup.sh --migration` mają ten sam pełny format odtwarzania. Oba zawierają obrazy ext4, dumpy oraz stan kontenerów. Tryb migracyjny zapisuje osobny punkt przekazania bez automatycznego usuwania przez dzienną retencję i opcjonalnie pozostawia źródło zatrzymane. Użyj `restore-migration.sh --verify`, a następnie odtwarzania na pustym celu opisanego w [instrukcji migracji i rollback](MIGRATION.md).
