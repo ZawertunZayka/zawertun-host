@@ -226,6 +226,9 @@ def main():
         separate = root / 'interrupted'
         separate.mkdir(mode=0o700)
         run_publication_trial(separate, source, staged, records, interrupted=True)
+        cancellation = root / 'pre-commit'
+        cancellation.mkdir(mode=0o700)
+        run_publication_trial(cancellation, source, staged, records, cancel=True)
         run_worker_trial(root)
         print('journal_abrupt_exit_fenced=true journal_verified_reopen=true journal_interruption_refused=true offline_copy_shrink_1200_to_512=true two_project_uids=true content_attributes_hardlinks=true original_sha256_unchanged=true readonly_rollback=true oversized_refused=true oversized_content_preserved=true inode_numbers_guaranteed=false production_ready=false')
     finally:

@@ -93,7 +93,7 @@ for project, owner in bindings.items():
         raise RuntimeError('Test copy remains attached')
 
 
-def run_publication_trial(root, source, staged, records, *, interrupted=False):
+def run_publication_trial(root, source, staged, records, *, interrupted=False, cancel=False):
     require_lab()
     home = root / 'publication'
     home.mkdir(mode=0o700)
@@ -204,6 +204,38 @@ publication.rename_noreplace=abrupt
             assert view['state'] == expected and view['record']['phase'] == 'publishing'
         assert digest(retained) == original_hash
         assert (base / '.account-migration.pending').is_file()
+        if cancel:
+            # The first rename left no active image, before any SQL mutation.
+            private = home / 'private'
+            inputs = (private / 'inputs.json').read_text()
+            with tempfile.TemporaryDirectory(prefix='zh-quota-', dir='/tmp') as cluster:
+                state = json.loads(sql_phase(cluster, 'abort', {
+                    'inputs': inputs, 'checksum': environment['LAB_INPUTS'], 'batch': batch[0],
+                    'intent': intent, 'raw': old_raw.decode(), 'config': json.loads(inputs)['sourceConfigSha256']}))
+            for name, key in (('plan.json', 'prepared'), ('sql-source.sha256', 'source')):
+                with (private / name).open('xb') as stream:
+                    os.fchmod(stream.fileno(), 0o600)
+                    stream.write(state[key].encode())
+                    stream.flush()
+                    os.fsync(stream.fileno())
+            child = """import os,sys,pathlib,quota_abort
+home=pathlib.Path(sys.argv[1])
+quota_abort.activation.ENV_PATH=home/'.env'
+quota_abort.activation.POLICY_PATH=home/'policy'
+result=quota_abort.run(sys.argv[2], os.environ['LAB_BATCH'],home/'private',os.environ['LAB_SNAPSHOT'],
+                       os.environ['LAB_VERIFIED'],os.environ['LAB_INPUTS'],sys.argv[3])
+assert result['fenced']==(sys.argv[2]!='close')
+"""
+            for action in ('check', 'restore', 'restore', 'close'):
+                if action == 'close':
+                    boot_copy(home, active, metadata, records, environment, 1200)
+                subprocess.run([sys.executable, '-c', child, str(home), action, digest(private / 'plan.json')],
+                               env=environment, check=True, timeout=180)
+            assert digest(active) == original_hash and metadata.read_bytes() == old_raw
+            assert digest(base / ('.quota-retained-' + batch[0]) / candidate.name) == candidate_hash
+            assert not (base / '.account-migration.pending').exists()
+            print('quota_pre_sql_abort=true source_reopened=true candidate_retained=true')
+            return
     metadata_child = '''import os,sys
 import account_quota_publication as publication
 real=os.replace
@@ -346,7 +378,7 @@ def sql_phase(directory, phase, payload):
         return subprocess.run(['runuser', '-u', runner.pw_name, '--', *args], cwd=backend,
                               check=True, timeout=60, stdout=subprocess.PIPE, **kwargs).stdout
 
-    if phase == 'apply':
+    if phase in ('apply', 'abort'):
         os.chown(directory, runner.pw_uid, runner.pw_gid)
         invoke(binary / 'initdb', '-D', data, '-U', 'quota_lab', '--auth-local=trust',
                '--auth-host=reject', '--no-locale', '--encoding=UTF8')

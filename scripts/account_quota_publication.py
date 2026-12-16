@@ -323,7 +323,7 @@ class Publication:
             raise ValueError('Unrelated active rollback manifest')
         if state != 'source_active' and retained is None:
             raise ValueError('Retained rollback manifest missing')
-        forward_temp = self._file(self.meta, names['new_manifest'], raw=True)
+        forward_temp = self._file(retained_at.get(names['new_manifest'], self.meta), names['new_manifest'], raw=True)
         if forward_temp is not None and manifest(forward_temp[1], record) != new_data:
             raise ValueError('Unrelated retained publication temporary')
         restore_temp = self._file(self.meta, names['restore_manifest'], raw=True)
@@ -334,7 +334,8 @@ class Publication:
         if record['phase'] == 'rolled_back' and state != 'original_manifest_restored':
             raise ValueError('Completed rollback inventory disagrees')
         return {'state': state, 'record': record, 'names': names, 'old_raw': original[1],
-                'restore_temporary': restore_temp is not None, 'new_data': new_data}
+                'restore_temporary': restore_temp is not None, 'new_data': new_data,
+                'retained': retained is not None, 'temporary': forward_temp is not None}
 
     def rollback(self):
         self._held()

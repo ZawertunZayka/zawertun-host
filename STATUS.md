@@ -1,3 +1,15 @@
+## 2026-12-16 — Pre-commit cancellation and PHP admission
+
+The production API limits school accounts to two sites. The live pool is
+still 1200 MiB and the active platform budget is 120 GiB. Switching to
+512 MiB and 160 GiB requires offline migration and a broker supporting
+quota-status. Existing sites were left online.
+
+Local tests passed for a real PostgreSQL source check, apply, rollback,
+interrupted file operations with small stand-ins, the Rust scheduler and
+the backend Unix socket integration. The mixed workload now accepts
+explicit shared storage on a disposable VM. Its 300 sites have not been
+load-tested here. The Rust manager remains experimental.
 ## 2026-12-16 — Two sites per school account
 
 The school installer selects two sites sharing one 512 MiB account pool.

@@ -119,6 +119,8 @@ def run(action, batch, evidence, snapshot_sha256, journal_sha256, inputs_sha256)
         absent = load(_read(fd, 'absence.json', MAX_BYTES))
         with Publication(base, batch=(batch, owner)) as pub:
             parent = pub.journal.fd
+            if '.quota-abort-' + batch in os.listdir(parent):
+                raise ValueError('Source recovery already started')
             transition = None
             if action.startswith('recover-journal-'):
                 records, transition = _preview_transition(pub.journal, reverse)

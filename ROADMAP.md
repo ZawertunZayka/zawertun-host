@@ -1,3 +1,10 @@
+## 16 grudnia 2026 — Migracja szkolna
+
+- [x] Rozróżnienie odrzuconych i nierozstrzygniętych startów PHP.
+- [x] Tryb testowy 300 wspólnych pul w profilu mieszanym.
+- [x] Osobna ścieżka anulowania publikacji obrazów przed SQL apply.
+- [ ] Okno serwisowe, przełączenie istniejącej puli i odbiór brokera.
+- [ ] Próba pełnego stosu na osobnej VM przy 4 CPU i 13 GiB RAM.
 ## 16 grudnia 2026 — Odbiór
 
 - [x] Odzyskanie rezerwacji działającego PHP w odizolowanej próbie po SIGKILL.

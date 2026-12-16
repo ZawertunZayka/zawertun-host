@@ -1,5 +1,12 @@
 # Bezpieczeństwo ZSTI Host
 
+## Przerwanie zmiany limitu dysku
+
+Przed wycofaniem częściowo opublikowanych obrazów wykonaj verify-source
+w izolowanej bazie przy zablokowanym zapisie. Wymagaj pełnego planu,
+zgodnego stanu wszystkich kont i braku obu znaczników transakcji.
+Sama suma kontrolna nie potwierdza aktualności kontroli SQL.
+Procedurę opisuje [instrukcja migracji](docs/SHARED_ACCOUNT_STORAGE.md#anulowanie-przed-sql-apply).
 ## Procesy w tle — 14 grudnia 2026
 
 Przed zatrzymaniem PHP eksperymentalny menedżer sprawdza także procesy

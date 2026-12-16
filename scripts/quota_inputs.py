@@ -27,26 +27,40 @@ def _rollback(batch, transaction):
     return str(uuid.uuid5(uuid.UUID(batch), 'quota-rollback-v1/' + transaction))
 
 
-def _build(pub, config, batch, database, absent, phase, *, unchanged, preview=None):
+def _build(pub, config, batch, database, absent, phase, *, unchanged, preview=None, abort_vault=None):
     source = int(_POLICY.parse_policy(config.old_policy.decode())['USER_STORAGE_MB'])
     plans, existing = [], []
     images, metadata, owners, projects = set(), {'.writer.lock'}, set(), set()
     phases = (phase,) if isinstance(phase, str) else phase
     actual_images, actual_meta = set(os.listdir(pub.images)), set(os.listdir(pub.meta))
+    if abort_vault and set(abort_vault).intersection(actual_images | actual_meta):
+        raise ValueError('Duplicate parked file')
     for row in (pub.journal.read_batch() if preview is None else preview):
         if row['phase'] not in phases or row['source_mib'] != source or row['target_mib'] != 512:
             raise ValueError('Batch phase or quota mismatch')
         reverse = row['phase'] in ('rolling_back', 'rolled_back')
-        view = pub._inspect_rollback_record(row) if reverse else pub._inspect_record(row)
+        if abort_vault is not None and (reverse or row['phase'] == 'verified'):
+            # An untouched owner and a restored owner both have the source active.
+            view = pub._inspect_rollback_record(dict(row, phase='rolled_back') if not reverse else row,
+                                                retained_at=abort_vault)
+        else:
+            view = pub._inspect_rollback_record(row) if reverse else pub._inspect_record(row)
         names = view['names']
         # The inspector checked each possible file and rejected ambiguous states.
         # An interrupted rename may temporarily leave no active image.
         images.update(actual_images.intersection(names[k] for k in ('active', 'old', 'candidate')))
         metadata.add(names['manifest'])
-        if row['phase'] in ('published', 'rolling_back', 'rolled_back') or view.get('retained'):
-            metadata.add(names['old_manifest'])
-        if view.get('temporary'):
-            metadata.add(names['new_manifest'])
+        if abort_vault is not None:
+            if row['phase'] == 'verified' and (view.get('retained') or view.get('temporary')):
+                raise ValueError('Unexpected publication for untouched owner')
+            for key, present in (('old_manifest', view.get('retained')), ('new_manifest', view.get('temporary'))):
+                if present and names[key] not in abort_vault:
+                    metadata.add(names[key])
+        else:
+            if row['phase'] in ('published', 'rolling_back', 'rolled_back') or view.get('retained'):
+                metadata.add(names['old_manifest'])
+            if view.get('temporary') and not reverse:
+                metadata.add(names['new_manifest'])
         if view.get('restore_temporary'):
             metadata.add(names['restore_manifest'])
         owners.add(row['owner'])

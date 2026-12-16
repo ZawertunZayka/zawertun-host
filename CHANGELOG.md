@@ -1,3 +1,8 @@
+## 2026-12-16 — School resource limits and recovery
+
+- Bound scheduler admission time and release rejected pre-start activity slots.
+- Check every account binding in the optional mixed shared-storage workload.
+- Allow a fenced return to original images after interrupted publication before SQL apply.
 ## 2026-12-16 — Backup verification, quotas and load tests
 
 - Check every restic snapshot against the source inventory before retention.

@@ -986,3 +986,52 @@ i rejestruje zmianę. Nie zwiększa limitów indywidualnych ani nie usuwa
 nadmiarowych projektów. Przywrócenie większego maksimum nie podnosi
 automatycznie indywidualnych limitów. Migracja istniejącego obrazu
 wymaga odrębnej procedury offline.
+
+### Anulowanie przed SQL apply
+
+Użyj tylko po zatwierdzeniu planu i przed zatwierdzeniem zmian w PostgreSQL.
+Jeśli SQL apply zakończył się lub wynik jest nieznany, najpierw ustal stan
+w bazie. Odmowa verify-source oznacza konieczność dalszej diagnostyki.
+Nigdy nie usuwaj dowodów, aby przejść kontrolę. Jeśli istnieje przerwany
+zapis publikacji, najpierw użyj recover-journal-publish zgodnie z opisem
+powyżej. Nie uruchamiaj usług dla użytkowników ani innych operacji SQL.
+
+W fazie z wyłącznie izolowanym PostgreSQL wykonaj jako operator SQL
+w katalogu backendu polecenie z zatwierdzonym planem.
+
+```bash
+node --import tsx src/quotaMaintenance.ts verify-source "$plan_sha" < "$plan" > "$source_proof"
+```
+
+Odbierz wynik bezpośrednio od zaufanego operatora. Zapisz 64 bajty wyniku
+w prywatnym katalogu dowodów jako sql-source.sha256, obok plan.json.
+Oba pliki muszą należeć do root, mieć tryb 0600 i być utrwalone przez fsync.
+Wyłącz PostgreSQL. Utrzymaj blokadę zapisu do zakończenia procedury.
+Po utracie wyłączności powtórz kontrolę SQL. Wykorzystaj tablicę
+image_args z pierwotnego etapu publikacji.
+
+```bash
+abort_args=("${image_args[@]}" --plan-sha256 "$plan_sha")
+sudo python3 -B scripts/quota_abort.py check "${abort_args[@]}"
+sudo python3 -B scripts/quota_abort.py restore "${abort_args[@]}"
+sudo python3 -B scripts/quota_abort.py check "${abort_args[@]}"
+```
+
+Pierwsze restore blokuje ponowną publikację. Po przerwaniu restore
+powtórz je. Jeśli pozostał kompletny plik .account-quota.next z anulowania,
+użyj recover-journal zamiast restore, a potem ponów restore.
+Niepełny plik wymaga ręcznej analizy.
+
+Po wyniku remaining=0 i potwierdzeniu aktualności kontroli SQL można
+zakończyć anulowanie. Polecenie zachowuje kandydatów w katalogu
+.quota-retained-UUID i przenosi dziennik do .quota-closed-UUID-abort.
+
+```bash
+sudo python3 -B scripts/quota_abort.py close "${abort_args[@]}"
+```
+
+Po przerwaniu przenoszenia plików przy nadal obecnym dzienniku powtórz
+close. Jeśli dziennik został już przeniesiony, sprawdź stan końcowy.
+Usługi pozostają zatrzymane. Uruchom sam broker i sprawdź pierwotny
+limit, montowania, właścicieli i powiązania projektów przed włączeniem
+pozostałych usług. Nie używaj tego trybu po zmianie aktywnej konfiguracji.
