@@ -9,7 +9,7 @@ import uuid
 from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'scripts'))
-from account_quota_journal import PENDING
+from account_quota_journal import PENDING, TEMPORARY
 import account_quota_publication as publication
 from quota_config_plan import plan_with_verified_budget
 from quota_images import run
@@ -112,6 +112,85 @@ class ImageBatchTest(ActivationFixture, unittest.TestCase):
         self.assertEqual(run('publish', *self.args)['moved'], 2)
         self.assertEqual(run('publish', *self.args)['moved'], 0)
         self.assertTrue(self.marker.exists())
+
+    def interrupt_journal(self, action):
+        replace = os.replace
+
+        def stop(src, dst, **kwargs):
+            if src == TEMPORARY and dst == PENDING:
+                raise InterruptedError('journal rename')
+            return replace(src, dst, **kwargs)
+
+        with patch.object(os, 'replace', side_effect=stop), self.assertRaisesRegex(InterruptedError, 'journal rename'):
+            run(action, *self.args)
+        return self.base / TEMPORARY
+
+    def test_recover_exact_staged_journal_at_each_forward_boundary(self):
+        self.prepare(2)
+        for expected in (['publishing', 'verified'], ['published', 'verified'],
+                         ['published', 'publishing'], ['published', 'published']):
+            staged = self.interrupt_journal('publish')
+            pending = self.marker.read_bytes()
+            raw = staged.read_bytes()
+            for action in ('publish', 'check-publish', 'recover-journal-rollback'):
+                with self.assertRaises(ValueError):
+                    run(action, *self.args)
+            self.assertEqual(self.marker.read_bytes(), pending)
+            self.assertEqual(run('recover-journal-publish', *self.args),
+                             dict(journal_recovered=True, moved=0, fenced=True))
+            self.assertEqual(self.marker.read_bytes(), raw)
+            self.assertEqual([r['phase'] for r in json.loads(raw)['records']], expected)
+            self.assertFalse(staged.exists())
+        self.assertEqual(run('publish', *self.args)['moved'], 0)
+
+    def test_partial_or_stale_stage_and_image_drift_are_never_committed(self):
+        rows = self.prepare(2)
+        staged = self.interrupt_journal('publish')
+        pending = self.marker.read_bytes()
+        raw = staged.read_bytes()
+        doc = json.loads(raw)
+        doc['records'][0]['phase'] = 'verified'
+        doc['records'][1]['phase'] = 'publishing'
+        wrong_owner = json.dumps(doc, separators=(',', ':'), sort_keys=True).encode()
+        for bad in (raw[:-1], raw + b' ', pending, wrong_owner, raw.replace(b'publishing', b'published')):
+            staged.write_bytes(bad)
+            with self.assertRaises(ValueError):
+                run('recover-journal-publish', *self.args)
+            self.assertEqual(self.marker.read_bytes(), pending)
+            self.assertEqual(staged.read_bytes(), bad)
+        staged.write_bytes(raw)
+        last = self.image.parent / ('.quota-' + rows[-1]['transaction'] + '.img')
+        last.write_bytes(b'X' * 512)
+        with self.assertRaises(ValueError):
+            run('recover-journal-publish', *self.args)
+        self.assertEqual(self.marker.read_bytes(), pending)
+        self.assertEqual(staged.read_bytes(), raw)
+
+    def test_recover_reverse_requires_original_sql_proof_on_every_attempt(self):
+        self.prepare(1)
+        run('publish', *self.args)
+        self.activate()
+        self.activate(rollback=True)
+        db = encoded(self.db)
+        self.save('db-summary.json', db)
+        self.save('root-inventory.json', encoded(self.root))
+        token = '\n'.join(['quota-verified-v1', self.batch, 'rollback', self.config.old_env_sha256,
+                           hashlib.sha256(db).hexdigest()])
+        proof = hashlib.sha256(token.encode()).hexdigest().encode()
+        self.save('sql-rollback.sha256', proof)
+        for phase in ('rolling_back', 'rolled_back'):
+            staged = self.interrupt_journal('rollback')
+            pending = self.marker.read_bytes()
+            self.save('sql-rollback.sha256', b'0' * 64)
+            with self.assertRaises(ValueError):
+                run('recover-journal-rollback', *self.args)
+            self.assertEqual(self.marker.read_bytes(), pending)
+            self.assertTrue(staged.exists())
+            self.save('sql-rollback.sha256', proof)
+            self.assertTrue(run('recover-journal-rollback', *self.args)['fenced'])
+            self.assertEqual(json.loads(self.marker.read_bytes())['records'][0]['phase'], phase)
+        self.assertEqual(run('rollback', *self.args)['moved'], 0)
+        self.assertEqual(self.image.read_bytes(), b'o' * 1200)
 
     def test_reverse_requires_matching_sql_and_receipts(self):
         self.prepare(1)

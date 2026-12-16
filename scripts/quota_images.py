@@ -8,7 +8,7 @@ from pathlib import Path
 import stat
 import subprocess
 
-from account_quota_journal import identity
+from account_quota_journal import PENDING, TEMPORARY, identity
 from account_quota_publication import Publication
 import quota_config_activation as activation
 from quota_config_plan import _POLICY
@@ -19,6 +19,8 @@ from quota_inputs import _build
 
 FORWARD = ('verified', 'publishing', 'published')
 REVERSE = ('published', 'rolling_back', 'rolled_back')
+ACTIONS = ('check-publish', 'publish', 'check-rollback', 'rollback',
+           'recover-journal-publish', 'recover-journal-rollback')
 
 
 def _verify_journal(batch, records, approved):
@@ -28,6 +30,42 @@ def _verify_journal(batch, records, approved):
     raw = json.dumps(doc, separators=(',', ':'), sort_keys=True).encode('ascii')
     if hashlib.sha256(raw).hexdigest() != approved:
         raise ValueError('Reviewed batch changed')
+
+
+def _preview_transition(store, reverse):
+    """Only accept the exact next durable journal step of the sequential driver."""
+    store._held()
+    before = _read(store.fd, PENDING, store.LIMIT)
+    staged = _read(store.fd, TEMPORARY, store.LIMIT)
+    document = store._check(load(before, store.LIMIT))
+    if before != json.dumps(document, separators=(',', ':'), sort_keys=True).encode('ascii'):
+        raise ValueError('Noncanonical pending journal')
+    phases = REVERSE if reverse else FORWARD
+    rows = document['records']
+    order = rows[::-1] if reverse else rows
+    index = next((i for i, row in enumerate(order) if row['phase'] != phases[2]), len(rows))
+    if (index == len(rows) or order[index]['phase'] not in phases[:2]
+            or any(row['phase'] != phases[0] for row in order[index+1:])
+            or any(row['aborted'] for row in rows)):
+        raise ValueError('Invalid interrupted batch order')
+    order[index]['phase'] = phases[phases.index(order[index]['phase']) + 1]
+    store._check(document)
+    if staged != json.dumps(document, separators=(',', ':'), sort_keys=True).encode('ascii'):
+        raise ValueError('Incomplete or unrelated journal transition')
+    return rows, (before, staged)
+
+
+def _commit_transition(store, reverse, expected):
+    # Re-read after checking the whole detached inventory and both policy files.
+    store._held()
+    activation._seal(store.fd, TEMPORARY)
+    if _preview_transition(store, reverse)[1] != expected:
+        raise ValueError('Journal changed during recovery')
+    os.replace(TEMPORARY, PENDING, src_dir_fd=store.fd, dst_dir_fd=store.fd)
+    os.fsync(store.fd)
+    if _read(store.fd, PENDING, store.LIMIT) != expected[1]:
+        raise ValueError('Journal replacement failed')
+    return dict(journal_recovered=True, moved=0, fenced=True)
 
 
 def _operations(pub, batch, approved, reverse, check_only):
@@ -62,7 +100,7 @@ def _operations(pub, batch, approved, reverse, check_only):
 
 def run(action, batch, evidence, snapshot_sha256, journal_sha256, inputs_sha256):
     identity(batch)
-    if os.geteuid() != 0 or action not in ('check-publish', 'publish', 'check-rollback', 'rollback'):
+    if os.geteuid() != 0 or action not in ACTIONS:
         raise ValueError('Invalid image operation')
     reverse = action.endswith('rollback')
     base = activation.ENV_PATH.parent / 'data'
@@ -81,7 +119,11 @@ def run(action, batch, evidence, snapshot_sha256, journal_sha256, inputs_sha256)
         absent = load(_read(fd, 'absence.json', MAX_BYTES))
         with Publication(base, batch=(batch, owner)) as pub:
             parent = pub.journal.fd
-            records = pub.journal.read_batch()
+            transition = None
+            if action.startswith('recover-journal-'):
+                records, transition = _preview_transition(pub.journal, reverse)
+            else:
+                records = pub.journal.read_batch()
             _verify_journal(batch, records, journal_sha256)
             _check_boot_paths(base)
             for path, expected in ((activation.ENV_PATH, config.old_env), (activation.POLICY_PATH, config.old_policy)):
@@ -106,7 +148,8 @@ def run(action, batch, evidence, snapshot_sha256, journal_sha256, inputs_sha256)
                 raise ValueError('Configuration phase already started')
             phases = REVERSE if reverse else FORWARD
             unchanged = {}
-            actual = _build(pub, config, batch, doc['database'], absent, phases, unchanged=unchanged)
+            actual = _build(pub, config, batch, doc['database'], absent, phases, unchanged=unchanged,
+                            preview=records if transition else None)
             activation.check_unchanged(fd, batch, snapshot_sha256, unchanged)
             if reverse:
                 published = [dict(row, phase='published') for row in records]
@@ -115,6 +158,8 @@ def run(action, batch, evidence, snapshot_sha256, journal_sha256, inputs_sha256)
                     raise ValueError('SQL and configuration receipts disagree')
             if actual != inputs:
                 raise ValueError('Storage no longer matches approved inputs')
+            if transition:
+                return _commit_transition(pub.journal, reverse, transition)
             return _operations(pub, batch, journal_sha256, reverse, action.startswith('check-'))
     finally:
         os.close(fd)
@@ -122,7 +167,7 @@ def run(action, batch, evidence, snapshot_sha256, journal_sha256, inputs_sha256)
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument('action', choices=('check-publish', 'publish', 'check-rollback', 'rollback'))
+    parser.add_argument('action', choices=ACTIONS)
     parser.add_argument('batch')
     parser.add_argument('evidence', type=Path)
     for name in ('snapshot', 'journal', 'inputs'):

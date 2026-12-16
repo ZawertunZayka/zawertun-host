@@ -158,6 +158,32 @@ quota_images.activation.POLICY_PATH=home/'policy'
 quota_images.run('publish',os.environ['LAB_BATCH'],home/'private',os.environ['LAB_SNAPSHOT'],
                  os.environ['LAB_VERIFIED'],os.environ['LAB_INPUTS'])
 '''
+    def journal_crash(action):
+        child = """import os,sys,signal
+from account_quota_journal import PENDING,TEMPORARY
+real=os.replace
+def interrupt(src,dst,**kwargs):
+ if src==TEMPORARY and dst==PENDING:
+  os.kill(os.getpid(),signal.SIGKILL)
+ return real(src,dst,**kwargs)
+os.replace=interrupt
+"""
+        operation = batch_call.replace("run('publish'", f"run('{action}'")
+        result = subprocess.run([sys.executable, '-c', child + operation, str(base)],
+                                env=environment, capture_output=True, timeout=120)
+        if result.returncode != -9:
+            raise RuntimeError('Expected SIGKILL before the durable journal rename')
+        staged = base / '.account-quota.next'
+        pending = base / '.account-migration.pending'
+        expected = staged.read_bytes()
+        assert pending.read_bytes() != expected
+        recover = batch_call.replace("run('publish'", f"run('recover-journal-{action}'")
+        subprocess.run([sys.executable, '-c', 'import os,sys\n' + recover, str(base)],
+                       env=environment, capture_output=True, check=True, timeout=120)
+        assert not staged.exists() and pending.read_bytes() == expected
+        print(f'journal_{action}_sigkill_resume=true still_fenced=true')
+
+    journal_crash('publish')
     rename_child = '''import os,sys
 import account_quota_publication as publication
 real=publication.rename_noreplace
@@ -219,6 +245,7 @@ publication.os.replace=abrupt
         output.write(proof.encode())
         output.flush()
         os.fsync(output.fileno())
+    journal_crash('rollback')
     reverse_child = rename_child.replace("run('publish'", "run('rollback'")
     for expected in ('candidate_retained', 'source_active'):
         result = subprocess.run([sys.executable, '-c', reverse_child, str(base)], env=environment,

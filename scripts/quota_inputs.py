@@ -27,13 +27,13 @@ def _rollback(batch, transaction):
     return str(uuid.uuid5(uuid.UUID(batch), 'quota-rollback-v1/' + transaction))
 
 
-def _build(pub, config, batch, database, absent, phase, *, unchanged):
+def _build(pub, config, batch, database, absent, phase, *, unchanged, preview=None):
     source = int(_POLICY.parse_policy(config.old_policy.decode())['USER_STORAGE_MB'])
     plans, existing = [], []
     images, metadata, owners, projects = set(), {'.writer.lock'}, set(), set()
     phases = (phase,) if isinstance(phase, str) else phase
     actual_images, actual_meta = set(os.listdir(pub.images)), set(os.listdir(pub.meta))
-    for row in pub.journal.read_batch():
+    for row in (pub.journal.read_batch() if preview is None else preview):
         if row['phase'] not in phases or row['source_mib'] != source or row['target_mib'] != 512:
             raise ValueError('Batch phase or quota mismatch')
         reverse = row['phase'] in ('rolling_back', 'rolled_back')

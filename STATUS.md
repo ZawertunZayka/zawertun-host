@@ -1,3 +1,18 @@
+## 2026-12-16 — Same-disk restore and interrupted quota journals
+
+An encrypted local restic 0.18.1 repository was initialized on the Ubuntu
+server. The December 16 snapshot passed streaming read-back, restic check
+with data, restoration into a private directory, full snapshot verification
+and manifest comparison. Four isolated server-side tests passed. The existing
+daily timer is enabled with the new backup scripts and protected settings.
+The next automatic cycle has not yet been observed. The copy shares a
+physical disk with production. No database or project was replaced.
+
+245 local Python tests passed. An explicit recovery command accepts only
+a complete matching journal rename for the next image operation. Truncated
+staging files still block progress. Early cancellation before SQL commit is
+not implemented. The hosted lab now interrupts both directions via SIGKILL.
+
 ## 2026-12-16 — Recovery and capacity evidence
 
 [3b44bf8 passed all 20 jobs](https://github.com/ZawertunZayka/zawertun-host/actions/runs/49794928619).

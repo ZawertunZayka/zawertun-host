@@ -954,3 +954,24 @@ wycofanie i przeniesienie do archiwum sprawdzają zgodność z tym zapisem.
 Zmiana bajtów przy tej samej wielkości obrazu przerywa operację. Nie
 odtwarzaj brakującego potwierdzenia z aktualnych obrazów. Dla wcześniejszej
 partii użyj wersji narzędzi, która ją rozpoczęła, i utrzymaj blokadę zapisu.
+
+### Przerwanie zapisu dziennika obrazów
+
+Jeżeli proces zginął tuż przed zamianą pliku dziennika, pozostają
+`.account-migration.pending` i `.account-quota.next`. Nie usuwaj żadnego
+pliku. Zwykła publikacja i start usług nadal są zablokowane. Utrzymaj
+tryb offline i użyj pierwotnych argumentów image_args z powyższej procedury.
+Wybierz wyłącznie kierunek przerwanej operacji.
+
+```bash
+sudo python3 -B scripts/quota_images.py recover-journal-publish "${image_args[@]}"
+```
+
+Dla przerwanego wycofania po zweryfikowaniu SQL i konfiguracji użyj
+`recover-journal-rollback` zamiast `recover-journal-publish`.
+Polecenie kończy tylko pojedynczą zamianę dziennika. Sprawdza dokładne
+bajty następnego kroku, zatwierdzone sumy i odłączone obrazy. Nie zmienia
+obrazów, bazy ani usług. Ponów check-publish i publish lub check-rollback
+i rollback. Jeżeli plik tymczasowy jest niepełny, brakuje dowodu lub nie
+masz pewności co do kierunku, zachowaj oba pliki i blokadę startu.
+Ta procedura nie obsługuje anulowania partii przed transakcją SQL.
