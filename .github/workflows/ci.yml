@@ -243,3 +243,7 @@ jobs:
             export SMTP_HOST=smtp.example.test SMTP_FROM=host@example.test
           fi
           node --env-file=../../.env --import tsx --test "test/$FIXTURE.postgres.ts"
+          if [ "$FIXTURE" = projectCapacity ]; then
+            STORAGE_MODE=account MAX_PROJECTS=5 USER_STORAGE_MB=512 PROJECT_STORAGE_MB=512 \
+              node --env-file=../../.env --import tsx --test test/hostingCapacity.postgres.mjs
+          fi

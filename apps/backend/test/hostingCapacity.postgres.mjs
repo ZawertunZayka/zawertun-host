@@ -1,0 +1,64 @@
+// Run only against an empty, disposable database. The harness discards the
+// whole cluster. No cleanup SQL is allowed against an existing installation.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID,randomBytes,createHash} from 'node:crypto';
+import {seedUsers,workload} from '../../../tests/site-load-wave.mjs';
+import {CURRENT_TERMS_VERSION} from '../src/terms.ts';
+import {config} from '../src/config.ts';
+import {migrate,sql} from '../src/db.ts';
+import {readProjectCapacity,reserveProject} from '../src/projectCapacity.ts';
+
+test('admit 300 school fixtures and reserve 200 static + 100 PHP slots in PostgreSQL',async t=>{
+ assert.equal(process.env.ZAWERTUN_DISPOSABLE_TEST_DB,'true');
+ assert.ok(config.PG_HOST==='127.0.0.1'||config.PG_HOST.startsWith('/tmp/zh-'));
+ assert.equal(process.env.STORAGE_MODE,'account');
+ assert.equal(config.MAX_USERS,300);
+ assert.equal(config.MAX_PROJECTS,5);
+ assert.equal(config.USER_STORAGE_MB,512);
+ const limits={total:config.MAX_TOTAL_PROJECTS,static:config.MAX_STATIC_PROJECTS,php:config.MAX_PHP_PROJECTS};
+ assert.deepEqual(limits,{total:300,static:200,php:100});
+ try{
+  const [inventory]=await sql`select count(*)::int as n from pg_class where relnamespace='public'::regnamespace`;
+  assert.equal(inventory.n,0,'requires an empty public schema');
+  await migrate();
+  const accounts=workload('mixed').projects.map(({runtime},i)=>({
+   id:randomUUID(),runtime,username:'load_'+i,email:'load_'+i+'@example.test',token:randomBytes(32).toString('hex')
+  }));
+  const seed=rows=>sql.begin(tx=>seedUsers(tx,config,rows,CURRENT_TERMS_VERSION,createHash));
+  const start=performance.now();
+  assert.deepEqual(await Promise.all([seed(accounts.slice(0,150)),seed(accounts.slice(150))]),[true,true]);
+  assert.equal(await seed([{...accounts[0],id:randomUUID(),username:'overflow',email:'overflow@example.test'}]),false);
+  const [users]=await sql`select count(distinct u.id)::int as n,count(s.id)::int as sessions
+    from users u join sessions s on s.user_id=u.id where u.max_projects=5`;
+  assert.equal(users.n,300);
+  assert.equal(users.sessions,300);
+  const seeded=performance.now();
+  const reserve=(a,runtime=a.runtime)=>reserveProject(sql,{
+   ownerId:a.id,name:'Fixture',slug:'test-'+randomUUID(),runtime,
+   executionMode:runtime==='static'?'static':'docker',memoryMb:128,userStorageMb:512,projectStorageMb:512
+  },limits);
+  const projects=await Promise.all(accounts.map(a=>reserve(a)));
+  const reserved=performance.now();
+  assert.equal(new Set(projects.map(p=>p.user_id)).size,300);
+  assert.ok(projects.every((p,i)=>p.user_id===accounts[i].id&&p.status==='creating'&&p.storage_mb===512));
+  const full=await readProjectCapacity(sql,limits);
+  for(const [name,n] of Object.entries(limits)){
+   assert.equal(full[name].used,n);
+   assert.equal(full[name].available,0);
+  }
+  await sql`update projects set status='stopped' where runtime='php'`;
+  assert.deepEqual(await readProjectCapacity(sql,limits),full);
+  await Promise.all(accounts.slice(0,30).map((a,i)=>assert.rejects(
+   reserve(a,i%2?'static':'php'),{code:'PROJECT_TYPE_CAPACITY_REACHED'})));
+  // Return one test-only reservation of each type, then race for both slots.
+  const removed=await sql`delete from projects where id in (${projects[0].id},${projects[299].id}) returning id`;
+  assert.equal(removed.length,2);
+  const race=await Promise.allSettled(accounts.slice(1,51).map((a,i)=>reserve(a,i%2?'static':'php')));
+  assert.equal(race.filter(r=>r.status==='fulfilled').length,2);
+  assert.equal(race.filter(r=>r.status==='rejected'&&r.reason.code==='PROJECT_TYPE_CAPACITY_REACHED').length,48);
+  assert.deepEqual(await readProjectCapacity(sql,limits),full);
+  t.diagnostic(JSON.stringify({users:users.n,static:full.static.used,php:full.php.used,
+    seedMs:Math.round(seeded-start),reserveMs:Math.round(reserved-seeded),raceRejected:48}));
+ }finally{await sql.end();}
+});

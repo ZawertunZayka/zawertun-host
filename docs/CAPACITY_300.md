@@ -105,3 +105,20 @@ oba procenty przyjmują null. Pole `oomKills` podaje przyrost w danej fazie.
 Wzrost względem początku próby przerywa kolejne fale. Porównując diskstats
 wybierz urządzenie z danymi i nie doliczaj ponownie jego partycji.
 Test parsera i generatora: `node --test tests/site-load-wave.test.mjs`.
+
+### PostgreSQL — 300 kont i 300 rezerwacji
+
+W zadaniu CI postgres-integration (projectCapacity) test
+`apps/backend/test/hostingCapacity.postgres.mjs` uruchamia migracje na
+pustym schemacie public w jednorazowej bazie PostgreSQL. Tworzy 300 kont
+i sesji testowych, odrzuca konto 301 i rezerwuje 200 miejsc statycznych
+oraz 100 PHP przez funkcję reserveProject. Sprawdza zajętość po zatrzymaniu
+PHP i po wyścigu 50 żądań o dwa zwolnione miejsca. Po teście usuń razem
+zestaw testowy i jego jednorazowy klaster. Nie używaj bazy użytkowników.
+
+16 grudnia 2026, i5-12450H, tmpfs, PostgreSQL 17.12 bez TCP,
+limity cgroups 3 CPU / 1 GiB na PostgreSQL i 1 CPU / 1 GiB na Node:
+130 ms na utworzenie i kontrolę kont oraz 341 ms na 300 rezerwacji.
+Po restarcie klastra odczytano 300 kont, 300 sesji oraz 200 + 100 projektów.
+To pomiar transakcji przydziału miejsc. Nie uruchamia kontenerów, nie
+tworzy obrazów dyskowych i nie mierzy ruchu HTTP ani logowania Entra.

@@ -1,3 +1,12 @@
+## 2026-12-16 — School-scale PostgreSQL admission
+
+The isolated PostgreSQL 17.12 test used the backend migrations, 300 synthetic
+account/session rows and 300 concurrent project reservations. Admission
+rejected account 301 and 48 of 50 competing attempts for the last two slots.
+After a clean database restart, counts remained 300 users, 300 sessions,
+200 static projects and 100 PHP projects. See docs/CAPACITY_300.md for
+conditions. No claim about live websites or HDD throughput follows from this.
+
 ## 2026-12-16 — Same-disk restore and interrupted quota journals
 
 An encrypted local restic 0.18.1 repository was initialized on the Ubuntu
