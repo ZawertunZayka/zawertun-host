@@ -7,6 +7,28 @@ które już przyjęto, pozostaje blokada do uzgodnienia stanu.
 Próby z zatrzymanym zegarem Tokio obejmują 20 odmów przy limicie 16
 aktywności, kolejny udany start oraz niepewny wynik po rozpoczęciu pracy.
 Zmiany dotyczą eksperymentalnego menedżera.
+
+Odrzucone wpisy nie mają aktywnego zadania. Gdy klient nie potwierdzi
+odbioru odmowy, kolejna rezerwacja usuwa takie wpisy po 90 sekundach.
+Aktywne operacje oraz nieznane wyniki nadal wymagają potwierdzenia.
+
+### Próba 300 oczekujących w planistyce PHP
+
+W katalogu rust uruchom
+`cargo test --locked -p zawertun-scheduler --test school_burst`.
+Dla 100 projektów po trzech klientów test zatrzymuje dwóch pracowników
+i zapełnia 30 miejsc kolejki. Pierwsza fala przyjmuje 32 projekty
+(96 oczekujących) oraz odrzuca 204 zgłoszenia. Tylko sterownik testu
+ponawia odrzucone żądania. Kolejne fale przyjmują 32, 32 i 4 projekty.
+Każdy projekt wykonuje dokładnie jedno zadanie. Po każdej fali liczba
+oczekujących i długość kolejki wracają do zera.
+
+Przed dodaniem testu do CI wykonano 50 powtórzeń w osobnych procesach
+na i5-12450H pod Arch Linux, w zakresie systemd z CPUQuota=400%,
+taskset 0-3, MemoryMax=13G i MemorySwapMax=0. Wszystkie przeszły bez OOM.
+To kontrolowana próba logiki planisty z wirtualnym czasem Tokio.
+Nie mierzy obsługi HTTP, wydajności dysku ani uruchamiania PHP w Dockerze.
+
 ## 16 grudnia 2026 — Rozliczanie rezerwacji
 
 Po awarii porównujemy sumę limitów w rejestrze z oczekiwanym budżetem

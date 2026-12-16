@@ -10,6 +10,15 @@ interrupted file operations with small stand-ins, the Rust scheduler and
 the backend Unix socket integration. The mixed workload now accepts
 explicit shared storage on a disposable VM. Its 300 sites have not been
 load-tested here. The Rust manager remains experimental.
+
+The first shared-pool test change failed the split PostgreSQL seed in CI.
+99430b4 corrected the cohort check. Local PostgreSQL then admitted both
+150-account batches and rejected account 301. The scheduler burst test
+passed 50 process runs with 300 callers for 100 projects under bounded
+CPU and memory. It deliberately tests rejection and retry, not HTTP throughput.
+The server has a private, checksum-verified migration kit for 99430b4 and
+a matching read-only preflight. There has been no live disk cutover.
+
 ## 2026-12-16 — Two sites per school account
 
 The school installer selects two sites sharing one 512 MiB account pool.
