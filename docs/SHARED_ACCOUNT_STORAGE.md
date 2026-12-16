@@ -1152,3 +1152,51 @@ Jeżeli nie ma działającego procesu i klaster zamknięto poprawnie, ponów
 ten sam krok z tymi samymi skrótami. Nie zaczynaj nowej partii.
 Próba na danych syntetycznych nie obejmuje restartu całego hosta ani
 rzeczywistej zmiany puli użytkownika.
+
+### Blokowanie lokalnej jednostki brokera na Ubuntu
+
+Na tej instalacji jednostka statyczna jest zwykłym plikiem
+`/etc/systemd/system/zawertun-storage.service`. Nie zastępuj jej przez
+`systemctl mask --force`. Przed oknem serwisowym odczytaj skrót pliku,
+porównaj go z zatwierdzonym plikiem i zapisz poza katalogiem roboczym.
+
+```bash
+sudo python3 -B scripts/quota_unit.py inspect
+```
+
+W uzgodnionym oknie najpierw zatrzymaj ruch, zapis i zadania zgodnie
+z procedurą migracji. Zapisz dotychczasowe stany jednostek. Zatrzymaj
+i trwale zamaskuj docker.service oraz docker.socket, zatrzymaj brokera.
+Sprawdź też zadania containerd, czytnik statyczny i montowania. Wartość
+`unit_sha` musi pochodzić z wcześniejszego przeglądu.
+
+```bash
+sudo python3 -B scripts/quota_unit.py mask --unit-sha256 "$unit_sha"
+```
+
+Skrypt wymaga nieaktywnych jednostek i braku oczekujących zadań.
+W jednym wywołaniu renameat2 wymienia plik z dowiązaniem do /dev/null.
+Oryginał zachowuje numer inode i pozostaje pod nazwą
+`.zawertun-storage.quota-unit` w tym samym katalogu. Po synchronizacji
+katalogu skrypt przeładowuje definicje systemd i sprawdza blokadę.
+Nie uruchamia i nie zatrzymuje usług. Nie wznawiaj zapisów po błędzie.
+
+Po zamknięciu dziennika i sprawdzeniu wersji brokera oraz konfiguracji,
+przed krokiem verify-boot, odtwórz jednostkę. Docker pozostaje zablokowany.
+
+```bash
+sudo python3 -B scripts/quota_unit.py restore --unit-sha256 "$unit_sha"
+```
+
+Przy przerwaniu operacji sprawdź stan przez inspect. W stanie prepared
+oryginalny plik jest na miejscu i pozostało pomocnicze dowiązanie.
+Ponów przerwaną komendę z pierwotnym skrótem, także po utracie odpowiedzi
+przy przeładowaniu systemd. Nie usuwaj ręcznie żadnego z obu wpisów.
+Przy niezgodności skrótu lub aktywnym dzienniku wyjaśnij stan offline.
+Uruchom sam broker i sprawdź verify-boot oraz verify-broker przed
+przywróceniem pierwotnego stanu Dockera.
+
+Test na osobnym drzewie systemd uruchom poleceniem
+`python3 -B -m unittest discover -s tests -p test_quota_unit.py`.
+Sprawdza on rozpoznanie maski przez systemctl --root i wznowienie po
+przerwaniu wymiany. Nie symuluje pełnego restartu hosta.

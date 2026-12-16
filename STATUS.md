@@ -1,3 +1,13 @@
+## 2026-12-16 — Ubuntu local unit recovery
+
+The persistent Docker fence also needs to cover a static broker unit
+installed directly in /etc/systemd/system. A reversible exchange now
+preserves the original inode and checks the approved digest. The local
+suite ran 262 tests with one skip. On Ubuntu 26.04, systemctl --root
+recognized the original, masked and restored states on a temporary
+copy of the installed unit. Live units stayed active. The real systemd
+reload and offline quota cutover still require scheduled downtime.
+
 ## 2026-12-16 — Ubuntu quota maintenance rehearsal
 
 The pinned PostgreSQL 17.12 Alpine binaries and bundled Node 22 client

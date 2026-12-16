@@ -1,3 +1,9 @@
+## 2026-12-16 — Local broker unit
+
+- Added an offline mask and restore tool for static Ubuntu broker units.
+  A mismatched digest, pending journal on restore or unmasked Docker
+  blocks the requested operation.
+
 ## 2026-12-16 — PostgreSQL maintenance
 
 - Bundle the quota SQL client without the application environment.
