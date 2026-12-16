@@ -1,6 +1,9 @@
 // Run only against an empty, disposable database. The harness discards the
 // whole cluster. No cleanup SQL is allowed against an existing installation.
 import test from 'node:test';
+import Fastify from 'fastify';
+import cookie from '@fastify/cookie';
+import {auth,owned} from '../src/auth.ts';
 import assert from 'node:assert/strict';
 import {randomUUID,randomBytes,createHash} from 'node:crypto';
 import {seedUsers,workload} from '../../../tests/site-load-wave.mjs';
@@ -49,6 +52,8 @@ test('admit 300 school fixtures and reserve 200 static + 100 PHP slots in Postgr
   }
   await sql`update projects set status='stopped' where runtime='php'`;
   assert.deepEqual(await readProjectCapacity(sql,limits),full);
+  await sql`update projects set status='stopped' where runtime='static'`;
+  await checkIsolation(accounts,projects);
   await Promise.all(accounts.slice(0,30).map((a,i)=>assert.rejects(
    reserve(a,i%2?'static':'php'),{code:'PROJECT_TYPE_CAPACITY_REACHED'})));
   // Return one test-only reservation of each type, then race for both slots.
@@ -62,3 +67,40 @@ test('admit 300 school fixtures and reserve 200 static + 100 PHP slots in Postgr
     seedMs:Math.round(seeded-start),reserveMs:Math.round(reserved-seeded),raceRejected:48}));
  }finally{await sql.end();}
 });
+
+// Use the actual Fastify session hook and project authorization helper. These
+// are in-process API checks, not network timings or a Microsoft sign-in flow.
+async function checkIsolation(accounts,projects){
+ const app=Fastify();
+ try{
+  await app.register(cookie);
+  await auth(app);
+  const request=(a,url,method='GET')=>app.inject({method,url,
+   headers:{origin:config.LOCAL_ORIGIN},cookies:{'__Host-zh':a.token}});
+  const sessionIds=await Promise.all(accounts.map(async(a,i)=>{
+   const me=await request(a,'/api/me');
+   assert.equal(me.statusCode,200);
+   assert.equal(me.headers['cache-control'],'no-store');
+   const user=me.json();
+   assert.equal(user.id,a.id);
+   assert.equal(user.email,a.email);
+   assert.ok(!Object.hasOwn(user,'password_hash'));
+   const list=await request(a,'/api/me/sessions');
+   assert.equal(list.statusCode,200);
+   const sessions=list.json();
+   assert.equal(sessions.length,1);
+   assert.equal(sessions[0].current,true);
+   const open=project=>owned({user,params:{id:project.id}},'files');
+   assert.equal((await open(projects[i])).user_id,a.id);
+   await assert.rejects(open(projects[(i+1)%accounts.length]),{statusCode:404});
+   return sessions[0].id;
+  }));
+  assert.equal(new Set(sessionIds).size,accounts.length);
+  await Promise.all(accounts.map(async(a,i)=>{
+   const other=sessionIds[(i+1)%accounts.length];
+   assert.equal((await request(a,'/api/me/sessions/'+other,'DELETE')).statusCode,404);
+  }));
+  const [remaining]=await sql`select count(*)::int as n from sessions`;
+  assert.equal(remaining.n,accounts.length);
+ }finally{await app.close();}
+}

@@ -122,3 +122,11 @@ limity cgroups 3 CPU / 1 GiB na PostgreSQL i 1 CPU / 1 GiB na Node:
 Po restarcie klastra odczytano 300 kont, 300 sesji oraz 200 + 100 projektów.
 To pomiar transakcji przydziału miejsc. Nie uruchamia kontenerów, nie
 tworzy obrazów dyskowych i nie mierzy ruchu HTTP ani logowania Entra.
+
+Powtórka z kontrolą izolacji używa Fastify inject z lokalnymi sesjami.
+Każdy z 300 użytkowników odczytał własny profil i jedną sesję. Sprawdzono
+uprawnienia do własnego projektu, odmowę dostępu do plików sąsiada
+oraz odmowę usunięcia cudzej sesji. Po sprawdzeniu nadal istniało
+300 sesji. Nie testowano połączeń z Microsoft ani rzeczywistych operacji
+na plikach. W tym przebiegu zapis i kontrola kont zajęły 95 ms,
+rezerwacje 409 ms, cały przypadek testowy 2299 ms.
