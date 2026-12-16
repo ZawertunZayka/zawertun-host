@@ -84,3 +84,20 @@ SQL
 stop
 echo 'MariaDB restore passed: two tenant schemas, trigger, function, UTF-8, binary, restart'
 TRIAL
+
+# Check the stream adapter used by --with-mariadb independently from the SQL
+# fixture above. SQL output must never be treated as a tenant schema.
+helper="$(dirname "$0")/../scripts/restore-mariadb-stream.sh"
+image_id=$(docker image inspect --format '{{.Id}}' "$image")
+restored=$(bash "$helper" "$image_id" <<'SQL'
+CREATE DATABASE p000000000001xschool;
+CREATE DATABASE p000000000002xschool;
+SELECT 'not-a-database';
+SQL
+)
+[[ "$restored" == $'p000000000001xschool\np000000000002xschool' ]]
+if printf '%s\n' 'INVALID SQL;' | bash "$helper" "$image_id"; then
+  echo 'Broken tenant SQL accepted by restore trial' >&2
+  exit 1
+fi
+echo 'Stream restore accepted the two schemas and rejected invalid SQL.'

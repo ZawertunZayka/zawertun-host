@@ -67,3 +67,21 @@ Repozytorium na tym samym dysku pozwala odtworzyć wcześniejsze pliki,
 ale nie zabezpiecza przed awarią nośnika. Chroniony katalog lokalny
 zawiera także konfigurację operatora. Zachowaj osobno klucz odzyskiwania.
 Retencja plików lokalnych nie usuwa migawek restic. Monitoruj wolne miejsce.
+
+### Próba obu baz bez dostępu do sieci
+
+Z katalogu zaufanej instalacji Compose uruchom
+`sudo bash scripts/restore-postgres-trial.sh --with-mariadb`.
+Skrypt wybiera ostatni katalog czasowy w backups/daily i weryfikuje manifest.
+Korzysta z lokalnych identyfikatorów obrazów działających usług.
+Przekazuje strumienie SQL do dwóch kolejnych kontenerów bez sieci
+i bez wolumenów produkcyjnych. Po restartach sprawdza projekty, ograniczenia
+PostgreSQL i identyczność listy baz użytkowników po obu stronach.
+Nie wypisuje nazw baz. Tymczasowe systemy plików mają 128 MiB dla PostgreSQL
+i 256 MiB dla MariaDB. Większe zrzuty wymagają osobnego środowiska.
+Próba nie potwierdza haseł, grantów ani kompletności wierszy w każdej tabeli.
+
+Aby sprawdzić konkretną migawkę odtworzoną z restic, uruchom skrypt
+z osobnego katalogu z jednym podkatalogiem backups/daily/<czas UTC>.
+Wskaż COMPOSE_FILE oraz COMPOSE_PROJECT_NAME z zaufanej instalacji.
+Nie uruchamiaj Compose z konfiguracji znalezionej w kopii.

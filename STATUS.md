@@ -1,3 +1,11 @@
+## 2026-12-16 — Restored tenant database inventory
+
+On Ubuntu, the encrypted snapshot restored into a separate directory passed
+the isolated PostgreSQL and MariaDB import and restart trial. PostgreSQL
+matched both project records and reported one tenant database and zero
+unvalidated constraints. The MariaDB inventory matched PostgreSQL. This
+checks names, not all table contents, tenant grants or full system recovery.
+
 ## 2026-12-16 — School-scale PostgreSQL admission
 
 The isolated PostgreSQL 17.12 test used the backend migrations, 300 synthetic
