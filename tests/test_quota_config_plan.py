@@ -31,6 +31,24 @@ class QuotaConfigPlanTest(unittest.TestCase):
         self.assertEqual(plan.new_env_sha256, hashlib.sha256(plan.new_env).hexdigest())
         self.assertEqual(planner._POLICY.parse_policy(plan.new_env.decode()), planner._POLICY.parse_policy(plan.new_policy.decode()))
 
+    def test_legacy_backend_cap_is_clamped_only_in_target_dotenv(self):
+        env, policy = self.inputs(ending=b'\r\n', platform=False)
+        original = env + b"export PROJECT_STORAGE_MB = '1200' # panel\r\n"
+        plan = planner.plan_with_verified_budget(original, policy, source_mib=122880)
+        self.assertIn(b"export PROJECT_STORAGE_MB = '512' # panel\r\n", plan.new_env)
+        self.assertEqual(plan.old_env, original + b'PLATFORM_STORAGE_MB=122880\r\n')
+        self.assertNotIn(b'PROJECT_STORAGE_MB', plan.new_policy)
+        self.assertEqual(plan, planner.plan_quota_config(plan.old_env, plan.old_policy))
+        for value in (b'64', b'400', b'512'):
+            line = b'PROJECT_STORAGE_MB=' + value
+            self.assertIn(line + b'\r\n', planner.plan_quota_config(env + line, policy).new_env)
+
+    def test_ambiguous_legacy_backend_cap_is_refused(self):
+        env, policy = self.inputs()
+        for value in (b'', b'100 500', b'4097', b'0', b'${USER_STORAGE_MB}', b'100\nPROJECT_STORAGE_MB=200'):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                planner.plan_quota_config(env + b'PROJECT_STORAGE_MB=' + value, policy)
+
     def test_crlf_and_no_ending_newline(self):
         env, root = self.inputs(ending=b'\r\n')
         env = env[:-2]

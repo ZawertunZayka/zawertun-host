@@ -1,3 +1,8 @@
+## 2026-12-16 — Shared storage display
+
+- Clamp an explicit legacy project cap above the new account quota when
+  creating a target environment. Preserve the source for rollback.
+
 ## 2026-12-16 — Local broker unit
 
 - Added an offline mask and restore tool for static Ubuntu broker units.

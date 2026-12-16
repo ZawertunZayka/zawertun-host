@@ -190,6 +190,15 @@ Migracja istniejących kont wymaga kopii, sprawdzenia zajętości i odtworzenia
 na nowej pojemności w kontrolowanym trybie offline z weryfikacją i rollback.
 W trybie account efektywnym limitem jest USER_STORAGE_MB. Dawny wpis
 PROJECT_STORAGE_MB pozostaje ustawieniem dla trybu project.
+Starsze wersje API w trybie account przekazują tę wartość bezpośrednio
+do panelu. Nowy plan migracji ogranicza istniejący wpis w docelowym
+pliku .env do 512 MiB. Zachowuje niższy limit i nie dodaje pola do
+polityki brokera. Wycofanie odtwarza źródłową wartość. Nie zmieniaj wersji
+narzędzi w trakcie rozpoczętej migracji ze sporządzonym snapshotem.
+Po przełączeniu odtwórz kontener backend z nową konfiguracją przez
+Compose. Sam restart zachowuje stare zmienne. Przed przywróceniem
+ruchu sprawdź wartości MAX_PROJECTS, USER_STORAGE_MB, PROJECT_STORAGE_MB
+w nowym procesie i potwierdź zgodność z quota-status.
 Poniższe sekcje 1200 MiB opisują wcześniejszą politykę i jej odbiór.
 
 ## Root disk budget — 2026-12-12

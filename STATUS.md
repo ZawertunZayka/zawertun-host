@@ -1,3 +1,14 @@
+## 2026-12-16 — Legacy API quota consistency
+
+The installed API reads the project and account limits independently.
+The migration planner now clamps the old project entry to the shared
+limit in the target environment. A separate process loaded the installed
+configuration module with the planned target (2, 512, 512) and rollback
+(2, 1200, 1200) settings. The original baseline matched the running host.
+The updated SQL kit passed a fresh isolated PostgreSQL rehearsal.
+Local Python results were 263 passed and one skipped. Production still
+uses the original 1200 MiB shared pool. No service restart was performed.
+
 ## 2026-12-16 — Ubuntu local unit recovery
 
 The persistent Docker fence also needs to cover a static broker unit

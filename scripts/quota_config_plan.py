@@ -59,7 +59,7 @@ def _scan(raw, *, policy_only=False):
         shlex.split(value, comments=True, posix=True)
         if policy_only and key not in _POLICY.KEYS:
             raise ValueError('Unknown broker setting would be lost')
-        if key in _POLICY.KEYS:
+        if key in _POLICY.KEYS or key == 'PROJECT_STORAGE_MB':
             if key in entries:
                 raise ValueError('Duplicate quota configuration setting')
             entries[key] = index
@@ -108,6 +108,16 @@ def plan_quota_config(old_env, old_root_policy):
         for key, value in TARGETS.items():
             if key in env_keys:
                 lines[env_keys[key]] = _replace(lines[env_keys[key]], value)
+        # Older account-mode APIs expose the project setting directly. Never
+        # advertise more space than the pool or raise a stricter local limit.
+        if 'PROJECT_STORAGE_MB' in env_keys:
+            index = env_keys['PROJECT_STORAGE_MB']
+            values = shlex.split(lines[index].decode().split('=', 1)[1], comments=True, posix=True)
+            if (len(values) != 1 or not re.fullmatch('[1-9][0-9]{0,3}', values[0])
+                    or not 64 <= int(values[0]) <= 4096):
+                raise ValueError('Invalid legacy project storage setting')
+            if int(values[0]) > int(TARGETS['USER_STORAGE_MB']):
+                lines[index] = _replace(lines[index], TARGETS['USER_STORAGE_MB'])
         new_env = b''.join(lines)
         if not env_platform:
             ending = b'\r\n' if b'\r\n' in old_env else b'\n'
