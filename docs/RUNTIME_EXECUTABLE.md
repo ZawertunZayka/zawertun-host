@@ -93,8 +93,12 @@ POST /v1/projects/{project}/owners/{owner}/activity/{token}/complete
 Kinds are http, sftp, terminal and background (also applicable to authorized file
 writes/build work). Reserve rechecks the recovered target and fresh durable
 admission before allocating a server-generated UUID. It does not start Docker.
-Limits are 256 global entries, 32 per owner and 16 per project. Only unused Reserved entries
-expire after60seconds. Start accepts an existing token exactly once, detaches an
+Limits are 256 global entries, 32 per owner and 16 per project. Unused reservations
+expire after 60 seconds. A confirmed rejection holds no lease. The client
+normally acknowledges it immediately. If the acknowledgement is lost, the
+manager reclaims that record on demand 90 seconds after rejection. This
+exceeds the client's 65-second polling window and requires no periodic scan.
+Start accepts an existing token exactly once, detaches an
 owned bounded worker and performs guarded wake followed by lease acquisition.
 The caller must observe active before starting its actual operation.
 

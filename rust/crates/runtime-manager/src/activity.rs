@@ -43,7 +43,7 @@ enum Phase {
     Starting,
     Active(Lease),
     Failed,
-    Rejected,
+    Rejected(Instant),
 }
 struct Entry {
     owner: Uuid,
@@ -63,12 +63,12 @@ impl Entry {
                 Phase::Starting => "starting",
                 Phase::Active(_) => "active",
                 Phase::Failed => "failed",
-                Phase::Rejected => "rejected",
+                Phase::Rejected(_) => "rejected",
             },
         }
     }
     fn expired(&self, now: Instant) -> bool {
-        matches!(self.phase, Phase::Reserved(deadline) if deadline <= now)
+        matches!(self.phase, Phase::Reserved(deadline) | Phase::Rejected(deadline) if deadline <= now)
     }
 }
 #[derive(Clone, Copy)]
@@ -154,7 +154,10 @@ impl ActivityBook {
         {
             entry.phase = match result {
                 Ok(lease) => Phase::Active(lease),
-                Err(true) => Phase::Rejected,
+                // No Docker operation was admitted and no lease exists. Retain the
+                // negative acknowledgement beyond the client polling deadline (65s),
+                // then allow the next reservation to reclaim an abandoned slot.
+                Err(true) => Phase::Rejected(Instant::now() + Duration::from_secs(90)),
                 Err(false) => Phase::Failed,
             };
         } else if let Ok(lease) = result {
@@ -241,7 +244,7 @@ impl ActivityBook {
             return Err(BookError::InProgress);
         }
         match &entry.phase {
-            Phase::Reserved(_) | Phase::Rejected => {}
+            Phase::Reserved(_) | Phase::Rejected(_) => {}
             // Read the held permit to make ownership explicit; removal below is
             // the release path for activities not owned by the terminal bridge.
             Phase::Active(lease) => {
@@ -452,6 +455,60 @@ mod tests {
             book.reserve(id(1), id(43), Kind::Http).await,
             Err(BookError::Full)
         ));
+    }
+    #[tokio::test(start_paused = true)]
+    async fn lost_rejection_ack_recovers_slots_without_expiring_an_active_lease() {
+        use zawertun_project_lifecycle::{Desired, Lifecycle, Observed};
+        let book = ActivityBook::default();
+        let life = Lifecycle::new(id(1), Desired::Enabled, Observed::Running);
+        let mut tokens = Vec::new();
+        for _ in 0..PROJECT_LIMIT {
+            let token = book
+                .reserve(id(2), id(1), Kind::Http)
+                .await
+                .ok()
+                .unwrap()
+                .token;
+            assert!(book.start(id(2), id(1), token).await.is_ok());
+            tokens.push(token);
+        }
+        let active = tokens.pop().unwrap();
+        book.finish(active, Ok(life.acquire(LeaseKind::Http).unwrap()))
+            .await;
+        tokio::time::advance(Duration::from_secs(55)).await;
+        for token in &tokens {
+            book.finish(*token, Err(true)).await;
+        }
+        tokio::time::advance(Duration::from_secs(89)).await;
+        assert!(matches!(
+            book.reserve(id(2), id(1), Kind::Http).await,
+            Err(BookError::Full)
+        ));
+        assert_eq!(
+            book.status(id(2), id(1), tokens[0])
+                .await
+                .ok()
+                .unwrap()
+                .state,
+            "rejected"
+        );
+        tokio::time::advance(Duration::from_secs(1)).await;
+        for _ in &tokens {
+            assert!(book.reserve(id(2), id(1), Kind::Http).await.is_ok());
+        }
+        assert!(matches!(
+            book.reserve(id(2), id(1), Kind::Http).await,
+            Err(BookError::Full)
+        ));
+        assert!(matches!(
+            book.start(id(2), id(1), tokens[0]).await,
+            Err(BookError::Missing)
+        ));
+        assert_eq!(
+            book.status(id(2), id(1), active).await.ok().unwrap().state,
+            "active"
+        );
+        assert!(book.complete(id(2), id(1), active).await.is_ok());
     }
     #[tokio::test]
     async fn safe_rejection_can_be_explicitly_completed_but_unknown_tokens_never_recreate() {
