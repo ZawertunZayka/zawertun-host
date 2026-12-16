@@ -87,6 +87,56 @@ impl Observation {
     }
 }
 
+/// Reserved limits, not measured usage. Projects and companions include pending starts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ReservationSummary {
+    pub projects: usize,
+    pub companions: usize,
+    pub pending: usize,
+    pub memory_bytes: u64,
+    pub pending_memory_bytes: u64,
+    pub cpu_millis: u64,
+}
+
+impl ReservationSummary {
+    fn include(&mut self, request: Request, phase: Phase) -> Result<(), Error> {
+        if request.resource.kind == Kind::Project {
+            self.projects += 1;
+        } else {
+            self.companions += 1;
+        }
+        self.memory_bytes = self
+            .memory_bytes
+            .checked_add(request.memory_bytes)
+            .ok_or(Error::CapacityOverflow)?;
+        self.cpu_millis = self
+            .cpu_millis
+            .checked_add(request.cpu_millis)
+            .ok_or(Error::CapacityOverflow)?;
+        if phase == Phase::Pending {
+            self.pending += 1;
+            self.pending_memory_bytes = self
+                .pending_memory_bytes
+                .checked_add(request.memory_bytes)
+                .ok_or(Error::CapacityOverflow)?;
+        }
+        Ok(())
+    }
+}
+
+impl State {
+    fn summary(&self) -> Result<ReservationSummary, Error> {
+        if !self.reconciled {
+            return Err(Error::NotReconciled);
+        }
+        let mut totals = ReservationSummary::default();
+        for entry in self.entries.values() {
+            totals.include(entry.request, entry.phase)?;
+        }
+        Ok(totals)
+    }
+}
+
 pub struct Ledger {
     policy: Policy,
     max_projects: usize,
@@ -94,6 +144,13 @@ pub struct Ledger {
     state: Mutex<State>,
 }
 impl Ledger {
+    pub fn summary(&self) -> Result<ReservationSummary, Error> {
+        self.state
+            .lock()
+            .map_err(|_| Error::LockPoisoned)?
+            .summary()
+    }
+
     /// `cpu_overcommit_percent` is an explicit aggregate CPU-quota ceiling.
     /// Container quotas are maximums, not guaranteed sustained CPU throughput.
     pub fn new(
@@ -177,34 +234,17 @@ impl Ledger {
         if state.entries.contains_key(&request.resource) {
             return Err(Error::DuplicateResource);
         }
+        let mut totals = state.summary()?;
         if state.entries.len() >= 10000
-            || (request.resource.kind == Kind::Project
-                && state
-                    .entries
-                    .keys()
-                    .filter(|id| id.kind == Kind::Project)
-                    .count()
-                    >= self.max_projects)
+            || (request.resource.kind == Kind::Project && totals.projects >= self.max_projects)
         {
             return Err(Error::ProjectLimit);
         }
+        totals.include(request, Phase::Pending)?;
+        let total_memory = totals.memory_bytes;
+        let pending_memory = totals.pending_memory_bytes;
+        let cpu = totals.cpu_millis;
         let observation = observe().map_err(Error::Metrics)?;
-        let mut total_memory = request.memory_bytes;
-        let mut pending_memory = request.memory_bytes;
-        let mut cpu = request.cpu_millis;
-        for item in state.entries.values() {
-            total_memory = total_memory
-                .checked_add(item.request.memory_bytes)
-                .ok_or(Error::CapacityOverflow)?;
-            cpu = cpu
-                .checked_add(item.request.cpu_millis)
-                .ok_or(Error::CapacityOverflow)?;
-            if item.phase == Phase::Pending {
-                pending_memory = pending_memory
-                    .checked_add(item.request.memory_bytes)
-                    .ok_or(Error::CapacityOverflow)?;
-            }
-        }
         self.policy
             .check(
                 &observation.host,

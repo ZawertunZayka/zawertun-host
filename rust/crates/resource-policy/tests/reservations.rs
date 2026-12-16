@@ -6,7 +6,7 @@ use std::{
 };
 use zawertun_resource_policy::{
     cgroups::CgroupSnapshot,
-    reservations::{Error, Kind, Ledger, Observation, Request, ResourceId},
+    reservations::{Error, Kind, Ledger, Observation, Request, ReservationSummary, ResourceId},
     MetricError, Policy, Pressure, Snapshot,
 };
 
@@ -287,4 +287,100 @@ fn reads_real_cgroup_v2_root_when_available() {
         assert!(actual.cgroup.cpu_millis > 0);
         assert!(actual.host.available_bytes() <= actual.host.total_bytes());
     }
+}
+
+/// Run with --release --ignored --nocapture. Synthetic observations exclude
+/// cgroup reads, Docker and SQL; this measures reservation accounting only.
+#[test]
+#[ignore = "manual ledger microbenchmark"]
+fn ledger_cycle_cost() {
+    for size in [0u16, 30, 100, 300] {
+        let ledger = Ledger::new(policy(), 400, 100).unwrap();
+        let inventory: Vec<_> = (1..=size)
+            .map(|id| {
+                let mut r = req(0);
+                r.resource.project[..2].copy_from_slice(&id.to_le_bytes());
+                r.memory_bytes = MIB;
+                r.cpu_millis = 1;
+                r
+            })
+            .collect();
+        ledger.reconcile(&inventory).unwrap();
+        let metrics = observation();
+        let mut candidate = req(1);
+        candidate.resource.project[15] = 1;
+        let mut times = [0u128; 5];
+        for sample in &mut times {
+            let start = std::time::Instant::now();
+            for _ in 0..50_000 {
+                let t = ledger
+                    .reserve(candidate, || Ok(std::hint::black_box(metrics)))
+                    .unwrap();
+                ledger.mark_running(t).unwrap();
+                ledger.release_if_stopped(t, |_| Ok(true)).unwrap();
+            }
+            *sample = start.elapsed().as_nanos() / 50_000;
+        }
+        times.sort();
+        println!("inventory={size} median_cycle_ns={}", times[2]);
+    }
+}
+
+#[test]
+fn summary_tracks_recovered_limits_pending_starts_and_verified_stops() {
+    let ledger = Ledger::new(policy(), 2, 100).unwrap();
+    assert_eq!(ledger.summary(), Err(Error::NotReconciled));
+    let mut companion = req(1);
+    companion.resource.kind = Kind::Sftp;
+    ledger.reconcile(&[req(1), companion]).unwrap();
+    let recovered = ReservationSummary {
+        projects: 1,
+        companions: 1,
+        memory_bytes: 128 * MIB,
+        cpu_millis: 200,
+        ..Default::default()
+    };
+    assert_eq!(ledger.summary().unwrap(), recovered);
+    let token = ledger.reserve(req(2), || Ok(observation())).unwrap();
+    let active = ReservationSummary {
+        projects: 2,
+        memory_bytes: 192 * MIB,
+        cpu_millis: 300,
+        ..recovered
+    };
+    assert_eq!(
+        ledger.summary().unwrap(),
+        ReservationSummary {
+            pending: 1,
+            pending_memory_bytes: 64 * MIB,
+            ..active
+        }
+    );
+    ledger.mark_running(token).unwrap();
+    assert_eq!(
+        ledger.release_if_stopped(token, |_| Ok(false)),
+        Err(Error::StillRunning)
+    );
+    assert_eq!(ledger.summary().unwrap(), active);
+    ledger.release_if_stopped(token, |_| Ok(true)).unwrap();
+    assert_eq!(ledger.summary().unwrap(), recovered);
+}
+
+#[test]
+fn overflow_in_recovered_inventory_never_reports_free_capacity() {
+    let ledger = Ledger::new(policy(), 3, 100).unwrap();
+    ledger
+        .reconcile(&[
+            Request {
+                memory_bytes: u64::MAX,
+                ..req(1)
+            },
+            req(2),
+        ])
+        .unwrap();
+    assert_eq!(ledger.summary(), Err(Error::CapacityOverflow));
+    assert_eq!(
+        ledger.reserve(req(3), || Ok(observation())),
+        Err(Error::CapacityOverflow)
+    );
 }

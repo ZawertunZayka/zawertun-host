@@ -1,3 +1,13 @@
+## 2026-12-16 — Recovered budget verification
+
+The lab checks the actual ledger after startup, including zero pending
+starts, zero stopped SFTP charges and exactly 128 MiB / 250 millicores
+for the surviving PHP container. Local fmt and clippy passed, 330 Rust
+tests passed, three opt-in tests excluded. The Unix integration and the
+ledger benchmark passed separately. Docker recovery runs on hosted CI.
+Backend typecheck and 254 tests passed with semver 7.8.6, production
+npm audit returned zero findings. No change to production capacity.
+
 ## 2026-12-16 — Recovery of enabled PHP after manager death
 
 The hosted lab now tests a separate crash before any manual stop. The

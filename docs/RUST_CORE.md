@@ -1,3 +1,16 @@
+## 16 grudnia 2026 — Rozliczanie rezerwacji
+
+Po awarii porównujemy sumę limitów w rejestrze z oczekiwanym budżetem
+kontenerów. Dane nie obejmują identyfikatorów użytkowników. Brak uzgodnienia
+stanu lub przepełnienie licznika powoduje błąd zamiast wskazania wolnych zasobów.
+
+W katalogu rust uruchom
+`cargo test --locked --release -p zawertun-resource-policy --test reservations ledger_cycle_cost -- --ignored --nocapture`.
+Dla 0/30/100/300 wpisów na i5-12450H mediany czasu cyklu wyniosły
+146/194/304/627 ns przed zmianą i 217/212/321/623 ns po zmianie.
+To pomiar samego rejestru z syntetycznymi metrykami, bez Dockera, dysku
+i SQL. Nie potwierdza wydajności hostingu. Nie dodano osobnego cache.
+
 ## 15 grudnia 2026 — Połączenia czytnika statycznego
 
 Opcjonalny keep-alive kończy odpowiedź nagłówkiem Connection: close

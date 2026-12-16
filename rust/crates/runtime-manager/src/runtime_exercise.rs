@@ -646,6 +646,20 @@ pub async fn run(socket: &str, mode: Mode) -> Result<(), String> {
         StartupConfig::default(),
     )
     .map_err(|error| format!("disposable startup rejected: {error:?}"))?;
+    let reserved = prepared
+        .reservation_summary()
+        .map_err(|error| format!("cannot read recovered budget: {error:?}"))?;
+    let expected = zawertun_resource_policy::reservations::ReservationSummary {
+        projects: usize::from(expect_running),
+        memory_bytes: u64::from(expect_running) * 128 * 1024 * 1024,
+        cpu_millis: u64::from(expect_running) * 250,
+        ..Default::default()
+    };
+    if reserved != expected {
+        return Err(format!(
+            "disposable recovered budget mismatch: {reserved:?}"
+        ));
+    }
     if prepared.summary().projects != 1
         || prepared.summary().running_projects != usize::from(expect_running)
         || prepared.summary().companions != 1

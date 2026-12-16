@@ -108,6 +108,12 @@ impl<M: Metrics> PreparedRuntime<M> {
             summary,
         })
     }
+    pub fn reservation_summary(
+        &self,
+    ) -> Result<zawertun_resource_policy::reservations::ReservationSummary, InventoryError> {
+        self.operations.reservation_summary()
+    }
+
     pub fn summary(&self) -> FleetSummary {
         self.summary
     }

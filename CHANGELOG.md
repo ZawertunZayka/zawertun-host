@@ -1,3 +1,9 @@
+## 2026-12-16 — Runtime recovery and backend dependencies
+
+- Verify active PHP recovery with PostgreSQL and Docker after manager death.
+- Use one checked reservation calculation for admission and recovery audits.
+- Update transitive backend semver to 7.8.6.
+
 ## 2026-12-15 — Runtime scheduler
 
 - Preserve worker capacity and release the project entry after a panic

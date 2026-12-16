@@ -79,6 +79,12 @@ impl<O: ContainerOperations, M: Metrics> Clone for BudgetedOperations<O, M> {
     }
 }
 impl<O: ContainerOperations, M: Metrics> BudgetedOperations<O, M> {
+    pub(crate) fn reservation_summary(
+        &self,
+    ) -> Result<zawertun_resource_policy::reservations::ReservationSummary, InventoryError> {
+        self.0.ledger.summary().map_err(InventoryError::Ledger)
+    }
+
     pub(crate) fn inner_operations(&self) -> &O {
         &self.0.operations
     }
