@@ -43,7 +43,29 @@ export function accountInventory(status,projects){
  const digest=createHash('sha256').update(JSON.stringify(bindings)).digest('hex');
  assert.equal(status.routing_sha256,digest,'Unexpected storage routing bindings');
  return {pools:owners.length,reservedBytes:status.active_storage_reserved,limitBytes:status.active_storage_limit,
+  freeBytes:status.disk_free,reserveBytes:status.disk_free_reserve,
   accountMiB:status.account_quota_mb,maxProjects:status.max_projects,archiveBytes:status.archive_storage_reserved};
+}
+
+// Account cleanup archives each site before releasing the empty owner pools.
+// Budget for both inventories on the disposable VM, without assuming sparse files.
+export function schoolVmBudget(machine,storage,owners){
+ const gib=1024**3;
+ assert.ok(Number.isInteger(machine.cpus)&&machine.cpus>=1&&machine.cpus<=4,'Expected at most 4 VM CPUs');
+ assert.ok(Number.isSafeInteger(machine.memoryBytes)&&machine.memoryBytes>0&&machine.memoryBytes<=13*gib,
+  'Expected at most 13 GiB of VM memory');
+ assert.equal(owners,300,'Expected the full school cohort');
+ assert.equal(storage.accountMiB,512);
+ assert.equal(storage.pools,0);
+ assert.equal(storage.reservedBytes,0);
+ assert.equal(storage.archiveBytes,0);
+ assert.ok(Number.isSafeInteger(storage.freeBytes)&&storage.freeBytes>=0,'Missing broker free space');
+ assert.ok(Number.isSafeInteger(storage.reserveBytes)&&storage.reserveBytes>0,'Missing host reserve');
+ const poolBytes=owners*storage.accountMiB*1024**2;
+ const requiredBytes=2*poolBytes+storage.reserveBytes;
+ assert.ok(Number.isSafeInteger(requiredBytes)&&storage.freeBytes>=requiredBytes,
+  'Insufficient space for active pools, cleanup archives and host reserve');
+ return {poolBytes,cleanupBytes:poolBytes,requiredBytes,headroomBytes:storage.freeBytes-requiredBytes};
 }
 
 // Runs inside the backend container. Never unlink shared images or archives.

@@ -2,9 +2,11 @@
 // ZAWERTUN_LOAD_PROFILE=mixed ZAWERTUN_LOAD_ACTIVE_PHP=30 selects 200 static
 // plus 100 PHP, manually stopping 70 PHP fixtures during provisioning.
 // Shared pools require explicit opt-in and retain their private archives on the throwaway VM.
-import {accountInventory,cleanupFixture,seedUsers,resourceWindow,probe,wave,workload,soak,soakOptions} from './site-load-wave.mjs';
+import {schoolVmBudget,accountInventory,cleanupFixture,seedUsers,resourceWindow,probe,wave,workload,soak,soakOptions} from './site-load-wave.mjs';
 import assert from 'node:assert/strict';
-import {randomBytes,randomUUID} from 'node:crypto';
+import {createHash,randomBytes,randomUUID} from 'node:crypto';
+import {cpus,totalmem,release} from 'node:os';
+import {fileURLToPath} from 'node:url';
 import {spawn,spawnSync} from 'node:child_process';
 import {lstatSync,mkdirSync,mkdtempSync,writeFileSync,readFileSync,unlinkSync} from 'node:fs';
 import https from 'node:https';
@@ -30,6 +32,19 @@ if(storageMode==='account')results.limitations.push('Private account archives re
 results.fixtureUsers=accounts.map(({id,username,slug,runtime,active})=>({id,username,slug,runtime,active}));
 mkdirSync('/var/lib/zawertun-test-evidence',{recursive:true,mode:0o700});
 const evidence=mkdtempSync('/var/lib/zawertun-test-evidence/php-300-');
+function machine(){
+ const cpu=cpus();
+ const fs=spawnSync('findmnt',['-no','FSTYPE','--target','/opt/zawertun-host/data'],{encoding:'utf8',timeout:5000});
+ const scripts=['php-300-load.mjs','site-load-wave.mjs'];
+ const rev=spawnSync('git',['-C',fileURLToPath(new URL('../',import.meta.url)),'rev-parse','--verify','HEAD'],
+  {encoding:'utf8',timeout:5000});
+ const commit=rev.status===0&&/^[a-f0-9]{40}$/.test(rev.stdout.trim())?rev.stdout.trim():null;
+ return {runnerCommit:commit,cpus:cpu.length,model:cpu[0]?.model,memoryBytes:totalmem(),kernel:release(),node:process.version,
+  filesystem:fs.status===0?fs.stdout.trim():null,
+  scriptSha256:Object.fromEntries(scripts.map(name=>[name,createHash('sha256')
+   .update(readFileSync(new URL(name,import.meta.url))).digest('hex')]))};
+}
+results.machine=machine();
 function resources(){
  const read=name=>readFileSync('/proc/'+name,'utf8');
  const oomKills=Number(read('vmstat').match(/^oom_kill (\d+)$/m)?.[1]);
@@ -88,12 +103,17 @@ let seeded=false,interrupted=false;
 process.on('SIGINT',()=>{interrupted=true;});
 process.on('SIGTERM',()=>{interrupted=true;});
 try{
+ const backendImage=docker(['inspect','--type=container','--format','{{.Image}}','zh-backend']).trim();
+ assert.match(backendImage,/^sha256:[0-9a-f]{64}$/);
+ results.backendImage=backendImage;
  const options=await api('/auth/options');
  assert.equal(options.status,200);assert.equal(options.body.mode,'legacy','Use legacy authentication on the isolated stack for synthetic sessions');assert.equal(options.body.registrationOpen,false,'Keep public registration closed');
  const health=await api('/health');assert.equal(health.status,200,'Stack must be healthy before test');
  if(storageMode==='account'){
   results.storageBefore=accountSnapshot([]);
   assert.equal(results.storageBefore.archiveBytes,0,'Use a fresh disposable VM without archives');
+  results.diskBudget=schoolVmBudget(results.machine,results.storageBefore,count);
+  report();
  }
  const seed=`
   import {sql} from './src/db.ts';

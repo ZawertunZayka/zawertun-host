@@ -302,3 +302,27 @@ test('split SQL seeding refuses accounts outside the current fixture cohort',asy
   [{id:'new'}],null,null,['sibling','new']),false);
  assert.ok(checked);
 });
+
+test('school run budgets cleanup before seeding and rejects an oversized test machine',async()=>{
+ const {schoolVmBudget,accountInventory}=await import('./site-load-wave.mjs');
+ const {createHash}=await import('node:crypto');
+ const gib=1024**3;
+ const vm={cpus:4,memoryBytes:13*gib};
+ const status={
+  ok:true,storage_mode:'account',max_projects:2,account_quota_mb:512,active_storage_limit:160*gib,
+  disk_free:305*gib,disk_free_reserve:5*gib,active_storage_reserved:0,archive_storage_reserved:0,
+  account_pool_ids:[],routing_sha256:createHash('sha256').update('{}').digest('hex'),
+ };
+ const storage=accountInventory(status,[]);
+ assert.deepEqual(schoolVmBudget(vm,storage,300),{
+  poolBytes:150*gib,cleanupBytes:150*gib,requiredBytes:305*gib,headroomBytes:0,
+ });
+ for(const change of [{cpus:5},{cpus:0},{memoryBytes:vm.memoryBytes+1},{memoryBytes:NaN}]){
+  assert.throws(()=>schoolVmBudget({...vm,...change},storage,300));
+ }
+ for(const change of [{freeBytes:305*gib-1},{freeBytes:undefined},{reserveBytes:0},{reserveBytes:6*gib},
+  {archiveBytes:1},{pools:1},{reservedBytes:512*1024**2}]){
+  assert.throws(()=>schoolVmBudget(vm,{...storage,...change},300));
+ }
+ assert.throws(()=>schoolVmBudget(vm,storage,299));
+});

@@ -34,6 +34,19 @@ i brokerze, PLATFORM_STORAGE_MB=163840 w brokerze oraz obsługi quota-status.
 Brak parametru zachowuje wcześniejszy wariant STORAGE_MODE=project.
 
 Próba account wymaga pustej bazy użytkowników, wolnych pul i braku archiwów.
+Przed dodaniem kont skrypt odrzuca gościa z ponad 4 procesorami logicznymi
+lub ponad 13 GiB pamięci. Sprawdza też wolne miejsce zgłoszone przez brokera.
+Dla 300 właścicieli i rezerwy 5 GiB potrzeba co najmniej 305 GiB wolnego
+miejsca podczas przygotowania testu. To konserwatywne wymaganie scenariusza
+usuwania wszystkich witryn z zachowaniem archiwów. Budżet aktywnych pul
+pozostaje równy 160 GiB. Zostaw dodatkowe miejsce na logi i zmiany w bazach.
+
+W results.json sprawdź machine, backendImage i diskBudget. Skrypt zapisuje
+model i liczbę CPU, RAM widoczną w systemie gościa, wersję jądra i Node,
+typ systemu plików, skróty skryptów, dostępny identyfikator Git narzędzi
+oraz identyfikator obrazu backendu. Brak danych z Git lub findmnt daje null.
+System plików gościa nie identyfikuje fizycznego nośnika. Do wyników dołącz
+opis dysku hosta, limitów I/O i wersji wdrożenia.
 Pola storageBefore, storageLoaded i storageAfter w results.json podają liczbę
 aktywnych pul, limity, rezerwacje i logiczny rozmiar archiwów. Przed ruchem
 HTTP skrypt wymaga dokładnie 300 pul, 150 GiB rezerwacji i zgodności skrótu
