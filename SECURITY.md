@@ -370,3 +370,11 @@ This descriptor check does not establish file provenance after a link has
 been removed. Keep project identity, filesystem boundaries and kernel
 hardlink restrictions in place. The same-filesystem benchmark uses temporary
 files and does not demonstrate access across deployed project mounts.
+
+### Ubuntu guard lifecycle
+
+Ordinary service shutdown leaves tenant isolation in place. Rule updates
+use a separate no-flush restore transaction per address family and only
+rebuild the platform chain. Explicit removal belongs to a quiesced rollback.
+See [Docker's filtering hook](https://docs.docker.com/engine/network/firewall-iptables/)
+and [iptables-restore](https://man7.org/linux/man-pages/man8/iptables-restore.8.html).

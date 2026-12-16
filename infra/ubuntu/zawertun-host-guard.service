@@ -7,7 +7,7 @@ PartOf=docker.service
 [Service]
 Type=oneshot
 ExecStart=/usr/local/libexec/zawertun-network-guard install-pre-docker
-ExecStop=/usr/local/libexec/zawertun-network-guard remove
+# Keep isolation during stop/restart. Only explicit offline rollback removes it.
 RemainAfterExit=yes
 NoNewPrivileges=yes
 CapabilityBoundingSet=CAP_NET_ADMIN

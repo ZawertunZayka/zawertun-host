@@ -154,6 +154,7 @@ jobs:
           sudo apt-get -qq install --no-install-recommends -y restic
           restic version
           bash tests/install-ubuntu.sh
+          sudo bash tests/ubuntu-guard-netns.sh
           python3 -m unittest discover -s tests -p 'test_*.py'
           release_dir=$(mktemp -d)
           python3 scripts/release-package.py create --repo . --ref HEAD --output "$release_dir/source.tar.gz"

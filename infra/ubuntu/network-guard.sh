@@ -35,34 +35,47 @@ if [[ $action == remove ]]; then remove_all; exit 0; fi
   echo 'Usage: network-guard.sh [install-pre-docker|install|remove]' >&2; exit 2;
 }
 
-install_host_guard() {
-  local tool=$1
-  "$tool" -w -C INPUT -i zh+ -m comment --comment zawertun-project-host-deny -j DROP 2>/dev/null ||
-    "$tool" -w -I INPUT 1 -i zh+ -m comment --comment zawertun-project-host-deny -j DROP
-  # docker-proxy reaches loopback-published ports through a zh+ bridge. Allow
-  # replies to those host-initiated flows before the blanket container-to-host
-  # deny; new container-originated connections remain blocked.
-  while "$tool" -w -C INPUT -i zh+ -m conntrack --ctstate ESTABLISHED,RELATED -m comment --comment zawertun-project-host-established -j ACCEPT 2>/dev/null; do
-    "$tool" -w -D INPUT -i zh+ -m conntrack --ctstate ESTABLISHED,RELATED -m comment --comment zawertun-project-host-established -j ACCEPT
-  done
-  "$tool" -w -I INPUT 1 -i zh+ -m conntrack --ctstate ESTABLISHED,RELATED -m comment --comment zawertun-project-host-established -j ACCEPT
-}
-
-for tool in iptables ip6tables; do install_host_guard "$tool"; done
-[[ $action == install-pre-docker ]] && exit 0
-
+# Submit one filter-table transaction per family. Never flush a live chain
+# between commands. --noflush preserves unrelated chains and rules.
 install_family() {
   local tool=$1
-  "$tool" -w -N ZAWERTUN-ISOLATION 2>/dev/null || true
-  "$tool" -w -F ZAWERTUN-ISOLATION
-  "$tool" -w -C DOCKER-USER -j ZAWERTUN-ISOLATION 2>/dev/null ||
-    "$tool" -w -I DOCKER-USER 1 -j ZAWERTUN-ISOLATION
-  "$tool" -w -A ZAWERTUN-ISOLATION -i zh+ -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
-  "$tool" -w -A ZAWERTUN-ISOLATION -o zh+ -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
-  "$tool" -w -A ZAWERTUN-ISOLATION -i zh+ ! -o zh+ -j DROP
-  # Inbound proxy traffic is intentionally not dropped here: Caddy is attached
-  # to each project network. Any published tenant port must remain loopback-only.
-  "$tool" -w -A ZAWERTUN-ISOLATION -j RETURN
+  local -a rules=('*filter')
+  local deny='INPUT -i zh+ -m comment --comment zawertun-project-host-deny -j DROP'
+  local replies='INPUT -i zh+ -m conntrack --ctstate ESTABLISHED,RELATED -m comment --comment zawertun-project-host-established -j ACCEPT'
+  local hook='DOCKER-USER -j ZAWERTUN-ISOLATION'
+  local rule rc hooks
+  local -a words
+  if [[ $action == install ]]; then
+    # Declaring only our own chain makes restore replace only its contents.
+    rules+=(':ZAWERTUN-ISOLATION - [0:0]')
+  fi
+  for rule in "$deny" "$replies"; do
+    read -r -a words <<< "$rule"
+    if "$tool" -w -C "${words[@]}" 2>/dev/null; then
+      rules+=("-D $rule")
+    else
+      rc=$?
+      [[ $rc == 1 ]] || return "$rc"
+    fi
+  done
+  # Return traffic for host-initiated loopback proxy connections goes first.
+  rules+=("-I INPUT 1 ${deny#INPUT }" "-I INPUT 1 ${replies#INPUT }")
+  if [[ $action == install ]]; then
+    # -C cannot check a jump to a chain which does not exist on first boot.
+    hooks=$("$tool" -w -S DOCKER-USER)
+    while IFS= read -r rule; do
+      if [[ $rule == "-A $hook" ]]; then rules+=("-D $hook"); fi
+    done <<< "$hooks"
+    rules+=(
+      '-A ZAWERTUN-ISOLATION -i zh+ -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT'
+      '-A ZAWERTUN-ISOLATION -o zh+ -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT'
+      '-A ZAWERTUN-ISOLATION -i zh+ ! -o zh+ -j DROP'
+      '-A ZAWERTUN-ISOLATION -j RETURN'
+      "-I DOCKER-USER 1 ${hook#DOCKER-USER }"
+    )
+  fi
+  printf '%s\n' "${rules[@]}" COMMIT | "${tool}-restore" -w --noflush
 }
 
+for tool in iptables-restore ip6tables-restore; do command -v "$tool" >/dev/null; done
 for tool in iptables ip6tables; do install_family "$tool"; done

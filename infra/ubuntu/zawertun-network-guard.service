@@ -9,7 +9,7 @@ PartOf=docker.service
 Type=oneshot
 ExecStart=/usr/local/libexec/zawertun-network-guard install
 ExecReload=/usr/local/libexec/zawertun-network-guard install
-ExecStop=/usr/local/libexec/zawertun-network-guard remove
+# Keep isolation during stop/restart. Only explicit offline rollback removes it.
 RemainAfterExit=yes
 
 [Install]

@@ -86,3 +86,18 @@ sudo docker info --format '{{.CgroupVersion}} {{.CgroupDriver}} {{json .Security
 ```
 
 Aktualizacje bezpieczeństwa Ubuntu są konfigurowane przez `unattended-upgrades` bez automatycznego restartu. Aktualizacje Docker, Compose i obrazów aplikacji wykonuj po utworzeniu kopii, sprawdzeniu odtwarzania i próbie integracyjnej.
+
+### Izolacja podczas restartu usług
+
+Obie jednostki ochrony sieci pozostawiają reguły w jądrze przy zwykłym
+zatrzymaniu i restarcie usług. Instalator usuwa reguły jawnie dopiero po
+kontroli zatrzymania kontenerów podczas wycofania instalacji. Przy odświeżaniu
+reguł każda rodzina adresów ma własną transakcję iptables-restore --noflush.
+Inne łańcuchy i reguły pozostają na miejscu. Nie jest to jedna wspólna
+transakcja IPv4 i IPv6. Usterka jednej rodziny przerywa start platformy.
+
+Wykonaj `bash tests/ubuntu-guard-netns.sh` w środowisku testowym
+z iptables-nft. Test tworzy odrębną sieć bez interfejsów hosta i sprawdza
+instalację, powtórzenie, nieudaną zmianę oraz jawne usunięcie reguł.
+Wymaga obsługi unshare. Nie uruchamiaj testu w głównej przestrzeni
+sieciowej bez izolującej części skryptu.

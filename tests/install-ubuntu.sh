@@ -79,20 +79,28 @@ printf '%s\n' "${0##*/} $*" >> "$ZAWERTUN_FIREWALL_TRACE"
 for arg in "$@"; do [[ $arg == -C ]] && exit 1; done
 exit 0
 SHIM
-  chmod 755 "$temporary/bin/$tool"
+  cat > "$temporary/bin/$tool-restore" <<'SHIM'
+#!/bin/bash
+set -eu
+[[ "$*" == '-w --noflush' ]]
+while IFS= read -r line; do
+  printf '%s\n' "${0##*/} $* $line" >> "$ZAWERTUN_FIREWALL_TRACE"
+done
+SHIM
+  chmod 755 "$temporary/bin/$tool" "$temporary/bin/$tool-restore"
 done
 export PATH="$temporary/bin:$PATH"
 export ZAWERTUN_FIREWALL_TRACE="$temporary/firewall.log"
 "$guard" install-pre-docker
-grep -Fq 'iptables -w -I INPUT 1 -i zh+ -m comment --comment zawertun-project-host-deny -j DROP' "$ZAWERTUN_FIREWALL_TRACE"
-grep -Fq 'iptables -w -I INPUT 1 -i zh+ -m conntrack --ctstate ESTABLISHED,RELATED -m comment --comment zawertun-project-host-established -j ACCEPT' "$ZAWERTUN_FIREWALL_TRACE"
+grep -Fq 'iptables-restore -w --noflush -I INPUT 1 -i zh+ -m comment --comment zawertun-project-host-deny -j DROP' "$ZAWERTUN_FIREWALL_TRACE"
+grep -Fq 'iptables-restore -w --noflush -I INPUT 1 -i zh+ -m conntrack --ctstate ESTABLISHED,RELATED -m comment --comment zawertun-project-host-established -j ACCEPT' "$ZAWERTUN_FIREWALL_TRACE"
 if grep -Fq 'DOCKER-USER' "$ZAWERTUN_FIREWALL_TRACE"; then
   echo 'Pre-Docker guard must not depend on chains Docker has not created.' >&2
   exit 1
 fi
 : > "$ZAWERTUN_FIREWALL_TRACE"
 "$guard" install
-grep -Fq 'iptables -w -A ZAWERTUN-ISOLATION -i zh+ ! -o zh+ -j DROP' "$ZAWERTUN_FIREWALL_TRACE"
+grep -Fq 'iptables-restore -w --noflush -A ZAWERTUN-ISOLATION -i zh+ ! -o zh+ -j DROP' "$ZAWERTUN_FIREWALL_TRACE"
 while IFS= read -r rule; do
   if [[ $rule == *ZAWERTUN-ISOLATION* && $rule == *'-o zh+'* && $rule == *'-j DROP'* && $rule != *'! -o zh+'* ]]; then
     echo 'Guard must not drop forwarded traffic to project networks; Caddy uses this path.' >&2
@@ -100,15 +108,22 @@ while IFS= read -r rule; do
   fi
 done < "$ZAWERTUN_FIREWALL_TRACE"
 for protocol in iptables ip6tables; do
-  grep -Fq "$protocol -w -I INPUT 1 -i zh+" "$ZAWERTUN_FIREWALL_TRACE"
-  drop_line=$(grep -nF "$protocol -w -I INPUT 1 -i zh+ -m comment --comment zawertun-project-host-deny -j DROP" "$ZAWERTUN_FIREWALL_TRACE" | cut -d: -f1)
-  established_line=$(grep -nF "$protocol -w -I INPUT 1 -i zh+ -m conntrack --ctstate ESTABLISHED,RELATED -m comment --comment zawertun-project-host-established -j ACCEPT" "$ZAWERTUN_FIREWALL_TRACE" | cut -d: -f1)
+  [[ $(grep -Fxc "$protocol-restore -w --noflush *filter" "$ZAWERTUN_FIREWALL_TRACE") == 1 ]]
+  [[ $(grep -Fxc "$protocol-restore -w --noflush COMMIT" "$ZAWERTUN_FIREWALL_TRACE") == 1 ]]
+  grep -Fq "$protocol-restore -w --noflush -A ZAWERTUN-ISOLATION -i zh+ ! -o zh+ -j DROP" "$ZAWERTUN_FIREWALL_TRACE"
+  grep -Fq "$protocol-restore -w --noflush -I INPUT 1 -i zh+" "$ZAWERTUN_FIREWALL_TRACE"
+  drop_line=$(grep -nF "$protocol-restore -w --noflush -I INPUT 1 -i zh+ -m comment --comment zawertun-project-host-deny -j DROP" "$ZAWERTUN_FIREWALL_TRACE" | cut -d: -f1)
+  established_line=$(grep -nF "$protocol-restore -w --noflush -I INPUT 1 -i zh+ -m conntrack --ctstate ESTABLISHED,RELATED -m comment --comment zawertun-project-host-established -j ACCEPT" "$ZAWERTUN_FIREWALL_TRACE" | cut -d: -f1)
   if (( established_line <= drop_line )); then
     echo "Established host replies must be inserted after the container-to-host deny for $protocol." >&2
     exit 1
   fi
-  grep -Fq "$protocol -w -I DOCKER-USER 1 -j ZAWERTUN-ISOLATION" "$ZAWERTUN_FIREWALL_TRACE"
+  grep -Fq "$protocol-restore -w --noflush -I DOCKER-USER 1 -j ZAWERTUN-ISOLATION" "$ZAWERTUN_FIREWALL_TRACE"
 done
+if grep -Eq '^ExecStop(Post)?=.*guard remove' "$host_guard_unit" "$root/infra/ubuntu/zawertun-network-guard.service"; then
+  echo 'Ordinary service stop must preserve network isolation.' >&2
+  exit 1
+fi
 echo 'PASS Ubuntu clean-host installer plan, release gates, and firewall ordering without host mutation.'
 
 # Run the real rollback control flow with filesystem-root checks omitted and
