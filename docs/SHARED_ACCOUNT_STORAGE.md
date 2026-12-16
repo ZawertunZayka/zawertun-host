@@ -530,7 +530,7 @@ po przełączeniu wymagają osobnej maszyny próbnej.
 
 Przed pierwszym uruchomieniem instalatora Ubuntu lub RHEL w katalogu
 nowej instalacji wykonaj `python3 scripts/init-env.py --school`. Polecenie
-tworzy prywatny plik .env. Wybiera pięć projektów na konto, wspólną pulę
+tworzy prywatny plik .env. Wybiera dwa projekty na konto, wspólną pulę
 512 MiB i budżet 160 GiB dla platformy. Uzupełnij konfigurację Entra
 przed uruchomieniem usług. Instalator generuje politykę brokera z tego pliku.
 Domyślny tryb bez flagi zachowuje zgodność ze starszymi instalacjami.
@@ -975,3 +975,14 @@ obrazów, bazy ani usług. Ponów check-publish i publish lub check-rollback
 i rollback. Jeżeli plik tymczasowy jest niepełny, brakuje dowodu lub nie
 masz pewności co do kierunku, zachowaj oba pliki i blokadę startu.
 Ta procedura nie obsługuje anulowania partii przed transakcją SQL.
+
+### Limit szkolny od 16 grudnia 2026
+
+Profil `init-env.py --school` przydziela dwa miejsca i jedną pulę 512 MiB.
+Jeden projekt może zająć większość puli. Pliki drugiego korzystają z reszty,
+z uwzględnieniem narzutu ext4. W trybie account MAX_PROJECTS wyznacza też
+maksimum dla administratora. Przy starcie backend obniża wyższe wartości
+i rejestruje zmianę. Nie zwiększa limitów indywidualnych ani nie usuwa
+nadmiarowych projektów. Przywrócenie większego maksimum nie podnosi
+automatycznie indywidualnych limitów. Migracja istniejącego obrazu
+wymaga odrębnej procedury offline.

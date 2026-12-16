@@ -10,6 +10,7 @@ import {seedUsers,workload} from '../../../tests/site-load-wave.mjs';
 import {CURRENT_TERMS_VERSION} from '../src/terms.ts';
 import {config} from '../src/config.ts';
 import {migrate,sql} from '../src/db.ts';
+import {occupiedCapacity} from '../src/projectRequestCore.ts';
 import {readProjectCapacity,reserveProject} from '../src/projectCapacity.ts';
 
 test('admit 300 school fixtures and reserve 200 static + 100 PHP slots in PostgreSQL',async t=>{
@@ -17,7 +18,7 @@ test('admit 300 school fixtures and reserve 200 static + 100 PHP slots in Postgr
  assert.ok(config.PG_HOST==='127.0.0.1'||config.PG_HOST.startsWith('/tmp/zh-'));
  assert.equal(process.env.STORAGE_MODE,'account');
  assert.equal(config.MAX_USERS,300);
- assert.equal(config.MAX_PROJECTS,5);
+ assert.equal(config.MAX_PROJECTS,2);
  assert.equal(config.USER_STORAGE_MB,512);
  const limits={total:config.MAX_TOTAL_PROJECTS,static:config.MAX_STATIC_PROJECTS,php:config.MAX_PHP_PROJECTS};
  assert.deepEqual(limits,{total:300,static:200,php:100});
@@ -33,7 +34,7 @@ test('admit 300 school fixtures and reserve 200 static + 100 PHP slots in Postgr
   assert.deepEqual(await Promise.all([seed(accounts.slice(0,150)),seed(accounts.slice(150))]),[true,true]);
   assert.equal(await seed([{...accounts[0],id:randomUUID(),username:'overflow',email:'overflow@example.test'}]),false);
   const [users]=await sql`select count(distinct u.id)::int as n,count(s.id)::int as sessions
-    from users u join sessions s on s.user_id=u.id where u.max_projects=5`;
+    from users u join sessions s on s.user_id=u.id where u.max_projects=2`;
   assert.equal(users.n,300);
   assert.equal(users.sessions,300);
   const seeded=performance.now();
@@ -41,6 +42,12 @@ test('admit 300 school fixtures and reserve 200 static + 100 PHP slots in Postgr
    ownerId:a.id,name:'Fixture',slug:'test-'+randomUUID(),runtime,
    executionMode:runtime==='static'?'static':'docker',memoryMb:128,userStorageMb:512,projectStorageMb:512
   },limits);
+  const sameOwner=await Promise.allSettled(['static','php','static'].map(type=>reserve(accounts[0],type)));
+  assert.equal(sameOwner.filter(r=>r.status==='fulfilled').length,2);
+  assert.equal(sameOwner.filter(r=>r.status==='rejected'&&r.reason.message==='Project quota reached').length,1);
+  assert.equal((await occupiedCapacity(sql)).project_storage_mb,512);
+  await sql`delete from projects where user_id=${accounts[0].id}`;
+  const startReservations=performance.now();
   const projects=await Promise.all(accounts.map(a=>reserve(a)));
   const reserved=performance.now();
   assert.equal(new Set(projects.map(p=>p.user_id)).size,300);
@@ -63,8 +70,19 @@ test('admit 300 school fixtures and reserve 200 static + 100 PHP slots in Postgr
   assert.equal(race.filter(r=>r.status==='fulfilled').length,2);
   assert.equal(race.filter(r=>r.status==='rejected'&&r.reason.code==='PROJECT_TYPE_CAPACITY_REACHED').length,48);
   assert.deepEqual(await readProjectCapacity(sql,limits),full);
+  // Rehearse a legacy 5-site account and an individually restricted owner.
+  await sql`update users set max_projects=5 where id=${accounts[1].id}`;
+  await sql`update users set max_projects=1 where id=${accounts[2].id}`;
+  await migrate();
+  await migrate();
+  const caps=await sql`select id,max_projects from users where id in (${accounts[1].id},${accounts[2].id})`;
+  assert.equal(caps.find(u=>u.id===accounts[1].id).max_projects,2);
+  assert.equal(caps.find(u=>u.id===accounts[2].id).max_projects,1);
+  const [history]=await sql`select count(*)::int as n from audit_logs where action='system.project_limit:2'`;
+  assert.equal(history.n,1);
+  assert.deepEqual(await readProjectCapacity(sql,limits),full);
   t.diagnostic(JSON.stringify({users:users.n,static:full.static.used,php:full.php.used,
-    seedMs:Math.round(seeded-start),reserveMs:Math.round(reserved-seeded),raceRejected:48}));
+    seedMs:Math.round(seeded-start),reserveMs:Math.round(reserved-startReservations),raceRejected:48}));
  }finally{await sql.end();}
 });
 

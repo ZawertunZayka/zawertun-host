@@ -124,6 +124,15 @@ CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at);
   await tx.unsafe(projectRequestMigration);
   await tx.unsafe(sftpConfigurationMigration);
   await tx.unsafe(runtimeConfigurationMigration);
+  if(config.STORAGE_MODE==='account'){
+   // An account cap also applies to previously registered owners. Never raise
+   // stricter individual limits or remove projects that already exist.
+   await tx`with capped as (
+     update users set max_projects=${config.MAX_PROJECTS}
+     where max_projects>${config.MAX_PROJECTS} returning id
+   ) insert into audit_logs(id,user_id,action)
+     select gen_random_uuid(),id,${'system.project_limit:'+config.MAX_PROJECTS} from capped`;
+  }
  });
 }
 export async function audit(uid:string,action:string){await db.insert(schema.audit_logs).values({id:randomUUID(),user_id:uid,action});}

@@ -1,3 +1,13 @@
+## 2026-12-16 — Two sites per school account
+
+The school installer selects two sites sharing one 512 MiB account pool.
+The shared-mode backend clamps existing higher project limits at startup
+and records each adjustment. Three concurrent requests for one owner on
+PostgreSQL 17.12 yielded two reservations and one rejection. Occupied storage
+was counted once at 512 MiB. A separate copy of the December 16 backup
+passed a 1200 to 512 MiB ext4 trial, 63 entries and rollback. This does
+not resize a mounted volume.
+
 ## 2026-12-16 — Restored tenant database inventory
 
 On Ubuntu, the encrypted snapshot restored into a separate directory passed

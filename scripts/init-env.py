@@ -8,7 +8,7 @@ import secrets
 
 def init_env(root: pathlib.Path, *, school=False) -> None:
     profile = {
-        'MAX_PROJECTS': '5', 'USER_STORAGE_MB': '512',
+        'MAX_PROJECTS': '2', 'USER_STORAGE_MB': '512',
         'PROJECT_STORAGE_MB': '512', 'PLATFORM_STORAGE_MB': '163840',
     } if school else {}
     generated = {
@@ -49,7 +49,7 @@ def init_env(root: pathlib.Path, *, school=False) -> None:
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--school', action='store_true',
-                        help='Fresh setup only: five projects sharing 512 MiB, 160 GiB platform budget')
+                        help='Fresh setup only: two projects sharing 512 MiB, 160 GiB platform budget')
     args = parser.parse_args()
     try:
         init_env(pathlib.Path(__file__).resolve().parents[1], school=args.school)

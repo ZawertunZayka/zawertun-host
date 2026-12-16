@@ -24,7 +24,7 @@ class SchoolSetup(unittest.TestCase):
         self.assertEqual(self.env.stat().st_mode & 0o777, 0o600)
         original = self.env.read_text()
         self.assertEqual(parse_policy(original), {
-            'MAX_PROJECTS': '5', 'USER_STORAGE_MB': '512', 'STORAGE_MODE': 'account',
+            'MAX_PROJECTS': '2', 'USER_STORAGE_MB': '512', 'STORAGE_MODE': 'account',
             'PLATFORM_STORAGE_MB': '163840', 'HOST_DISK_RESERVE_MB': '5120',
         })
         self.assertIn('\nPROJECT_STORAGE_MB=512\n', original)
