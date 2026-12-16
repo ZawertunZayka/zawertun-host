@@ -1,3 +1,10 @@
+## 16 grudnia 2026 — Powrót po przerwie
+
+- [x] Kontrola aktywnych PHP i SFTP oraz odtwarzanie przez broker.
+- [x] Test aktualizacji reguł w osobnej sieci IPv4 i IPv6.
+- [ ] Pełna próba zatrzymania i wznowienia na osobnej instalacji Ubuntu.
+- [ ] Pomiar czasu zimnego startu 300 pul na dysku HDD.
+
 ## 16 grudnia 2026 — Aktualizacja brokera
 
 - [x] Próba atomowej wymiany i wycofania na izolowanej kopii skryptów Ubuntu.

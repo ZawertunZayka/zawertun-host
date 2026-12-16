@@ -1283,3 +1283,65 @@ limitu. Gotowość następuje dopiero po utworzeniu gniazda brokera.
 Tryb --restore nie przedłuża limitu. Sprawdź stan i dziennik jednostki
 zawertun-storage.service zanim odblokujesz Docker po awarii.
 Zasady TimeoutStartSec opisuje [systemd.service](https://man7.org/linux/man-pages/man5/systemd.service.5.html).
+
+### Zachowanie stanu PHP i SFTP w uzgodnionym oknie
+
+Kontenery projektów powstają poza Compose. Po świadomym zatrzymaniu
+przez operatora mogą pozostać wyłączone. Narzędzie quota_runtime.py
+obsługuje dedykowany host Ubuntu, lokalny broker Node i bazę zawertun.
+Nie używaj go przy eksperymentalnym właścicielu Rust. Przed oknem sprawdź
+zgodność bieżących kontenerów i wpisów w PostgreSQL bez zmiany ich stanu.
+
+```bash
+python3 -B scripts/quota_runtime.py preview
+```
+
+W oknie zamknij ruch i poczekaj na zakończenie sesji HTTP, terminali,
+transferów i innych zapisów. Zamknij sesje net2ftp. Narzędzie nie sprawdza,
+czy użytkownicy zakończyli pracę. Nie odtwarza tymczasowych sesji.
+Zatrzymaj panel, tunel, konsole i pozostałe usługi zapisujące. Przed
+wyłączeniem baz i Dockera pozostaw uruchomione tylko zh-postgres,
+zh-mariadb, zh-runtime i zatwierdzone kontenery projektów. Przygotuj
+ten sam prywatny katalog dowodów i identyfikator partii co dla migracji.
+
+```bash
+rt=(--batch "$batch" --evidence "$evidence")
+python3 -B scripts/quota_runtime.py capture "${rt[@]}"
+```
+
+Zapisz runtime_sha256 poza katalogiem roboczym jako runtime_sha.
+Porównaj liczbę aktywnych kontenerów z inwentaryzacją. Dopiero wtedy
+zatrzymaj przez broker wcześniej uruchomione SFTP i PHP. Inny aktywny
+kontener lub zmieniona konfiguracja powoduje odmowę.
+
+```bash
+rt+=(--runtime-sha256 "$runtime_sha")
+python3 -B scripts/quota_runtime.py drain "${rt[@]}"
+```
+
+Po potwierdzeniu drain zatrzymaj bazy i runtime, dalej stosuj procedurę
+blokowania usług i migracji. Przy utracie odpowiedzi ponów tę samą fazę
+po sprawdzeniu stanu. Nie edytuj plików runtime-*. Po zakończeniu apply
+lub rollback wymagane są archived, verify-boot i verify-broker. Zachowaj
+nowy broker do weryfikacji. Przywróć izolację sieci i Docker w bezpiecznej
+kolejności. Przed otwarciem ruchu uruchom wyłącznie trzy usługi bazowe
+z katalogu instalacji i poczekaj na ich healthcheck. Sprawdź również
+czy na hoście działa właściwa ochrona sieci i nie ruszyły inne usługi.
+
+```bash
+(cd /opt/zawertun-host && docker compose up -d --wait --no-deps postgres mariadb runtime)
+python3 -B scripts/quota_runtime.py resume "${rt[@]}" --direction "$direction" --snapshot-sha256 "$digest"
+```
+
+Resume wymaga potwierdzonej wersji dziennika i ponownie wykonuje
+verify-broker. Sprawdza właściciela, generację, pełne identyfikatory
+kontenerów i obrazów, sieć i przypisanie portu SFTP do 127.0.0.1.
+Uruchamia po jednym kontenerze przez broker z kontrolą zasobów. PHP
+wraca przed SFTP. Sprawdź verified_running przed przywróceniem pozostałych
+usług. Potwierdzenie końcowe blokuje ponowne użycie starej listy.
+
+Jeśli port SFTP zmienił się, wystąpił błąd lub anulowano migrację przed
+zamknięciem dziennika, pozostaw ruch zamknięty. Uzgodnij stan ręcznie
+z prywatnym rejestrem i PostgreSQL. Nie włączaj wszystkich kontenerów
+według prefiksu nazw. Próbne uruchomienie na środowisku testowym jest
+wymagane przed wykorzystaniem mechanizmu na danych uczniów.

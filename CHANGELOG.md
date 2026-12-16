@@ -1,3 +1,11 @@
+## 2026-12-16 — Startup, routing and service recovery
+
+- Preserve Ubuntu isolation during service stops and update each family
+  in one transaction. Allow slow pool recovery while it makes progress.
+- Check existing Caddy and MariaDB attachments before reconnection.
+- Add a private capture, drain and selective resume procedure for approved
+  PHP and SFTP containers across a completed quota migration.
+
 ## 2026-12-16 — Broker release switch
 
 - Stage the four Ubuntu storage modules together and retain the original

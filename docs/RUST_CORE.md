@@ -1,3 +1,10 @@
+## 16 grudnia 2026 — Granica odpowiedzialności przy migracji
+
+Operacje drain i resume podczas zmiany limitu obsługują obecny broker
+Node przez lokalne gniazdo. Narzędzie nie przełącza właściciela Dockera
+na Rust. Nie uruchamiaj go równolegle z eksperymentalnym runtime.
+Szczegóły znajdują się w SHARED_ACCOUNT_STORAGE.md.
+
 ## 16 grudnia 2026 — Kolejka uruchamiania PHP
 
 Czas oczekiwania obejmuje wejście do planisty i odbiór wyniku. Odmowa

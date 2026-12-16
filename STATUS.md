@@ -1,3 +1,19 @@
+## 2026-12-16 — Classroom routing and maintenance recovery
+
+The private Ubuntu kit includes a bounded progress notifier, a broker
+release candidate and project runtime inventory. Live read-only preview
+matched one PHP runtime. The live services and quotas did not change.
+The new kit passed the private PostgreSQL rehearsal and two exchanges
+in each direction on an isolated copy. Capture, drain and resume used
+simulated Docker and SQL boundaries locally. No production drain was run.
+
+Local tests passed for 258 backend cases, 40 runtime cases, 279 Python
+cases (one additional skip for unavailable restic), Ubuntu install and
+rollback checks and isolated nft-backed IPv4/IPv6 rules. A synthetic
+100-network daemon fixture behind the real broker needed 102 reads and
+zero reconnects on a healthy reload. Full-stack 300-site acceptance,
+a real cold HDD boot and maintenance recovery remain unverified.
+
 ## 2026-12-16 — Atomic broker deployment rehearsal
 
 A private release with a replacement scripts directory is staged on Ubuntu.
