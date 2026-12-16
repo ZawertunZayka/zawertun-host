@@ -11,6 +11,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("set ZAWERTUN_EXPERIMENTAL_RUNTIME=1 for the isolated experiment".into());
     }
     let args: Vec<_> = env::args_os().collect();
+    if args.len() == 3 && args[1] == "--audit-running-recovery" {
+        let socket = args[2].to_str().ok_or("invalid Docker socket path")?;
+        runtime_exercise::run(socket, runtime_exercise::Mode::AuditRunning)
+            .await
+            .map_err(std::io::Error::other)?;
+        println!(
+            "recovered_running=1 fence_retained=true writer_ready=false host_attestation=false"
+        );
+        return Ok(());
+    }
     if args.len() == 3 && args[1] == "--audit-pending-stop" {
         let socket = args[2].to_str().ok_or("invalid Docker socket path")?;
         runtime_exercise::run(socket, runtime_exercise::Mode::AuditPendingStop)

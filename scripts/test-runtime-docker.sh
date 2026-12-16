@@ -688,7 +688,7 @@ runtime_binary="$root/rust/target/debug/zawertun-runtime-inspector"
 # probes have completed; this one isolated PHP workload is now explicitly idle.
 docker stop --time 5 "$container_id" >/dev/null
 [[ $(docker inspect "$container_id" --format '{{.State.Running}}') == false ]] || exit 1
-if [[ ${ZAWERTUN_TEST_CRASH_DRAIN:-0} == 1 ]]; then
+if [[ ${ZAWERTUN_TEST_CRASH_DRAIN:-0} == 1 || ${ZAWERTUN_TEST_CRASH_RUNNING:-0} == 1 ]]; then
   # The normal lifecycle runs separately. This fresh fixture never clears
   # the dirty marker or reuses an earlier manager's socket directory.
   "$runtime_binary" --exercise-php-runtime /var/run/docker.sock > "$lab_root/writer.log" &
@@ -717,12 +717,19 @@ if [[ ${ZAWERTUN_TEST_CRASH_DRAIN:-0} == 1 ]]; then
     echo 'Restart admitted a writer with unresolved leases.' >&2; exit 1
   fi
   grep -Fq 'disposable runtime recovery required' "$lab_root/fenced.log"
-  result=$(timeout 45s "$runtime_binary" --audit-pending-stop /var/run/docker.sock)
-  [[ $result == 'manual_stop_pending=1 fence_retained=true writer_ready=false host_attestation=false' ]]
+  if [[ ${ZAWERTUN_TEST_CRASH_RUNNING:-0} == 1 ]]; then
+    result=$(timeout 45s "$runtime_binary" --audit-running-recovery /var/run/docker.sock)
+    [[ $result == 'recovered_running=1 fence_retained=true writer_ready=false host_attestation=false' ]]
+    echo 'Verified reconstruction of the running project under the original recovery fence.'
+  else
+    result=$(timeout 45s "$runtime_binary" --audit-pending-stop /var/run/docker.sock)
+    [[ $result == 'manual_stop_pending=1 fence_retained=true writer_ready=false host_attestation=false' ]]
+    echo 'Verified pending manual stop after manager crash.'
+  fi
   [[ $(state) == "$before" && $(stat -c '%d:%i' "$lab_root/runtime-recovery.required") == "$fence" ]]
   [[ $(docker inspect "$sftp_container_id" --format '{{.State.Running}}') == false ]]
   probe_php
-  echo 'Verified SIGKILL during committed manual drain, exclusive writer, persistent fence and unchanged PHP process.'
+  echo 'Verified SIGKILL with an outstanding lease, exclusive writer, persistent fence and unchanged PHP process.'
   exit 0
 fi
 # Only the gateway socket directory is mounted. No project network, runtime

@@ -1,3 +1,13 @@
+## 2026-12-16 — Recovery of enabled PHP after manager death
+
+The hosted lab now tests a separate crash before any manual stop. The
+read-only recovery path accounts for the surviving PHP container, checks
+the stopped SFTP companion and repeats Docker and SQL validation before
+exiting with the recovery fence intact. Local workspace tests passed
+328 cases, with two integrations left to their dedicated runners.
+Formatting and workspace clippy passed. This does not activate the writer,
+restore consumer leases or demonstrate full-host reboot recovery.
+
 ## 2026-12-15 — Scheduler lifecycle
 
 Two regressions were reproduced before the change. A synchronous panic

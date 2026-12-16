@@ -193,6 +193,7 @@ async fn wait_for_signal(path: &Path, seconds: usize) -> Result<(), String> {
 pub enum Mode {
     Exercise,
     AuditStopped,
+    AuditRunning,
     AuditPendingStop,
 }
 pub async fn run(socket: &str, mode: Mode) -> Result<(), String> {
@@ -290,6 +291,13 @@ pub async fn run(socket: &str, mode: Mode) -> Result<(), String> {
                     .map_err(|_| "disposable runtime recovery required")?,
             ),
             None,
+            "running",
+            Desired::Enabled,
+            0,
+        ),
+        Mode::AuditRunning => (
+            None,
+            Some(RecoveryWitness::open(&directory).map_err(|_| "intact recovery marker required")?),
             "running",
             Desired::Enabled,
             0,
@@ -419,7 +427,7 @@ pub async fn run(socket: &str, mode: Mode) -> Result<(), String> {
         .await
         .map_err(|error| format!("disposable discovery rejected: {error:?}"))?;
     if first.containers().len() != 2 {
-        return Err("disposable fleet must contain only stopped PHP and native SFTP".into());
+        return Err("disposable fleet must contain only PHP and native SFTP".into());
     }
     let network_labels = first
         .networks()
@@ -435,7 +443,7 @@ pub async fn run(socket: &str, mode: Mode) -> Result<(), String> {
     {
         return Err("disposable network ownership mismatch".into());
     }
-    let expect_running = mode == Mode::AuditPendingStop;
+    let expect_running = matches!(mode, Mode::AuditPendingStop | Mode::AuditRunning);
     let raw = first
         .containers()
         .get(&container_id)
@@ -549,7 +557,7 @@ pub async fn run(socket: &str, mode: Mode) -> Result<(), String> {
     )
     .map_err(|error| format!("disposable fleet rejected: {error:?}"))?;
     if first_fleet.projects().len() != 1
-        || first_fleet.projects()[0].project.running
+        || first_fleet.projects()[0].project.running != expect_running
         || first_fleet.companions().len() != 1
         || first_fleet.companions()[0].running
     {
@@ -639,7 +647,7 @@ pub async fn run(socket: &str, mode: Mode) -> Result<(), String> {
     )
     .map_err(|error| format!("disposable startup rejected: {error:?}"))?;
     if prepared.summary().projects != 1
-        || prepared.summary().running_projects != 0
+        || prepared.summary().running_projects != usize::from(expect_running)
         || prepared.summary().companions != 1
         || prepared.summary().running_companions != 0
     {
@@ -648,7 +656,7 @@ pub async fn run(socket: &str, mode: Mode) -> Result<(), String> {
     let store = IntentStore::new(pool.clone());
     let guard = ApprovedPhpStartGuard::new(
         snapshots.clone(),
-        approved_records,
+        approved_records.clone(),
         2,
         Duration::from_secs(3),
     )
@@ -661,11 +669,11 @@ pub async fn run(socket: &str, mode: Mode) -> Result<(), String> {
         )
         .await
         .map_err(|error| format!("disposable recovery rejected: {error:?}"))?;
-    if pending.summary().running != 0 || pending.summary().projects != 1 {
+    if pending.summary().running != usize::from(expect_running) || pending.summary().projects != 1 {
         return Err("unexpected recovered disposable fleet state".into());
     }
     if mode != Mode::Exercise {
-        // Keep ownership in PendingActivation. A stopped fleet alone cannot
+        // Keep ownership in PendingActivation. A matching fleet alone cannot
         // prove consumer quiescence. Never construct commands on this path.
         if pending.summary().suspended != 0
             || pending.summary().manual_stop_pending != 0
@@ -675,7 +683,36 @@ pub async fn run(socket: &str, mode: Mode) -> Result<(), String> {
                 .map_err(|_| "recovered intent missing")?
                 != records[0].intent
         {
-            return Err("manual stop recovery mismatch".into());
+            return Err("disposable recovery intent mismatch".into());
+        }
+        if mode == Mode::AuditRunning {
+            // A container ID survives a Docker restart. Confirm the same
+            // process and configuration still back the reconstructed charge.
+            let last = discover(&reader, DiscoveryConfig::default())
+                .await
+                .map_err(|_| "running recovery rediscovery failed")?;
+            if last.containers().len() != 2
+                || last.networks().len() != 2
+                || last.volumes().len() != 1
+            {
+                return Err("unexpected inventory at recovery completion".into());
+            }
+            verify_approved_php_snapshot(&last, &approved_records, &image, &audit)
+                .map_err(|_| "running PHP failed final audit")?;
+            verify_native_snapshot(&last, &native_records, &native_image, &native_audit)
+                .map_err(|_| "SFTP failed final recovery audit")?;
+            unchanged_php_inventory(&second, &last, &records, &audit)
+                .map_err(|_| "running PHP changed during recovery")?;
+            unchanged_native_inventory(&second, &last, &native_records)
+                .map_err(|_| "SFTP changed during recovery")?;
+            snapshots
+                .revalidate_approved(&approved_records, 1)
+                .await
+                .map_err(|_| "running PHP approval changed during recovery")?;
+            native_snapshots
+                .revalidate(&native_records, 300)
+                .await
+                .map_err(|_| "SFTP approval changed during recovery")?;
         }
         let witness = witness.ok_or("recovery marker missing")?;
         witness

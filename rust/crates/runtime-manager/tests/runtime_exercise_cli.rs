@@ -38,3 +38,17 @@ fn disposable_flags_do_not_allow_a_remote_or_alternative_docker_socket() {
         String::from_utf8_lossy(&output.stderr).contains("disposable local Docker socket required")
     );
 }
+
+#[test]
+fn running_recovery_requires_disposable_environment() {
+    let output = Command::new(env!("CARGO_BIN_EXE_zawertun-runtime-inspector"))
+        .env_clear()
+        .env("ZAWERTUN_EXPERIMENTAL_RUNTIME", "1")
+        .args(["--audit-running-recovery", "/var/run/docker.sock"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr)
+        .contains("missing disposable runtime configuration"));
+    assert!(output.stdout.is_empty());
+}

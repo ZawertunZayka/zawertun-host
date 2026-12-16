@@ -29,18 +29,21 @@ const socketPath=root+'/control.sock';
 // Hold an admitted HTTP lease without completing it. The lost lease is
 // deliberate. A restart cannot infer consumer quiescence from a dead peer.
 await runtimeActivityClient(socketPath)({owner,project,kind:'http'});
-const response=await new Promise((resolve,reject)=>{
- const req=request({socketPath,path:'/v1/projects/'+project+'/owners/'+owner+'/stop',
-  method:'POST',agent:false,signal:AbortSignal.timeout(20000),headers:{'Content-Type':'application/json'}
- },resolve);
- req.on('error',reject);
- req.end(JSON.stringify({actor:owner,epoch:project,revision:0}));
-});
-assert.equal(response.statusCode,200);
-let body='';
-for await(const chunk of response){
- body+=chunk;
- assert.ok(body.length<=4096);
+// The running recovery case deliberately leaves the original enabled intent.
+if(env.ZAWERTUN_TEST_CRASH_RUNNING!=='1'){
+ const response=await new Promise((resolve,reject)=>{
+  const req=request({socketPath,path:'/v1/projects/'+project+'/owners/'+owner+'/stop',
+   method:'POST',agent:false,signal:AbortSignal.timeout(20000),headers:{'Content-Type':'application/json'}
+  },resolve);
+  req.on('error',reject);
+  req.end(JSON.stringify({actor:owner,epoch:project,revision:0}));
+ });
+ assert.equal(response.statusCode,200);
+ let body='';
+ for await(const chunk of response){
+  body+=chunk;
+  assert.ok(body.length<=4096);
+ }
+ assert.ok(response.complete);
+ assert.deepEqual(JSON.parse(body),{epoch:project,revision:1,desired:'manual_stopped',application:'draining'});
 }
-assert.ok(response.complete);
-assert.deepEqual(JSON.parse(body),{epoch:project,revision:1,desired:'manual_stopped',application:'draining'});

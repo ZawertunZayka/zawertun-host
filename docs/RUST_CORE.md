@@ -658,3 +658,18 @@ rozpoznać niezakończone zatrzymanie bez zmiany procesu PHP. Test
 sprawdza też tożsamość znacznika awarii i stan towarzyszącego SFTP.
 Nie potwierdza odtworzenia sesji, wznowienia zapisu ani restartu hosta.
 Nie uruchamiać na działającej instalacji.
+
+## Odzyskanie nadal działającego PHP
+
+W trybie laboratoryjnym `--audit-running-recovery` proces przejmuje blokadę
+zapisu i wymaga zachowanego znacznika awarii. Sprawdza uruchomiony kontener
+PHP, stan enabled w PostgreSQL oraz zatrzymany kontener SFTP. Odtwarza
+rezerwację z rzeczywistych limitów w tym samym rejestrze zasobów, którego
+używa zwykły start. Po rekonstrukcji sprawdza ponownie skład środowiska,
+konfigurację kontenerów, sieci, uprawnienia i znacznik awarii. Kończy pracę
+bez otwierania gniazd sterujących i bez usuwania blokady ponownego startu.
+
+W osobnej próbie CI klient uzyskuje rezerwację HTTP bez żądania zatrzymania.
+Po SIGKILL weryfikowane są PID, czas startu, tożsamość kontenera i odpowiedź PHP.
+To test jednego projektu z odłączonym klientem. Nie odtwarza sesji użytkowników
+i nie uprawnia do włączenia zarządcy w produkcji.
