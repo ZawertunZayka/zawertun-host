@@ -1,5 +1,22 @@
 import assert from 'node:assert/strict';
 import {performance} from 'node:perf_hooks';
+import {setTimeout as delay} from 'node:timers/promises';
+
+// This function also runs in the disposable backend container. All dependencies
+// are arguments because the test suite is not installed in the production image.
+export async function seedUsers(tx,config,rows,termsVersion,createHash){
+ // Same capacity lock and account defaults as the registration endpoints.
+ await tx`select pg_advisory_xact_lock(1539869213)`;
+ const [{count}]=await tx`select count(*)::int as count from users`;
+ if(count+rows.length>config.MAX_USERS||config.MAX_PROJECTS<1)return false;
+ for(const r of rows){
+  await tx`insert into users(id,username,email,password_hash,email_verified,terms_version,terms_accepted_at,max_projects)
+    values (${r.id},${r.username},${r.email},'fixture-no-password',true,${termsVersion},now(),${config.MAX_PROJECTS})`;
+  await tx`insert into sessions(id,user_id,expires_at,created_at,auth_method,mfa_verified)
+    values(${createHash('sha256').update(r.token).digest('hex')},${r.id},now()+interval '12 hours',now(),'local',false)`;
+ }
+ return true;
+}
 
 export function workload(profile='php',active=profile==='mixed'?'30':'300'){
  assert.ok(['mixed','php'].includes(profile),'Expected mixed or php profile');
@@ -39,7 +56,7 @@ export function summarize(outcomes,elapsed){
  const total=outcomes.length;
  const percentile=p=>durations[Math.ceil(p*total)-1];
  const http503=statuses[503]??0;
- return {total,statuses,matchingResponses,successful,http503,otherErrors:total-successful-http503,
+ return {total,statuses,matchingResponses,successful,http503,http429:statuses[429]??0,otherErrors:total-successful-http503,
   successRate:successful/total,totalMs:elapsed,rps:total*1000/elapsed,successfulRps:successful*1000/elapsed,
   p50Ms:percentile(.5),p95Ms:percentile(.95),p99Ms:percentile(.99)};
 }
@@ -69,18 +86,20 @@ export async function wave(targets,clients,request){
 
 // Long runs retain bounded latency histograms, never a list of requests.
 // Bucket upper bounds are in whole milliseconds. Overflow is reported explicitly.
-export function soakOptions(minutes='0',clients='30'){
+export function soakOptions(minutes='0',clients='30',maxRps='0'){
  assert.match(minutes,/^(0|[1-9][0-9]{0,2})$/);
  assert.ok(Number(minutes)<=480,'Soak duration exceeds the fixture session budget');
  assert.ok(['10','30','50','100','300'].includes(clients));
- return {durationMs:Number(minutes)*60000,clients:Number(clients)};
+ assert.match(maxRps,/^(0|[1-9][0-9]{0,2}|1000)$/);
+ return {durationMs:Number(minutes)*60000,clients:Number(clients),maxRps:Number(maxRps)};
 }
 
-export async function soak(targets,{durationMs,clients},request,{
- now=()=>performance.now(),stop=()=>false,checkpoint=()=>{}
+export async function soak(targets,{durationMs,clients,maxRps=0},request,{
+ now=()=>performance.now(),sleep=delay,stop=()=>false,checkpoint=()=>{}
 }={}){
  assert.ok(targets.length&&Number.isInteger(clients)&&clients>0&&clients<=300);
  assert.ok(Number.isInteger(durationMs)&&durationMs>0&&durationMs<=480*60000);
+ assert.ok(Number.isInteger(maxRps)&&maxRps>=0&&maxRps<=1000);
  const aggregate=latencyMeter();
  const byRuntime=new Map();
  for(const {runtime} of targets){
@@ -88,9 +107,28 @@ export async function soak(targets,{durationMs,clients},request,{
  }
  const start=now(),end=start+durationMs;
  let next=0,checkpointAt=start+60000,failure;
+ // Serialize start permits only, never HTTP requests. One timer across the
+ // workers, and missed intervals are discarded instead of saved as credits.
+ let gate=Promise.resolve(),allowedAt=start;
+ async function permit(){
+  while(!failure&&!stop()){
+   const time=now();
+   if(time>=end)return false;
+   if(time>=allowedAt){
+    allowedAt=time+1000/maxRps;
+    return true;
+   }
+   await sleep(Math.ceil(Math.min(end,allowedAt)-time));
+  }
+  return false;
+ }
  async function worker(){
   try{
    while(!failure&&!stop()&&now()<end){
+    if(maxRps){
+     gate=gate.then(permit);
+     if(!await gate||failure||stop()||now()>=end)break;
+    }
     const target=targets[next++%targets.length];
     const outcome=await request(target);
     aggregate.record(outcome);
@@ -106,7 +144,7 @@ export async function soak(targets,{durationMs,clients},request,{
  await Promise.all(Array.from({length:clients},worker));
  if(failure)throw failure;
  const totalMs=now()-start;
- return {durationMs,clients,totalMs,interrupted:stop(),...aggregate.report(totalMs),
+ return {durationMs,clients,maxRps,totalMs,interrupted:stop(),...aggregate.report(totalMs),
   byRuntime:Object.fromEntries([...byRuntime].map(([key,meter])=>[key,meter.report(totalMs)]))};
 }
 
@@ -134,7 +172,7 @@ function latencyMeter(){
   }
   return null;
  }
- function counts(){return {total,successful,http503:statuses[503]??0,bodyMismatches};}
+ function counts(){return {total,successful,http503:statuses[503]??0,http429:statuses[429]??0,bodyMismatches};}
  function report(totalMs){
   return {...counts(),statuses,otherErrors:total-successful-(statuses[503]??0),
    successRate:total?successful/total:0,rps:totalMs?1000*total/totalMs:0,

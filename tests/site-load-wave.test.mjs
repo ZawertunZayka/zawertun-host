@@ -142,3 +142,79 @@ test('VM windows exclude guest double counting, stolen time, idle and IO wait',a
  assert.throws(()=>resourceWindow(before,{...after,cpu:'cpu 10'}));
  assert.throws(()=>resourceWindow(before,{...after,availableKiB:NaN}));
 });
+
+test('paced soak limits aggregate starts, retains every 429 and respects the client cap',async()=>{
+ const {soak,soakOptions}=await import('./site-load-wave.mjs');
+ assert.equal(soakOptions('60').maxRps,0);
+ assert.equal(soakOptions('60','30','30').maxRps,30);
+ for(const invalid of ['','01','-1','1.5','2e1','1001'])assert.throws(()=>soakOptions('60','30',invalid));
+ const targets=[{runtime:'static'},{runtime:'php'}];
+ const starts=[],checkpoints=[];
+ let clock=0,running=0,peak=0;
+ const stats=await soak(targets,{durationMs:60000,clients:3,maxRps:2},async target=>{
+  starts.push(clock);
+  peak=Math.max(peak,++running);
+  await new Promise(resolve=>setImmediate(resolve));
+  running--;
+  return target.runtime==='static'?{status:429,valid:false,ms:100}:{status:200,valid:true,ms:3};
+ },{now:()=>clock,sleep:async ms=>{clock+=ms;},checkpoint:row=>checkpoints.push(row)});
+ assert.deepEqual(starts,Array.from({length:120},(_,i)=>i*500));
+ assert.equal(peak,3);
+ assert.equal(running,0);
+ assert.equal(stats.maxRps,2);
+ assert.equal(stats.http429,60);
+ assert.equal(stats.byRuntime.static.http429,60);
+ assert.equal(stats.byRuntime.php.http429,0);
+ assert.equal(stats.successRate,.5);
+ assert.equal(stats.p95Ms,100);
+ assert.equal(checkpoints.at(-1).http429,60);
+ const short=summarize([{status:429,valid:false,ms:12}],12);
+ assert.equal(short.http429,1);
+ assert.equal(short.successful,0);
+});
+
+test('paced soak discards delayed permits and never starts after stop or deadline',async()=>{
+ const {soak}=await import('./site-load-wave.mjs');
+ let clock=0,interrupt=false;
+ const starts=[];
+ const options={durationMs:1000,clients:10,maxRps:10};
+ const request=async()=>{
+  starts.push(clock);
+  return {status:200,valid:true,ms:1};
+ };
+ const stats=await soak([1],options,request,{
+  now:()=>clock,sleep:async ms=>{clock+=ms+(clock===0?550:0);}
+ });
+ assert.deepEqual(starts,[0,650,750,850,950]);
+ assert.equal(stats.totalMs,1000);
+ starts.length=0;
+ const stopped=await soak([1],options,request,{
+  now:()=>clock,sleep:async ms=>{clock+=ms;interrupt=true;},stop:()=>interrupt
+ });
+ assert.equal(stopped.interrupted,true);
+ assert.deepEqual(starts,[1000]);
+});
+
+test('fixture seed serializes account capacity checks and uses the configured per-user quota',async()=>{
+ const {seedUsers}=await import('./site-load-wave.mjs');
+ const {createHash}=await import('node:crypto');
+ const log=[];
+ const rows=[{id:'one',username:'first',email:'first@example.test',token:'test-key'}];
+ const tx=async(parts,...values)=>{
+  log.push([parts.join('?'),values]);
+  return [{count:299}];
+ };
+ for(const cfg of [{MAX_USERS:299,MAX_PROJECTS:1},{MAX_USERS:300,MAX_PROJECTS:0}]){
+  assert.equal(await seedUsers(tx,cfg,rows,'v1',createHash),false);
+  assert.equal(log.length,2);
+  assert.match(log[0][0],/pg_advisory_xact_lock\(1539869213\)/);
+  assert.match(log[1][0],/count.*from users/);
+  log.length=0;
+ }
+ assert.equal(await seedUsers(tx,{MAX_USERS:300,MAX_PROJECTS:1},rows,'v1',createHash),true);
+ assert.equal(log.length,4);
+ assert.match(log[2][0],/insert into users/);
+ assert.equal(log[2][1].at(-1),1);
+ assert.match(log[3][0],/insert into sessions/);
+ assert.equal(log[3][1][0],createHash('sha256').update(rows[0].token).digest('hex'));
+});

@@ -2,9 +2,9 @@
 // ZAWERTUN_LOAD_PROFILE=mixed ZAWERTUN_LOAD_ACTIVE_PHP=30 selects 200 static
 // plus 100 PHP, manually stopping 70 PHP fixtures during provisioning.
 // Only project storage mode has verified archive cleanup paths in this script.
-import {resourceWindow,probe,wave,workload,soak,soakOptions} from './site-load-wave.mjs';
+import {seedUsers,resourceWindow,probe,wave,workload,soak,soakOptions} from './site-load-wave.mjs';
 import assert from 'node:assert/strict';
-import {randomBytes,randomUUID,createHash} from 'node:crypto';
+import {randomBytes,randomUUID} from 'node:crypto';
 import {spawn,spawnSync} from 'node:child_process';
 import {lstatSync,mkdirSync,mkdtempSync,writeFileSync,readFileSync,unlinkSync} from 'node:fs';
 import https from 'node:https';
@@ -17,12 +17,12 @@ const marker=lstatSync('/etc/zsti-disposable-test');
 assert.ok(marker.isFile()&&marker.uid===0,'The disposable VM marker must be a root-owned regular file');
 const origin='https://localhost:8443';
 const {projects,...plan}=workload(process.env.ZAWERTUN_LOAD_PROFILE,process.env.ZAWERTUN_LOAD_ACTIVE_PHP);
-const longRun=soakOptions(process.env.ZAWERTUN_SOAK_MINUTES,process.env.ZAWERTUN_SOAK_CLIENTS);
+const longRun=soakOptions(process.env.ZAWERTUN_SOAK_MINUTES,process.env.ZAWERTUN_SOAK_CLIENTS,process.env.ZAWERTUN_SOAK_MAX_RPS);
 const count=projects.length;
 const tag=randomBytes(6).toString('hex');
 const accounts=Array.from({length:count},(_,i)=>({...projects[i],id:randomUUID(),token:randomBytes(32).toString('hex'),username:`load_${tag}_${i}`,email:`load_${tag}_${i}@example.test`,slug:`load-${tag}-${i}`}));
 const created=[];
-const results={plan,target:count,waves:[],created:0,createFailures:[],http:{},samples:[],cleanupFailures:[],passed:false,limitations:['Synthetic database sessions bypass registration and Microsoft login','One project per owner in project storage mode. Inactive PHP projects are manually stopped. No automatic wake test','Traffic is local and does not include Cloudflare or external network','The platform limits remain enabled; refusing creation is a test failure']};
+const results={plan,soakOptions:longRun,target:count,waves:[],created:0,createFailures:[],http:{},samples:[],cleanupFailures:[],passed:false,limitations:['Synthetic database sessions bypass registration and Microsoft login','One project per owner in project storage mode. Inactive PHP projects are manually stopped. No automatic wake test','Traffic is local and does not include Cloudflare or external network','The platform limits remain enabled; refusing creation is a test failure']};
 results.fixtureUsers=accounts.map(({id,username,slug,runtime,active})=>({id,username,slug,runtime,active}));
 mkdirSync('/var/lib/zawertun-test-evidence',{recursive:true,mode:0o700});
 const evidence=mkdtempSync('/var/lib/zawertun-test-evidence/php-300-');
@@ -82,8 +82,28 @@ try{
  const options=await api('/auth/options');
  assert.equal(options.status,200);assert.equal(options.body.mode,'legacy','Use legacy authentication on the isolated stack for synthetic sessions');assert.equal(options.body.registrationOpen,false,'Keep public registration closed');
  const health=await api('/health');assert.equal(health.status,200,'Stack must be healthy before test');
- const seed=`import {sql} from './src/db.ts';import {config} from './src/config.ts';import {CURRENT_TERMS_VERSION} from './src/terms.ts';import {createHash} from 'node:crypto';let input='';for await(const c of process.stdin)input+=c;const rows=JSON.parse(input);if(config.STORAGE_MODE!=='project'||config.BASE_DOMAIN!=='zawertun.com')throw Error('Expected project storage and isolated test domain');if(config.AUTH_MODE!=='legacy'||config.REGISTRATION_OPEN==='true')throw Error('Legacy closed fixture required');await sql.begin(async tx=>{for(const r of rows){await tx\`insert into users(id,username,email,password_hash,email_verified,terms_version,terms_accepted_at,max_projects) values (\${r.id},\${r.username},\${r.email},'fixture-no-password',true,\${CURRENT_TERMS_VERSION},now(),5)\`;await tx\`insert into sessions(id,user_id,expires_at,created_at,auth_method,mfa_verified) values(\${createHash('sha256').update(r.token).digest('hex')},\${r.id},now()+interval '12 hours',now(),'local',false)\`;}});await sql.end();`;
- seeded=true;inside(seed,accounts);
+ const seed=`
+  import {sql} from './src/db.ts';
+  import {config} from './src/config.ts';
+  import {CURRENT_TERMS_VERSION} from './src/terms.ts';
+  import {createHash} from 'node:crypto';
+  let input='';for await(const c of process.stdin)input+=c;
+  const rows=JSON.parse(input);
+  if(config.STORAGE_MODE!=='project'||config.BASE_DOMAIN!=='zawertun.com')throw Error('Expected project storage and isolated test domain');
+  if(config.AUTH_MODE!=='legacy'||config.REGISTRATION_OPEN==='true')throw Error('Legacy closed fixture required');
+  const accepted=await sql.begin(tx=>(${seedUsers.toString()})(tx,config,rows,CURRENT_TERMS_VERSION,createHash));
+  await sql.end();
+  console.log(accepted?'accepted':'capacity-refused');
+ `;
+ // A process failure can happen after commit. Only an explicit refusal
+ // before inserting anything permits us to skip the existing cleanup barrier.
+ seeded=true;
+ const outcome=inside(seed,accounts).trim();
+ if(outcome==='capacity-refused'){
+  seeded=false;
+  throw Error('Insufficient account or per-user project capacity for these fixtures');
+ }
+ assert.equal(outcome,'accepted','Uncertain fixture seed result');
  sample('before');
  const provisionStart=performance.now();
  for(const a of accounts){

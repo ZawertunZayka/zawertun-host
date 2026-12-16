@@ -38,6 +38,36 @@ liczy odpowiedzi HTTP 200 z błędną treścią. Do zaliczenia testu wymagana
 jest co najmniej jedna pełna runda po aktywnych witrynach bez błędów.
 Raporty komponentów nie potwierdzają wydajności i5 ani HDD.
 
+### Kontrolowany ruch klasy i próba przeciążenia
+
+W izolowanej VM można ustawić wspólny limit żądań rozpoczynanych na sekundę
+podczas próby ciągłej. Poniżej 30 klientów może mieć łącznie do 30 żądań
+w toku. Generator rozpoczyna najwyżej 30 żądań na sekundę w całej grupie.
+
+```sh
+sudo env ZAWERTUN_DISPOSABLE_STACK=true ZAWERTUN_LOAD_PROFILE=mixed \
+  ZAWERTUN_LOAD_ACTIVE_PHP=30 ZAWERTUN_SOAK_MINUTES=60 \
+  ZAWERTUN_SOAK_CLIENTS=30 ZAWERTUN_SOAK_MAX_RPS=30 node tests/php-300-load.mjs
+```
+
+Dopuszczalne wartości ZAWERTUN_SOAK_MAX_RPS to liczby całkowite od 1 do 1000.
+Pominięcie parametru lub ustawienie 0 zachowuje próbę ciągłą bez ograniczania
+tempa. W obu trybach krótkie fale wstępne zachowują pełną współbieżność.
+Generator pomija zaległe terminy, gdy odpowiedzi lub odczyt liczników się
+opóźniają. Sprawdź uzyskane `soak.rps` obok ustawionego `soak.maxRps`.
+Opóźnienie żądania liczymy od wysłania, bez czasu oczekiwania na termin.
+
+Ruch lokalny korzysta z jednego adresu IP. Limit trasy statycznej wynosi
+6000 żądań na minutę. Licznik `http429` obejmuje odrzucone żądania w falach,
+próbie ciągłej i raportach poszczególnych typów witryn. Są one nadal błędami
+ujętymi w `otherErrors` i w percentylach. Nie sumuj tych pól. Wynik przy
+ograniczonym tempie nie potwierdza przepustowości przy przeciążeniu.
+
+Przy tworzeniu kont testowych transakcja zakłada blokadę rejestracji,
+uwzględnia już zajęte miejsca w MAX_USERS i stosuje MAX_PROJECTS z konfiguracji.
+Dla 300 kont przy limicie 300 wymagana jest pusta baza użytkowników na VM.
+Przekroczenie pojemności zatrzymuje przygotowanie przed pierwszym zapisem.
+
 ## Historyczny scenariusz 300 jednoczesnych PHP — 2 grudnia 2026
 
 Poniższy eksperyment dokumentuje wcześniejszy, zastąpiony cel i pozostaje celowo niewykonany. Nie jest obecnym profilem ani domyślną konfiguracją. Samo działanie kontenerów nie określa liczby jednoczesnych żądań ani czasu odpowiedzi.
