@@ -1,6 +1,9 @@
 """Verify encrypted snapshot bytes before permitting local retention."""
 import hashlib
 import json
+import os
+from pathlib import Path
+import shutil
 import re
 import subprocess
 import tarfile
@@ -46,12 +49,30 @@ def compare(stream, expected, directories):
         raise ValueError('Incomplete remote snapshot')
 
 
+def check_local_capacity(root, repository, logical_bytes):
+    """Preflight a local target without assuming compression or deduplication."""
+    if repository.startswith('local:'):
+        repository = repository[6:]
+    elif ':' in repository:
+        return  # The client cannot measure remote storage.
+    if not repository:
+        raise ValueError('Missing repository')
+    target = Path(repository).resolve(strict=True)
+    if root == target or root in target.parents or target in root.parents:
+        raise ValueError('Overlapping backup and repository')
+    # Preserve the platform reserve plus headroom for pack metadata and indexes.
+    margin = max(256 * 1024**2, logical_bytes // 10)
+    if shutil.disk_usage(target).free < 5 * 1024**3 + logical_bytes + margin:
+        raise ValueError('Insufficient local repository capacity')
+
+
 def upload(root, checksums, manifest_hash):
     root = root.resolve(strict=True)
     expected = {name: ((root / name).stat().st_size, digest) for name, digest in checksums.items()}
     expected['SHA256SUMS'] = ((root / 'SHA256SUMS').stat().st_size, manifest_hash)
     expected['.complete'] = (0, hashlib.sha256(b'').hexdigest())
     directories = {'sftp-hostkeys'} if (root / 'sftp-hostkeys').is_dir() else set()
+    check_local_capacity(root, os.environ['RESTIC_REPOSITORY'], sum(size for size, _ in expected.values()))
     # Do not log restic JSON, repository URLs, file names or credentials.
     with subprocess.Popen(['restic', '--json', 'backup', '--tag', 'zawertun-host', '--', str(root)],
                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:

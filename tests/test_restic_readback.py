@@ -9,14 +9,38 @@ import subprocess
 import sys
 import tarfile
 import unittest
+from unittest.mock import patch
+import tempfile
 
 import test_migration as fixture
 
 sys.path.insert(0, str(fixture.SCRIPT.parent))
-from restic_readback import compare, snapshot_id
+from restic_readback import compare, snapshot_id, check_local_capacity
 
 
 class Readback(unittest.TestCase):
+    def test_local_capacity_preserves_reserve_and_rejects_recursive_paths(self):
+        with tempfile.TemporaryDirectory() as parent, patch('restic_readback.shutil.disk_usage') as disk:
+            root = Path(parent).resolve() / 'daily'
+            repo = root.parent / 'repo'
+            root.mkdir()
+            repo.mkdir()
+            for other in (root, root.parent, root / 'inner'):
+                other.mkdir(exist_ok=True)
+                with self.assertRaises(ValueError):
+                    check_local_capacity(root, str(other), 1)
+            check_local_capacity(root, 'sftp:example:/repo', 123)
+            disk.assert_not_called()
+            for prefix in ('', 'local:'):
+                disk.return_value.free = 5 * 1024**3 + 256 * 1024**2
+                with self.assertRaises(ValueError):
+                    check_local_capacity(root, prefix + str(repo), 1)
+                disk.return_value.free += 1
+                check_local_capacity(root, prefix + str(repo), 1)
+                disk.return_value.free = 8 * 1024**3 + 256 * 1024**2
+                with self.assertRaises(ValueError):
+                    check_local_capacity(root, prefix + str(repo), 3 * 1024**3)
+
     def test_require_exact_backup_id(self):
         for identifier in ('a' * 8, 'b' * 64):
             line = json.dumps(dict(message_type='summary', snapshot_id=identifier))

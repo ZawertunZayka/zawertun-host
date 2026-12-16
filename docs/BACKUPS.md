@@ -56,3 +56,14 @@ Przy braku baz użytkowników skrypt tworzy zrzut MariaDB z komentarzem.
 Weryfikacja formatu nie sprawdza poprawności zapytań SQL ani możliwości
 odtworzenia uprawnień. Przed przełączeniem wykonaj próbę przywrócenia
 z niezależnej kopii na odizolowanym hoście.
+
+### Repozytorium na tym samym dysku
+
+Dla lokalnej ścieżki RESTIC_REPOSITORY skrypt przed wysłaniem sprawdza,
+czy poza pełnym rozmiarem migawki zostanie 5 GiB rezerwy i dodatkowe 10%
+na narzut (minimum 256 MiB). Sprawdzenie nie rezerwuje miejsca przed
+innymi procesami. Katalog migawki i repozytorium nie mogą się zawierać.
+Repozytorium na tym samym dysku pozwala odtworzyć wcześniejsze pliki,
+ale nie zabezpiecza przed awarią nośnika. Chroniony katalog lokalny
+zawiera także konfigurację operatora. Zachowaj osobno klucz odzyskiwania.
+Retencja plików lokalnych nie usuwa migawek restic. Monitoruj wolne miejsce.
