@@ -943,3 +943,14 @@ version `ext4-mtime-no-xattrs-v1`. Replaying preparation with older or
 mismatched receipts is refused. Never edit receipts or remove a pending
 journal. For an in-flight legacy batch use its original version for recovery.
 A previous journal hash alone does not attest to the new inventory checks.
+
+### Pule o istniejącym limicie 512 MiB
+
+W partii mieszanej eksport verified zapisuje w prywatnym katalogu dowodów
+plik `unchanged-pools.json` przed `inputs.json`. Wiąże identyfikator partii
+i sumę migawki konfiguracji z SHA-256 każdego niezmienianego obrazu oraz
+jego manifestu. Zachowaj plik z pozostałymi dowodami. Publikacja, aktywacja,
+wycofanie i przeniesienie do archiwum sprawdzają zgodność z tym zapisem.
+Zmiana bajtów przy tej samej wielkości obrazu przerywa operację. Nie
+odtwarzaj brakującego potwierdzenia z aktualnych obrazów. Dla wcześniejszej
+partii użyj wersji narzędzi, która ją rozpoczęła, i utrzymaj blokadę zapisu.

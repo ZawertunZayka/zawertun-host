@@ -84,7 +84,24 @@ def _require_phase(record, row, phase):
         raise ValueError('Uncommitted or unrelated batch member')
 
 
-def _verify_pools(publisher, root, changed, *, retained_at=None, rolled_back=False):
+UNCHANGED = 'unchanged-pools.json'
+UNCHANGED_STAGE = '.unchanged-pools.next'
+
+
+def unchanged_receipt(batch, digest, unchanged):
+    return json.dumps(dict(format='quota-unchanged-v1', batch=batch, snapshot=digest, pools=unchanged),
+                      sort_keys=True, separators=(',', ':')).encode('ascii')
+
+
+def check_unchanged(fd, batch, digest, unchanged):
+    """Only verified export may set this baseline, before publishing SQL inputs."""
+    expected = unchanged_receipt(batch, digest, unchanged) if unchanged else None
+    if (_optional(fd, UNCHANGED_STAGE, INVENTORY_LIMIT) is not None
+            or _optional(fd, UNCHANGED, INVENTORY_LIMIT) != expected):
+        raise ValueError('Stale activation evidence for unchanged pools')
+
+
+def _verify_pools(publisher, root, changed, snapshots, digest, *, retained_at=None, rolled_back=False):
     retained_at = retained_at or {}
     records = publisher.journal.read_batch()
     if {r['owner'] for r in records} != set(changed):
@@ -105,8 +122,8 @@ def _verify_pools(publisher, root, changed, *, retained_at=None, rolled_back=Fal
         inspect = publisher._inspect_rollback_record if rolled_back else publisher._inspect_record
         if inspect(record, retained_at=retained_at)['new_data'] != remaining.pop(owner):
             raise ValueError('Active manifest drift')
-    # Unchanged owners have no copy journal. Pin their already-computed
-    # hashes to the first intent so retry and reverse detect byte drift.
+    # No copy journal exists for these owners. Reuse the hashes read here
+    # for the verified export check as well as the activation token.
     unchanged = {}
     for owner, expected in remaining.items():
         publisher.require_detached(owner, [owner + ".img"])
@@ -117,6 +134,11 @@ def _verify_pools(publisher, root, changed, *, retained_at=None, rolled_back=Fal
         if image_hash is None:
             raise ValueError('Missing unchanged pool')
         unchanged[owner] = {'image': image_hash, 'manifest': current[0]}
+    fd = _POLICY.protected_parent(Path(snapshots) / UNCHANGED)
+    try:
+        check_unchanged(fd, publisher.journal.batch_id, digest, unchanged)
+    finally:
+        os.close(fd)
     return records, unchanged
 
 
@@ -205,7 +227,7 @@ def activate(base, batch_id, snapshots, digest, root_json, db_json, *, rollback=
     if not changed:
         raise ValueError('Published image batch required')
     with publication.Publication(base, batch=(batch_id, next(iter(changed)))) as publisher, contextlib.ExitStack() as stack:
-        records, unchanged = _verify_pools(publisher, load(root_json), changed)
+        records, unchanged = _verify_pools(publisher, load(root_json), changed, snapshots, digest)
         fd = publisher.journal.fd
         token = _evidence_token(batch_id, digest, summary, records, unchanged)
         files = []

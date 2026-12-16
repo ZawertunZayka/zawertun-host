@@ -49,7 +49,8 @@ def _checked(base, batch_id, snapshots, digest, root_json, db_json, *, restore, 
         if parked != {name for _, name in sequence[:len(parked)]}:
             raise ValueError('Unexpected retained inventory')
         records, unchanged = activation._verify_pools(
-            pub, load(root_json), changed, retained_at=dict.fromkeys(parked, vault), rolled_back=rolled_back)
+            pub, load(root_json), changed, snapshots, digest,
+            retained_at=dict.fromkeys(parked, vault), rolled_back=rolled_back)
         if rolled_back:
             # Reconstruct the original activation digest after verified image rollback.
             records = [dict(record, phase='published') for record in records]

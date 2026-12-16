@@ -66,6 +66,29 @@ class ImageBatchTest(ActivationFixture, unittest.TestCase):
         self.assertEqual(self.image.read_bytes(), b'o'*1200)
         self.assertEqual(json.loads(self.marker.read_bytes())['records'], rows)
 
+    def test_check_and_publish_refuse_drift_in_unmodified_512_pool(self):
+        owner = str(uuid.uuid4())
+        manifest = encoded(dict(owner=owner, generation=str(uuid.uuid4()), quota_mib=512,
+                                state='ready', projects={}))
+        image = self.image.parent / (owner + '.img')
+        for path, data in ((self.metadata.parent / (owner + '.json'), manifest), (image, b'x'*512)):
+            path.write_bytes(data)
+            path.chmod(0o600)
+        rows = self.prepare(1)
+        receipt = self.snapshots / 'unchanged-pools.json'
+        original = receipt.read_bytes()
+        for path, replacement in ((image, b'y'*512), (receipt, original + b' ')):
+            previous = path.read_bytes()
+            path.write_bytes(replacement)
+            for action in ('check-publish', 'publish'):
+                with self.assertRaisesRegex(ValueError, 'unchanged pools'):
+                    run(action, *self.args)
+            self.assertEqual(json.loads(self.marker.read_bytes())['records'], rows)
+            self.assertEqual(self.image.read_bytes(), b'o'*1200)
+            path.write_bytes(previous)
+        self.assertEqual(run('publish', *self.args)['moved'], 1)
+        self.assertEqual(image.read_bytes(), b'x'*512)
+
     def test_resume_interrupted_second_owner_and_skip_completed(self):
         self.prepare(3)
         self.assertEqual(run('check-publish', *self.args)['remaining'], 3)

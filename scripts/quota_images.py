@@ -107,6 +107,7 @@ def run(action, batch, evidence, snapshot_sha256, journal_sha256, inputs_sha256)
             phases = REVERSE if reverse else FORWARD
             unchanged = {}
             actual = _build(pub, config, batch, doc['database'], absent, phases, unchanged=unchanged)
+            activation.check_unchanged(fd, batch, snapshot_sha256, unchanged)
             if reverse:
                 published = [dict(row, phase='published') for row in records]
                 expected = activation._evidence_token(batch, snapshot_sha256, summary, published, unchanged)

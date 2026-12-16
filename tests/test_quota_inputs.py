@@ -30,7 +30,7 @@ class ExportTest(ActivationFixture, unittest.TestCase):
     def run_export(self, phase='published'):
         return export(self.batch, self.snapshots, self.digest, 'quota_test', phase)
 
-    def test_equal_before_and_after_publication(self):
+    def make_verified(self):
         marker = self.base / PENDING
         journal = json.loads(marker.read_bytes())
         row = journal['records'][0]
@@ -40,6 +40,9 @@ class ExportTest(ActivationFixture, unittest.TestCase):
         self.image.rename(self.image.parent / ('.quota-' + tx + '.img'))
         (self.image.parent / ('.quota-old-' + tx + '.img')).rename(self.image)
         (self.metadata.parent / ('.quota-old-' + tx + '.json')).replace(self.metadata)
+
+    def test_equal_before_and_after_publication(self):
+        self.make_verified()
         with self.assertRaises(ValueError):
             self.run_export()
         first = self.run_export('verified')
@@ -64,7 +67,36 @@ class ExportTest(ActivationFixture, unittest.TestCase):
         absence = json.loads(entry['absenceRaw'])
         absence['sourceConfigSha256'] = self.config.old_env_sha256
         self.absent.write_bytes(encoded({entry['owner']: encoded(absence).decode()}))
-        self.run_export()
+        with self.assertRaisesRegex(ValueError, 'unchanged pools'):
+            self.run_export()
+        self.make_verified()
+        receipt = self.snapshots / 'unchanged-pools.json'
+        with patch('quota_inputs.publication.rename_noreplace', side_effect=InterruptedError):
+            with self.assertRaises(InterruptedError):
+                self.run_export('verified')
+        self.assertFalse(receipt.exists())
+        self.assertFalse(self.output.exists())
+        staged = self.snapshots / '.unchanged-pools.next'
+        saved = staged.read_bytes()
+        first = self.run_export('verified')
+        self.assertFalse(staged.exists())
+        self.assertEqual(receipt.read_bytes(), saved)
+        self.assertEqual(receipt.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(json.loads(saved)['pools'][owner]['image'], hashlib.sha256(b'x'*512).hexdigest())
+        receipt.unlink()
+        with self.assertRaisesRegex(ValueError, 'unchanged pools'):
+            self.run_export('verified')
+        self.assertFalse(receipt.exists())
+        receipt.write_bytes(saved)
+        receipt.chmod(0o600)
+        with Publication(self.base, batch=(self.batch, self.owner)) as pub:
+            pub.publish()
+        image = self.image.parent / (owner + '.img')
+        image.write_bytes(b'z'*512)
+        with self.assertRaisesRegex(ValueError, 'unchanged pools'):
+            self.run_export()
+        image.write_bytes(b'x'*512)
+        self.assertEqual(self.run_export(), first)
         result = json.loads(self.output.read_bytes())
         self.assertEqual(result['existing'][0]['owner'], owner)
         self.assertEqual(result['plans'][1]['transaction'], absence['transaction'])

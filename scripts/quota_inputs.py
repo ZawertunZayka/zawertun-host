@@ -27,7 +27,7 @@ def _rollback(batch, transaction):
     return str(uuid.uuid5(uuid.UUID(batch), 'quota-rollback-v1/' + transaction))
 
 
-def _build(pub, config, batch, database, absent, phase, *, unchanged=None):
+def _build(pub, config, batch, database, absent, phase, *, unchanged):
     source = int(_POLICY.parse_policy(config.old_policy.decode())['USER_STORAGE_MB'])
     plans, existing = [], []
     images, metadata, owners, projects = set(), {'.writer.lock'}, set(), set()
@@ -72,8 +72,7 @@ def _build(pub, config, batch, database, absent, phase, *, unchanged=None):
         image_hash = pub._file(pub.images, image, 512 * publication.MIB)
         if data['quota_mib'] != 512 or image_hash is None:
             raise ValueError('Missing or unplanned pool')
-        if unchanged is not None:
-            unchanged[owner] = {'image': image_hash, 'manifest': digest}
+        unchanged[owner] = {'image': image_hash, 'manifest': digest}
         if projects.intersection(data['projects']):
             raise ValueError('Duplicate project')
         projects.update(data['projects'])
@@ -152,7 +151,15 @@ def export(batch, evidence, snapshot_sha256, database, phase):
             if stat.S_IMODE(os.fstat(fd).st_mode) != 0o700:
                 raise ValueError('Private evidence required')
             absent = load(_read(fd, 'absence.json', MAX_BYTES))
-            raw = _build(pub, config, batch, database, absent, phase)
+            unchanged = {}
+            raw = _build(pub, config, batch, database, absent, phase, unchanged=unchanged)
+            # Never backfill a missing receipt for an already reviewed or staged
+            # input file. A crash before inputs publication can resume the receipt.
+            if (unchanged and phase == 'verified'
+                    and not {'inputs.json', '.inputs.next'}.intersection(os.listdir(fd))):
+                save_evidence(fd, activation.UNCHANGED, activation.UNCHANGED_STAGE,
+                              activation.unchanged_receipt(batch, snapshot_sha256, unchanged), MAX_BYTES)
+            activation.check_unchanged(fd, batch, snapshot_sha256, unchanged)
             save_evidence(fd, 'inputs.json', '.inputs.next', raw, 32 * 1024**2)
             return _hash(raw)
         finally:

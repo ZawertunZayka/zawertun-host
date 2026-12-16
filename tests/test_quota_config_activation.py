@@ -78,6 +78,22 @@ class ActivationFixture:
             store.transition(tx, 'verified', old, 'publishing')
             store.transition(tx, 'publishing', old, 'published')
 
+    def record_existing_export(self):
+        # This fixture starts after publication. Save the verified export's
+        # exact unchanged pool bytes, including those outside the copy journal.
+        hashes = {}
+        for row in self.db['owners']:
+            if row['kind'] == 'unchanged_allocated':
+                owner = row['owner']
+                image = (self.image.parent / (owner + '.img')).read_bytes()
+                manifest = (self.metadata.parent / (owner + '.json')).read_bytes()
+                hashes[owner] = dict(image=hashlib.sha256(image).hexdigest(),
+                                     manifest=hashlib.sha256(manifest).hexdigest())
+        receipt = self.snapshots / activation.UNCHANGED
+        receipt.write_bytes(activation.unchanged_receipt(self.batch, self.digest, hashes))
+        receipt.chmod(0o600)
+        return receipt
+
     def activate(self, rollback=False):
         return activation.activate(self.base, self.batch, self.snapshots, self.digest,
                                    inventory.encoded(self.root), inventory.encoded(self.db), rollback=rollback)
@@ -171,7 +187,24 @@ class ActivationTest(ActivationFixture, unittest.TestCase):
         metadata.write_bytes(inventory.encoded(manifest))
         for path in (image, metadata):
             path.chmod(0o600)
+        with self.assertRaisesRegex(ValueError, 'unchanged pools'):
+            self.activate()
+        receipt = self.record_existing_export()
+        original = image.read_bytes()
+        image.write_bytes(b'b' * 512)
+        with self.assertRaisesRegex(ValueError, 'unchanged pools'):
+            self.activate()
+        self.assertFalse((self.base / ('.quota-config-' + self.batch + '.begin')).exists())
+        self.assert_pair(self.config.old_env, self.config.old_policy)
+        image.write_bytes(original)
         self.interrupt(self.env)
+        saved = receipt.read_bytes()
+        receipt.unlink()
+        for reverse in (False, True):
+            with self.assertRaisesRegex(ValueError, 'unchanged pools'):
+                self.activate(reverse)
+        receipt.write_bytes(saved)
+        receipt.chmod(0o600)
         for path, replacement in ((image, b'b' * 512), (metadata, metadata.read_bytes() + b'\n')):
             original = path.read_bytes()
             path.write_bytes(replacement)
@@ -325,6 +358,7 @@ class ActivationTest(ActivationFixture, unittest.TestCase):
             metadata.write_bytes(inventory.encoded(manifest))
             image.chmod(0o600)
             metadata.chmod(0o600)
+        self.record_existing_export()
         raw, db = self.collect({}), inventory.encoded(self.db)
         summary = activation.validate_cutover(self.config, raw, db)
         self.assertEqual((summary.owner_count, summary.project_count, summary.total_committed_mib),
