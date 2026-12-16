@@ -1,3 +1,9 @@
+## 2026-12-16 — PostgreSQL maintenance
+
+- Bundle the quota SQL client without the application environment.
+- Stage PostgreSQL 17 from the local pinned image and rehearse SQL changes in a private cluster.
+- Require offline service fences, cluster identity and matching evidence before each maintenance step.
+
 ## 2026-12-16 — School resource limits and recovery
 
 - Bound scheduler admission time and release rejected pre-start activity slots.

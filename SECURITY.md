@@ -1,5 +1,16 @@
 # Bezpieczeństwo ZSTI Host
 
+## Izolacja fazy PostgreSQL
+
+Pakiet serwisowy musi należeć do root. Zachowaj prawa 0700 katalogu
+nadrzędnego. Gniazdo bazy pozwala na lokalne połączenie z klienta
+DynamicUser i znajduje się za prywatnym katalogiem root w /run. Nie
+udostępniaj ścieżki przez inne bind mounty. PostgreSQL pracuje jako UID
+70 w odrębnym katalogu głównym z wyłączonym TCP. Klient dostaje osobny
+widok gniazda bez danych bazy i bez pliku środowiska aplikacji.
+Zablokowany start Docker i brokera, prawidłowy identyfikator klastra
+oraz czyste zamknięcie są wymagane niezależnie od sum kontrolnych.
+
 ## Przerwanie zmiany limitu dysku
 
 Przed wycofaniem częściowo opublikowanych obrazów wykonaj verify-source

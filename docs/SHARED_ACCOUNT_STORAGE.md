@@ -402,8 +402,8 @@ any partial directory for investigation. Recovery never replaces live files.
 
 ## Offline SQL and configuration sequence
 
-The implementation consists of internal libraries. There is no unattended
-production command. Keep service startup inhibited throughout all phases,
+Use the separate phase commands below. The Ubuntu PostgreSQL kit is
+documented at the end of this guide. There is no unattended production command. Keep service startup inhibited throughout all phases,
 including after a reboot. The storage marker alone cannot stop database writers.
 
 1. With consumers stopped, preserve an independently verified backup, the
@@ -1037,3 +1037,118 @@ close. Jeśli dziennik został już przeniesiony, sprawdź stan końcowy.
 Usługi pozostają zatrzymane. Uruchom sam broker i sprawdź pierwotny
 limit, montowania, właścicieli i powiązania projektów przed włączeniem
 pozostałych usług. Nie używaj tego trybu po zmianie aktywnej konfiguracji.
+
+### Izolowany PostgreSQL na Ubuntu 26.04
+
+Docker na tej instalacji zależy od usługi magazynu. Podczas zmiany obrazów
+obydwie usługi muszą pozostać wyłączone. Narzędzia poniżej uruchamiają
+jedną fazę SQL z lokalnych plików przypiętego obrazu PostgreSQL 17 Alpine.
+Nie uruchamiają Docker Engine ani stosu Compose w fazie offline.
+Wymagają systemd, Python 3.12+, Node 22 pod /usr/bin/node, linuksowego
+x86-64, standardowego wolumenu zawertun_postgres i lokalnej bazy zawertun.
+Nie stosuj ich do repliki, innego wolumenu, zewnętrznego WAL lub tablespace.
+Ten wariant przetestowano na Ubuntu. Wsparcie SELinux/RHEL wymaga osobnego
+testu, zachowaj tryb Enforcing.
+
+#### Przygotowanie bez przestoju
+
+Na zaufanej maszynie z zależnościami backendu z pliku blokady uruchom
+z katalogu repozytorium polecenia
+
+```bash
+npm ci --prefix apps/backend
+bash scripts/build-quota-sql-kit.sh "$out"
+tar -C "$out" -czf "$archive" .
+sha256sum "$archive"
+```
+
+Użyj nowego katalogu wyjściowego i archiwum poza nim. Przenieś pakiet do
+nowego katalogu root o prawach 0700 w /opt/zh-releases. Przed rozpakowaniem
+zweryfikuj sumę archiwum z niezależnym zapisem z maszyny budującej.
+Wykonaj jako root z katalogu pakietu
+
+```bash
+tar --no-same-owner -xzf "$archive"
+sha256sum --quiet -c SHA256SUMS
+python3 -B scripts/quota_pg_stage.py
+```
+
+Zachowaj wypisany skrót jako kit_sha poza pakietem. Przygotowanie odczytuje
+identyfikator klastra, sprawdza obraz i ścieżkę danych. Eksportuje **nowy,
+nigdy nieuruchomiony kontener** bez dostępu do danych instalacji i usuwa
+tylko ten kontener. Nie używa docker pull. W razie przerwania zachowaj
+niekompletny katalog i sprawdź stan tymczasowego kontenera przed ponowieniem.
+Do ponownego przygotowania użyj nowego katalogu.
+
+```bash
+python3 -B tests/quota_pg_trial.py "$kit_sha"
+```
+
+Próba uruchamia osobną bazę w świeżym katalogu w /run. Wprowadza dwa
+syntetyczne projekty, wykonuje prepare, verify-source, apply, ponowienie
+apply, verify-apply, rollback i verify-rollback. Po czterech poprawnych
+zatrzymaniach usuwa tylko dane własnej próby. Przed ponowieniem sprawdź
+ewentualne pozostałości przerwanego testu. Próba nie przełącza usług.
+
+#### Jedna faza w uzgodnionym oknie serwisowym
+
+Wykonaj wszystkie wcześniejsze kontrole migracji. Wyłącz dostęp do zapisu.
+Wymagana jest trwała blokada startu jednostek docker.service, docker.socket
+i zawertun-storage.service ze stanem inactive i masked, także po restarcie.
+Zachowaj oryginalne pliki jednostek i stany ich włączenia. Lokalnego pliku
+jednostki w /etc/systemd/system nie wolno nadpisywać w celu wymuszenia maski.
+Sprawdź brak pozostałych zadań Docker i odłączenie wolumenów projektów.
+Katalog dowodów musi być prywatny i odrębny od katalogu pakietu.
+
+Uruchamiaj każde polecenie osobno w odpowiedniej fazie. Początkowa tablica
+image_args pochodzi z instrukcji publikacji obrazów. Użyj nazwy bazy zawertun
+w eksporcie verified. Wynik zawiera nazwę pliku i SHA-256 jego dokładnej
+zawartości. Sprawdź każdy wynik przed kolejną zmianą.
+
+1. Przy dzienniku verified przygotuj plan i zachowaj zwrócony skrót plan_sha.
+
+```bash
+sql_args=("${image_args[@]}" --kit-sha256 "$kit_sha")
+python3 -B scripts/quota_pg_step.py prepare "${sql_args[@]}"
+```
+
+2. Opublikuj obrazy i potwierdź zgodność eksportu published z pierwotnym
+inputs_sha. Następnie wykonaj apply i zachowaj zwrócony skrót summary_sha.
+
+```bash
+plan_args=("${sql_args[@]}" --plan-sha256 "$plan_sha")
+python3 -B scripts/quota_pg_step.py apply "${plan_args[@]}"
+```
+
+3. Po potwierdzonej aktywacji konfiguracji, jeszcze przed przeniesieniem
+oryginałów do retencji, zweryfikuj bazę. Dalej użyj procedury quota_close
+z tego dokumentu. Nie dopuszczaj użytkowników przed kontrolą brokera.
+
+```bash
+summary_args=("${plan_args[@]}" --summary-sha256 "$summary_sha")
+python3 -B scripts/quota_pg_step.py verify-apply "${summary_args[@]}"
+```
+
+4. W razie wycofania po aktywacji przywróć wcześniej pliki z retencji
+i konfigurację. Dziennik obrazów musi nadal być w stanie published.
+Polecenie rollback wykonuje także verify-rollback i zapisuje potwierdzenie.
+Potem wycofaj obrazy i zamknij dziennik zgodnie z procedurą rollback.
+
+```bash
+python3 -B scripts/quota_pg_step.py rollback "${summary_args[@]}"
+```
+
+5. Tylko przy wyborze anulowania **przed SQL apply** wykonaj verify-source
+zamiast apply. Zapis sql-source.sha256 blokuje późniejsze apply w tym trybie.
+Przejdź do instrukcji quota_abort i nie zmieniaj kierunku operacji.
+
+```bash
+python3 -B scripts/quota_pg_step.py verify-source "${plan_args[@]}"
+```
+
+Po utracie odpowiedzi zachowaj stan offline. Sprawdź stan jednostek
+zh-quota-pg-*, klastra i dowodów. Nie usuwaj postmaster.pid ani dzienników.
+Jeżeli nie ma działającego procesu i klaster zamknięto poprawnie, ponów
+ten sam krok z tymi samymi skrótami. Nie zaczynaj nowej partii.
+Próba na danych syntetycznych nie obejmuje restartu całego hosta ani
+rzeczywistej zmiany puli użytkownika.

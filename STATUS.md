@@ -1,3 +1,14 @@
+## 2026-12-16 — Ubuntu quota maintenance rehearsal
+
+The pinned PostgreSQL 17.12 Alpine binaries and bundled Node 22 client
+ran twice on Ubuntu 26.04 using independent synthetic databases under /run.
+Both trials verified 1200 → 512 MiB SQL updates for two projects, replay,
+rollback, four clean database shutdowns and unchanged binary hashes.
+The production guard refused online operation before opening the volume.
+The host remains online with its original pool and active budget. The
+offline adapter still needs a controlled maintenance window for cutover.
+No full-stack capacity claim follows from the SQL or scheduler tests.
+
 ## 2026-12-16 — Pre-commit cancellation and PHP admission
 
 The production API limits school accounts to two sites. The live pool is
