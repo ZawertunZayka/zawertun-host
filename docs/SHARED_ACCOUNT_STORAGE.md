@@ -180,14 +180,16 @@ projektów, UID/GID, xattrs i relacje hardlink, opublikować nową generację or
 mieć trwały journal i sprawdzony rollback. Istniejący migrator legacy nie służy
 do zmniejszania współdzielonych pul. Nie uruchomiono tej procedury w produkcji.
 
-## Aktualny cel konta — 2026-12-12
+## Aktualny cel konta — 2026-12-16
 
-Nowa polityka: **512 MiB łącznie dla maksymalnie pięciu projektów**, bez równych
+Konto otrzymuje **512 MiB łącznie dla maksymalnie dwóch projektów**, bez równych
 podziałów. Jawne ustawienia istniejącej instalacji i rzeczywiste obrazy nie są
 automatycznie zmniejszane. Zmiana USER_STORAGE_MB nie jest migracją ext4;
 niezgodność przydziału nadal blokuje operację zamiast modyfikować dane.
 Migracja istniejących kont wymaga kopii, sprawdzenia zajętości i odtworzenia
 na nowej pojemności w kontrolowanym trybie offline z weryfikacją i rollback.
+W trybie account efektywnym limitem jest USER_STORAGE_MB. Dawny wpis
+PROJECT_STORAGE_MB pozostaje ustawieniem dla trybu project.
 Poniższe sekcje 1200 MiB opisują wcześniejszą politykę i jej odbiór.
 
 ## Root disk budget — 2026-12-12

@@ -3,7 +3,7 @@
 ## Updated user decision: 512 MiB per account
 
 The later user instruction replaces the 1200-MiB target with **512 MiB shared
-across up to five projects**. Three hundred account pools require 153600 MiB
+across up to two projects** (updated 16 December). Three hundred account pools require 153600 MiB
 = 150 GiB. The latest user decision sets the default global budget to **163840 MiB =
 160 GiB**, leaving 10 GiB inside that logical budget after 300 new pools.
 Existing explicit 120-GiB policies remain unchanged until operator update;
