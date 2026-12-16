@@ -143,3 +143,24 @@ function latencyMeter(){
  }
  return {record,counts,report};
 }
+
+// Linux aggregate CPU ticks. Guest ticks are already included in user/nice.
+// A short wave may end before a tick, and Linux iowait can decrease.
+export function resourceWindow(before,after){
+ const ticks=sample=>{
+  const [label,...values]=sample.cpu.trim().split(/\s+/);
+  assert.equal(label,'cpu');
+  const fields=values.slice(0,8).map(Number);
+  assert.ok(fields.length===8&&fields.every(n=>Number.isSafeInteger(n)&&n>=0));
+  assert.ok(Number.isSafeInteger(sample.availableKiB)&&sample.availableKiB>=0);
+  assert.ok(Number.isSafeInteger(sample.oomKills)&&sample.oomKills>=0);
+  return fields;
+ };
+ const start=ticks(before),delta=ticks(after).map((n,i)=>n-start[i]);
+ assert.ok(after.oomKills>=before.oomKills,'VM OOM counter reset');
+ const total=delta.reduce((a,b)=>a+b,0);
+ const valid=total>0&&delta.every(n=>n>=0);
+ return {before,after,oomKills:after.oomKills-before.oomKills,
+  cpuBusyPercent:valid?100*(total-delta[3]-delta[4]-delta[7])/total:null,
+  ioWaitPercent:valid?100*delta[4]/total:null};
+}

@@ -63,3 +63,15 @@ sudo env ZAWERTUN_DISPOSABLE_STACK=true node tests/php-300-load.mjs
 Skrypt tworzy 300 syntetycznych użytkowników i sesji bez rejestracji Entra, zakłada projekty przez API, a następnie wysyła po jednym jednoczesnym lokalnym żądaniu do każdego projektu. Zapisuje wyniki, czasy i próbki zasobów w `/var/lib/zawertun-test-evidence/php-300-*/results.json`. Wykrywa odmowę limitu lub błąd HTTP jako niepowodzenie; usuwa wyłącznie dane swoich fixture, a gdy nie może bezpiecznie ustalić ich stanu, zapisuje identyfikatory do ręcznego przeglądu. Dla ochrony danych uruchamiaj go tylko na przeznaczonej do zniszczenia VM.
 
 Ten scenariusz bada pojedynczą falę prostych odpowiedzi PHP. Nie obejmuje długotrwałego ruchu, realnych aplikacji, baz danych, Cloudflare ani prawdziwego Microsoft Entra. Nawet sukces nie stanowi pełnego odbioru 300 stron opisanych powyżej. Scenariusz nie został jeszcze uruchomiony na VM.
+
+### Pomiar poszczególnych fal
+
+Pola `waves[].resources` i `soak.resources` zawierają migawki całej VM
+przed i po ruchu HTTP. Obejmują również generator ruchu i narzut pomiarów.
+Nie obejmują tworzenia kont ani oczekiwania na zakończenie docker stats.
+Wartość `cpuBusyPercent` pomija idle, iowait i steal. Czas guest jest już
+wliczony w user i nice. Przy zbyt krótkim pomiarze lub cofnięciu licznika
+oba procenty przyjmują null. Pole `oomKills` podaje przyrost w danej fazie.
+Wzrost względem początku próby przerywa kolejne fale. Porównując diskstats
+wybierz urządzenie z danymi i nie doliczaj ponownie jego partycji.
+Test parsera i generatora: `node --test tests/site-load-wave.test.mjs`.

@@ -125,3 +125,20 @@ test('mixed soak exposes PHP failures and wrong bodies hidden by fast static tra
  assert.equal(result.bodyMismatches,1);
  assert.equal(result.rps,php.rps+files.rps);
 });
+
+test('VM windows exclude guest double counting, stolen time, idle and IO wait',async()=>{
+ const {resourceWindow}=await import('./site-load-wave.mjs');
+ const before={cpu:'cpu  10 0 0 0 1 0 0 0 1 0',oomKills:4,availableKiB:1024};
+ const after={cpu:'cpu  40 1 4 40 11 2 3 10 25 1',oomKills:5,availableKiB:512};
+ const window=resourceWindow(before,after);
+ assert.equal(window.cpuBusyPercent,40);
+ assert.equal(window.ioWaitPercent,10);
+ assert.equal(window.oomKills,1);
+ assert.equal(window.before.availableKiB,1024);
+ assert.equal(window.after.availableKiB,512);
+ assert.equal(resourceWindow(before,before).cpuBusyPercent,null);
+ assert.equal(resourceWindow(before,{...after,cpu:'cpu 40 1 4 40 0 2 3 10'}).ioWaitPercent,null);
+ assert.throws(()=>resourceWindow(before,{...after,oomKills:0}),/reset/);
+ assert.throws(()=>resourceWindow(before,{...after,cpu:'cpu 10'}));
+ assert.throws(()=>resourceWindow(before,{...after,availableKiB:NaN}));
+});

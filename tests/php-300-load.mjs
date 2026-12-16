@@ -2,7 +2,7 @@
 // ZAWERTUN_LOAD_PROFILE=mixed ZAWERTUN_LOAD_ACTIVE_PHP=30 selects 200 static
 // plus 100 PHP, manually stopping 70 PHP fixtures during provisioning.
 // Only project storage mode has verified archive cleanup paths in this script.
-import {probe,wave,workload,soak,soakOptions} from './site-load-wave.mjs';
+import {resourceWindow,probe,wave,workload,soak,soakOptions} from './site-load-wave.mjs';
 import assert from 'node:assert/strict';
 import {randomBytes,randomUUID,createHash} from 'node:crypto';
 import {spawn,spawnSync} from 'node:child_process';
@@ -108,15 +108,20 @@ try{
   .sort((a,b)=>a.key-b.key).map(({a})=>a);
  for(const clients of plan.clients){
   if(interrupted)throw new Error('Interrupted; starting fixture cleanup');
+  const before=resources();
+  assert.equal(before.oomKills,results.baseline.oomKills,'VM OOM before wave');
   const concurrentSample=sampleConcurrent();
   const metrics=await wave(targets,clients,site);
+  metrics.resources=resourceWindow(before,resources());
   await concurrentSample;
   results.waves.push(metrics);
   results.http=metrics; // Preserve historical PHP-only report shape.
   report();
+  assert.equal(metrics.resources.after.oomKills,results.baseline.oomKills,'VM OOM before or during wave');
  }
  if(longRun.durationMs){
   assert.ok(results.waves.every(w=>w.successful===w.total),'Resolve wave failures before soak');
+  const before=resources();
   results.soak=await soak(targets,longRun,site,{
    stop:()=>interrupted,
    checkpoint:progress=>{
@@ -126,6 +131,7 @@ try{
     assert.equal(current.oomKills,results.baseline.oomKills,'VM OOM during soak');
    },
   });
+  results.soak.resources=resourceWindow(before,resources());
   assert.ok(!results.soak.interrupted&&results.soak.total>=targets.length&&results.soak.totalMs>=longRun.durationMs);
   assert.equal(results.soak.successful,results.soak.total,'Soak HTTP or site isolation failure');
  }
