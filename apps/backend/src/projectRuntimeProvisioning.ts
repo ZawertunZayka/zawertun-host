@@ -20,7 +20,7 @@ const image=/^sha256:[0-9a-f]{64}$/;
 const identifier=/^[0-9a-f]{64}$/;
 const knownConfigurationCodes=new Set(['RUNTIME_CONFIGURATION_INVALID','RUNTIME_CONFIGURATION_NOT_FOUND','RUNTIME_CONFIGURATION_PROJECT_STATE','RUNTIME_CONFIGURATION_ACCOUNT_BLOCKED','RUNTIME_CONFIGURATION_DRIFT','RUNTIME_CONFIGURATION_CONFLICT','RUNTIME_CONFIGURATION_NEEDS_RECOVERY']);
 function failure(statusCode:number,code:string){return Object.assign(new Error(code),{statusCode,code});}
-function networkMatches(network:Network,name:string,projectId:string){
+export function networkMatches(network:Network,name:string,projectId:string){
  return identifier.test(network.Id)&&network.Name===name&&network.Driver==='bridge'&&network.Internal===true
   &&network.Labels?.['zawertun.project']===projectId
   &&network.Options?.['com.docker.network.bridge.name']==='zh'+projectId.replaceAll('-','').slice(0,10);

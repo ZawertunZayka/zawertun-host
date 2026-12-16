@@ -6,6 +6,7 @@ import {SftpConfigurationStore} from './sftpConfiguration.js';
 import {provisionNativeSftp} from './nativeSftp.js';
 import {RuntimeConfigurationStore} from './runtimeConfiguration.js';
 import {provisionProjectRuntime} from './projectRuntimeProvisioning.js';
+import {ensureProxyNetworks} from './proxyNetworks.js';
 import {writeFile,rename} from 'node:fs/promises';
 import tar from 'tar-stream';
 import {createHash} from 'node:crypto';
@@ -33,11 +34,10 @@ export function reloadProxy(){
 }
 async function applyProxyConfig(){
  const rows=await routingProjects(sql);
- for(const p of rows.filter(hasProjectContainer))for(const name of ['zh-caddy','zh-mariadb']){try{await docker.getNetwork(nname(p.id)).connect({Container:name,EndpointConfig:{Aliases:name==='zh-mariadb'?['database']:[]}});}catch(e:any){if(!String(e.message).includes('already exists'))throw e;}}
+ const caddyInspect=await ensureProxyNetworks(docker,rows.filter(hasProjectContainer).map(p=>p.id));
  const activeNet2Ftp=await docker.listContainers({filters:JSON.stringify({label:['zawertun.net2ftp=app'],status:['running']})});
  const activeIds=new Set(activeNet2Ftp.map(c=>c.Labels?.['zawertun.project']).filter((id):id is string=>typeof id==='string'&&/^[0-9a-f-]{36}$/i.test(id)));
  const ingressNetworks=await docker.listNetworks({filters:JSON.stringify({label:['zawertun.net2ftp=ingress']})});
- const caddyInspect=await docker.getContainer('zh-caddy').inspect();
  for(const networkInfo of ingressNetworks){
   const id=networkInfo.Labels?.['zawertun.project'];
   if(!id||!networkInfo.Name.startsWith(`zh-n2f-in-${id}`))continue;

@@ -15,7 +15,7 @@ poniższego testu, uruchom profil mieszany poleceniem
 ```sh
 sudo env ZAWERTUN_DISPOSABLE_STACK=true ZAWERTUN_LOAD_PROFILE=mixed \
   ZAWERTUN_LOAD_STORAGE=account ZAWERTUN_LOAD_ACTIVE_PHP=30 ZAWERTUN_SOAK_MINUTES=60 \
-  ZAWERTUN_SOAK_CLIENTS=30 node tests/php-300-load.mjs
+  ZAWERTUN_SOAK_CLIENTS=30 ZAWERTUN_SOAK_MAX_RPS=30 node tests/php-300-load.mjs
 ```
 
 Skrypt tworzy 300 kont z sesjami testowymi w trybie legacy i 300 projektów
