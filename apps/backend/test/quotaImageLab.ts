@@ -14,7 +14,7 @@ assert.ok(process.getuid?.()!==0);
 const args=JSON.parse(readFileSync(0,'utf8'));
 const sql=postgres({path:dir+'/.s.PGSQL.5432',database:'postgres',username:'quota_lab',max:1});
 try{
- if(phase==='apply'){
+ if(phase==='apply'||phase==='abort'){
   const {intent,raw,config}=args;
   const manifest=JSON.parse(raw);
   assert.equal(manifest.owner,intent.owner);
@@ -40,11 +40,21 @@ try{
    sourceManifestRaw:raw,sourceManifestSha256:intent.source_manifest_sha256,
   }));
   process.stderr.write('quota_storage_sql_handoff=true original_manifest_matched=true\n');
-  const result=await reconcileQuotaBatch(sql,[plan],config,'apply');
-  assert.equal(result.replayed,0);
-  assert.ok(result.dbJson);
-  const proof=await verifyQuotaBatch(sql,[plan],config,'apply',args.batch,result.dbJson);
-  process.stdout.write(JSON.stringify({config,plan,prepared:prepared.stdout,db:result.dbJson,proof,batch:args.batch}));
+  if(phase==='abort'){
+   const digest=createHash('sha256').update(prepared.stdout).digest('hex');
+   const source=spawnSync(process.execPath,['--import','tsx','src/quotaMaintenance.ts','verify-source',digest],
+    {input:prepared.stdout,encoding:'utf8',timeout:10000,env:{...process.env,PGHOST:dir,PGDATABASE:'postgres',PGUSER:'quota_lab'}});
+   assert.equal(source.status,0,'Pre-commit source verification failed');
+   assert.match(source.stdout,/^[0-9a-f]{64}$/);
+   assert.equal((await sql`select id from audit_logs`).length,0);
+   process.stdout.write(JSON.stringify({prepared:prepared.stdout,source:source.stdout}));
+  }else{
+   const result=await reconcileQuotaBatch(sql,[plan],config,'apply');
+   assert.equal(result.replayed,0);
+   assert.ok(result.dbJson);
+   const proof=await verifyQuotaBatch(sql,[plan],config,'apply',args.batch,result.dbJson);
+   process.stdout.write(JSON.stringify({config,plan,prepared:prepared.stdout,db:result.dbJson,proof,batch:args.batch}));
+  }
  }else{
   assert.equal(phase,'rollback');
   const {plan,config,db}=args;
@@ -82,11 +92,14 @@ async function exerciseCommand(original:Awaited<ReturnType<typeof planOwnerQuota
  }
  input=run('prepare');
  assert.deepEqual(JSON.parse(input).plans,[plan]);
+ assert.equal(run('verify-source'),sha(['quota-source-v1',batch,config,sha(input)].join('\n')));
  const bogus='0'.repeat(64);
+ run('verify-source',undefined,true,bogus);
  run('apply',undefined,true,bogus);
  run('verify-apply',bogus,true);
  assert.equal((await sql`select id from audit_logs where id=${plan.input.transaction}`).length,0);
  run('apply'); // Discard the first result and recover the same summary on retry.
+ run('verify-source',undefined,true);
  const db=run('apply');
  const digest=sha(db);
  assert.equal(run('verify-apply',digest),await verifyQuotaBatch(sql,[plan],config,'apply',batch,db));
@@ -96,6 +109,7 @@ async function exerciseCommand(original:Awaited<ReturnType<typeof planOwnerQuota
  assert.equal(run('rollback',digest),'rolled_back');
  assert.equal(run('rollback',digest),'rolled_back');
  assert.equal(run('verify-rollback',digest),await verifyQuotaBatch(sql,[plan],config,'rollback',batch,db));
+ run('verify-source',undefined,true);
  run('apply',undefined,true);
  assert.ok((await sql`select storage_mb from projects`).every(row=>row.storage_mb===1200));
  process.stderr.write('quota_sql_cli=true lost_result_replayed=true incorrect_rollback_digest_refused=true\n');

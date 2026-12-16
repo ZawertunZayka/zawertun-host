@@ -198,8 +198,16 @@ export async function prepareQuotaMaintenance(
   plans.push(unallocated(input)?await planUnallocatedOwnerQuota(connection,input):await planOwnerQuota(connection,input));
  }
  for(const pool of pools)existing.push(await inspectExistingPool(connection,pool));
- await processBatch(connection,plans,sourceConfigSha256,'apply',existing,true,undefined,true);
+ await verifyQuotaSource(connection,plans,existing,sourceConfigSha256,batchId);
  return {plans,existing};
+}
+
+/** A pre-commit abort must fail even after a successful SQL rollback. */
+export async function verifyQuotaSource(
+ connection:Sql, plans:QuotaPlan[], existing:ExistingPoolSnapshot[], sourceConfigSha256:string, batchId:string,
+){
+ if(!uuid(batchId))refuse();
+ await processBatch(connection,plans,sourceConfigSha256,'apply',existing,true,undefined,true);
 }
 
 /** Maintenance CLI. Compare the saved summary inside the transaction so a

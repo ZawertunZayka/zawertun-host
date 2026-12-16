@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import postgres from 'postgres';
-import {verifyQuotaBatch,inspectExistingPool,reconcileQuotaBatch,planOwnerQuota,applyOwnerQuota,rollbackOwnerQuota,type OwnerQuotaInput,planUnallocatedOwnerQuota,applyUnallocatedOwnerQuota,rollbackUnallocatedOwnerQuota,type UnallocatedOwnerQuotaInput} from '../src/accountQuotaReconcile.js';
+import {verifyQuotaSource,verifyQuotaBatch,inspectExistingPool,reconcileQuotaBatch,planOwnerQuota,applyOwnerQuota,rollbackOwnerQuota,type OwnerQuotaInput,planUnallocatedOwnerQuota,applyUnallocatedOwnerQuota,rollbackUnallocatedOwnerQuota,type UnallocatedOwnerQuotaInput} from '../src/accountQuotaReconcile.js';
 
 test('offline owner quota plans use exact CAS, durable replay markers and reversible isolated SQL updates',async()=>{
  assert.equal(process.env.ZAWERTUN_DISPOSABLE_TEST_DB,'true','requires explicitly disposable PostgreSQL');
@@ -171,8 +171,14 @@ test('offline owner quota plans use exact CAS, durable replay markers and revers
   await first`update users set disabled=false where id=${lastOwner}`;
   const batchId=randomUUID();
   await rejected(verifyQuotaBatch(first,batch,configHash,'apply',batchId,'{}'));
+  const verifySource=()=>verifyQuotaSource(first,batch,[],configHash,batchId);
+  await verifySource();
+  await first`update users set disabled=true where id=${lastOwner}`;
+  await rejected(verifySource());
+  await first`update users set disabled=false where id=${lastOwner}`;
   const committed=await reconcileQuotaBatch(first,batch,configHash,'apply');
   assert.ok(committed.dbJson);
+  await rejected(verifySource());
   const proof=await verifyQuotaBatch(first,batch,configHash,'apply',batchId,committed.dbJson);
   assert.match(proof,/^[0-9a-f]{64}$/);
   await rejected(verifyQuotaBatch(first,batch,configHash,'rollback',batchId,committed.dbJson));

@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 import {lstatSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import postgres from 'postgres';
-import {executeQuotaMaintenance,prepareQuotaMaintenance} from './accountQuotaReconcile.js';
+import {verifyQuotaSource,executeQuotaMaintenance,prepareQuotaMaintenance} from './accountQuotaReconcile.js';
 
 const maxPlanBytes=32*1024*1024;
 const sha=/^[a-f0-9]{64}$/;
@@ -31,8 +31,8 @@ async function readPlan(digest:string,database:string,prepare:boolean){
 async function main(){
  const [action,digest,summary,...extra]=process.argv.slice(2);
  if(process.getuid?.()===0||process.stdin.isTTY||process.stdout.isTTY||extra.length||
-    !['prepare','apply','verify-apply','rollback','verify-rollback'].includes(action)||!sha.test(digest)||
-    (['prepare','apply'].includes(action)?summary!==undefined:!sha.test(summary)))refuse();
+    !['prepare','verify-source','apply','verify-apply','rollback','verify-rollback'].includes(action)||!sha.test(digest)||
+    (['prepare','verify-source','apply'].includes(action)?summary!==undefined:!sha.test(summary)))refuse();
  const {PGHOST:host,PGDATABASE:database,PGUSER:username}=process.env;
  if(!host||resolve(host)!==host||!database||!username||!lstatSync(host).isDirectory())refuse();
  const path=join(host,'.s.PGSQL.5432');
@@ -45,6 +45,12 @@ async function main(){
    const output=JSON.stringify({...plan,format:'quota-maintenance-v1',...snapshots});
    if(Buffer.byteLength(output)>maxPlanBytes)refuse();
    process.stdout.write(output);
+   return;
+  }
+  if(action==='verify-source'){
+   // Recheck the approved preimage, including absence of both transaction markers.
+   await verifyQuotaSource(sql,plan.plans,plan.existing,plan.sourceConfigSha256,plan.batch);
+   process.stdout.write(createHash('sha256').update(['quota-source-v1',plan.batch,plan.sourceConfigSha256,digest].join('\n')).digest('hex'));
    return;
   }
   const result=await executeQuotaMaintenance(sql,plan.plans,plan.existing,plan.sourceConfigSha256,
