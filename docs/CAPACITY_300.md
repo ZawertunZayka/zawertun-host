@@ -150,3 +150,15 @@ oraz odmowę usunięcia cudzej sesji. Po sprawdzeniu nadal istniało
 300 sesji. Nie testowano połączeń z Microsoft ani rzeczywistych operacji
 na plikach. W tym przebiegu zapis i kontrola kont zajęły 95 ms,
 rezerwacje 409 ms, cały przypadek testowy 2299 ms.
+
+### Powtórzenie testu PostgreSQL — 16 grudnia 2026
+
+Próba 9c82842 ujawniła odrzucenie drugiej partii 150 kont przez nowy
+warunek pustej bazy. Po poprawce test rozpoznaje wyłącznie losowe UUID
+ze swojego uruchomienia. Pełny test VM nadal wymaga pustej bazy na starcie.
+Lokalna powtórka na PostgreSQL 17 z gniazdem Unix i tmpfs, z dwoma CPU
+dla bazy i dwoma dla Node, przyjęła obie partie i odrzuciła konto 301.
+Rezerwacje objęły 200 stron statycznych i 100 PHP. Przy dwóch wolnych miejscach
+odrzucono 48 z 50 równoczesnych wniosków. Efektywny limit wyniósł 512 MiB
+również przy pozostałym starym wpisie PROJECT_STORAGE_MB=1200.
+Test dotyczy rezerwacji SQL i dostępu API. Nie mierzy pracy kontenerów.

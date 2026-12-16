@@ -20,6 +20,7 @@ test('admit 300 school fixtures and reserve 200 static + 100 PHP slots in Postgr
  assert.equal(config.MAX_USERS,300);
  assert.equal(config.MAX_PROJECTS,2);
  assert.equal(config.USER_STORAGE_MB,512);
+ assert.equal(config.PROJECT_STORAGE_MB,512);
  const limits={total:config.MAX_TOTAL_PROJECTS,static:config.MAX_STATIC_PROJECTS,php:config.MAX_PHP_PROJECTS};
  assert.deepEqual(limits,{total:300,static:200,php:100});
  try{
@@ -29,7 +30,8 @@ test('admit 300 school fixtures and reserve 200 static + 100 PHP slots in Postgr
   const accounts=workload('mixed').projects.map(({runtime},i)=>({
    id:randomUUID(),runtime,username:'load_'+i,email:'load_'+i+'@example.test',token:randomBytes(32).toString('hex')
   }));
-  const seed=rows=>sql.begin(tx=>seedUsers(tx,config,rows,CURRENT_TERMS_VERSION,createHash));
+  const cohort=accounts.map(a=>a.id);
+  const seed=rows=>sql.begin(tx=>seedUsers(tx,config,rows,CURRENT_TERMS_VERSION,createHash,cohort));
   const start=performance.now();
   assert.deepEqual(await Promise.all([seed(accounts.slice(0,150)),seed(accounts.slice(150))]),[true,true]);
   assert.equal(await seed([{...accounts[0],id:randomUUID(),username:'overflow',email:'overflow@example.test'}]),false);

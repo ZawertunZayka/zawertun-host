@@ -284,3 +284,21 @@ test('shared fixture cleanup locks and verifies identity, requires an empty acco
  assert.deepEqual(await run({mode:'project'}),['locked','checked',...removed]);
  assert.deepEqual(await run(),['locked','checked','released',...removed]);
 });
+
+test('split SQL seeding refuses accounts outside the current fixture cohort',async()=>{
+ const {seedUsers}=await import('./site-load-wave.mjs');
+ let checked=false;
+ const tx=(query,...values)=>{
+  if(!query.raw)return query;
+  const text=query.join('?');
+  if(text.includes('advisory'))return [];
+  if(text.includes('count(*)'))return [{count:1}];
+  assert.match(text,/where id not in/);
+  assert.deepEqual(values,[['sibling','new']]);
+  checked=true;
+  return [{id:'foreign'}];
+ };
+ assert.equal(await seedUsers(tx,{STORAGE_MODE:'account',MAX_USERS:500,MAX_PROJECTS:2},
+  [{id:'new'}],null,null,['sibling','new']),false);
+ assert.ok(checked);
+});

@@ -5,11 +5,17 @@ import {setTimeout as delay} from 'node:timers/promises';
 
 // This function also runs in the disposable backend container. All dependencies
 // are arguments because the test suite is not installed in the production image.
-export async function seedUsers(tx,config,rows,termsVersion,createHash){
+export async function seedUsers(tx,config,rows,termsVersion,createHash,fixtureIds=[]){
  // Same capacity lock and account defaults as the registration endpoints.
  await tx`select pg_advisory_xact_lock(1539869213)`;
  const [{count}]=await tx`select count(*)::int as count from users`;
- if(config.STORAGE_MODE==='account'&&count!==0)return false;
+ // The full VM run must start empty. A split PostgreSQL test may already
+ // have committed a sibling batch from the same randomly generated cohort.
+ if(config.STORAGE_MODE==='account'&&count!==0){
+  if(!fixtureIds.length)return false;
+  const [outside]=await tx`select id from users where id not in ${tx(fixtureIds)} limit 1`;
+  if(outside)return false;
+ }
  if(count+rows.length>config.MAX_USERS||config.MAX_PROJECTS<1)return false;
  for(const r of rows){
   await tx`insert into users(id,username,email,password_hash,email_verified,terms_version,terms_accepted_at,max_projects)
