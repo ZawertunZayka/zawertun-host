@@ -1,3 +1,12 @@
+## 2026-12-16 — Atomic broker deployment rehearsal
+
+A private release with a replacement scripts directory is staged on Ubuntu.
+Two installs and two reversions on an isolated copy preserved the original
+directory inode. The new broker loaded 2 projects, 512 MiB and 160 GiB.
+The live directory fingerprint stayed unchanged and services stayed online.
+Local Python results were 269 passed and one skipped (restic unavailable).
+The live exchange needs the masked units and pinned quota baseline.
+
 ## 2026-12-16 — Mixed workload capacity check
 
 The disposable account workload now checks VM CPU count, memory and

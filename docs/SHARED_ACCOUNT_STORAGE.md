@@ -1209,3 +1209,65 @@ Test na osobnym drzewie systemd uruchom poleceniem
 `python3 -B -m unittest discover -s tests -p test_quota_unit.py`.
 Sprawdza on rozpoznanie maski przez systemctl --root i wznowienie po
 przerwaniu wymiany. Nie symuluje pełnego restartu hosta.
+
+### Atomowa aktualizacja starszego brokera na Ubuntu
+
+Jeśli poprzedni broker nie rozpoznaje quota-status, przygotuj katalog
+skryptów przed wyłączeniem usług. Polecenia wykonuj jako root z prywatnego
+pakietu zbudowanego przez build-quota-sql-kit.sh. Sprawdź najpierw skrót
+pliku SHA256SUMS z zaufanego wydania, a następnie sumy plików. Katalog
+pakietu musi mieć tryb 0700 i znajdować się na tym samym systemie plików
+co /opt/zawertun-host. Nie używaj katalogu roboczego instalacji.
+
+```bash
+sha256sum --quiet -c SHA256SUMS
+python3 -B scripts/quota_broker.py prepare
+python3 -B scripts/quota_broker.py inspect
+```
+
+Zapisz w prywatnym rejestrze operacji wyniki original jako old_sha i
+candidate jako new_sha. Przed przełączeniem sprawdź, że pola live i retained
+odpowiadają im w tej kolejności. Narzędzie przygotowuje broker-swap tylko
+raz. W razie niepełnego zapisu przygotuj osobny pakiet. Nie nadpisuj
+wcześniejszej wersji. Nie usuwaj pakietu po przełączeniu.
+
+Do nowego katalogu trafiają storage.py, shared_account_storage.py,
+configure-storage-policy.py i storage_policy.py z wydania. Pozostałe skrypty
+zachowują treść i tryb. Nie są kopiowane pliki __pycache__. Katalog główny
+traci zapis grupowy. Narzędzie wymaga lokalnej grupy root bez dodatkowych
+członków, zwykłych plików root:root i standardowego układu skryptów bez
+dodatkowych montowań, dowiązań oraz rozszerzonych atrybutów. Dotyczy to
+instalacji Ubuntu. Nie usuwaj etykiet SELinux w celu obejścia kontroli.
+
+Wykonaj install po quota_baseline.py pin, przed utworzeniem dziennika
+zmiany obrazów. Docker, jego gniazdo i broker muszą pozostać zamaskowane,
+czytnik statyczny zatrzymany. Użyj pierwotnego skrótu snapshot_sha256
+z pin oraz zatwierdzonej pary skrótów skryptów.
+
+```bash
+broker_args=(--old-sha "$old_sha" --new-sha "$new_sha" --batch "$batch"
+  --evidence "$evidence" --snapshot-sha256 "$digest")
+python3 -B scripts/quota_broker.py install "${broker_args[@]}"
+python3 -B scripts/quota_broker.py inspect
+```
+
+Po wymianie live ma odpowiadać new_sha, retained ma odpowiadać old_sha.
+Jeżeli połączenie zostanie przerwane, sprawdź oba skróty. W tym samym
+etapie offline można powtórzyć install z tymi samymi argumentami.
+Wymiana korzysta z renameat2 i synchronizacji obu katalogów nadrzędnych.
+Nie uruchamia usług i nie modyfikuje konfiguracji ani obrazów.
+
+Wycofanie **kodu** jest osobnym krokiem. Po rozpoczęciu zmiany kwot
+najpierw zakończ wycofanie SQL, obrazów i konfiguracji zgodnie z procedurą.
+Wymagany jest zamknięty dziennik i jawny źródłowy budżet z pin.
+Wyłącznie gdy trzeba przywrócić starszy kod, wciąż przy pełnej blokadzie,
+wykonaj poniższe polecenia.
+
+```bash
+python3 -B scripts/quota_broker.py revert "${broker_args[@]}"
+python3 -B scripts/quota_broker.py inspect
+```
+
+Po powrocie do starego kodu quota-status pozostaje niedostępne.
+Nie odblokowuj ruchu na podstawie samego wyniku wymiany. Zachowaj
+aktualny broker do odbioru verify-broker także po cofnięciu samych kwot.

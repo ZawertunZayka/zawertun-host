@@ -1,3 +1,12 @@
+## Ubuntu broker deployment
+
+Run maintenance from a separately verified root-only kit. Keep its original
+and candidate hashes outside the installation. Broker replacement requires
+offline writers, the backup and storage locks, no pending image journal
+and the exact pinned source configuration. The command accepts no arbitrary
+destination. Never remove the retained original or weaken filesystem
+protections to force an exchange. See docs/SHARED_ACCOUNT_STORAGE.md.
+
 # Bezpieczeństwo ZSTI Host
 
 ## Izolacja fazy PostgreSQL

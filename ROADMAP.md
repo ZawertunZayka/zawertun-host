@@ -1,3 +1,9 @@
+## 16 grudnia 2026 — Aktualizacja brokera
+
+- [x] Próba atomowej wymiany i wycofania na izolowanej kopii skryptów Ubuntu.
+- [ ] Przełączenie po pin w oknie serwisowym i weryfikacja rzeczywistego
+  quota-status po zakończeniu migracji.
+
 ## 16 grudnia 2026 — Migracja szkolna
 
 - [x] Rozróżnienie odrzuconych i nierozstrzygniętych startów PHP.

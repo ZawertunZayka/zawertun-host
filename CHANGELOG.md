@@ -1,3 +1,9 @@
+## 2026-12-16 — Broker release switch
+
+- Stage the four Ubuntu storage modules together and retain the original
+  directory on atomic installation. Retry and rollback compare both
+  fingerprints and require the original pinned configuration.
+
 ## 2026-12-16 — Shared storage display
 
 - Clamp an explicit legacy project cap above the new account quota when
