@@ -244,9 +244,19 @@ impl Scheduler {
             .clone()
             .try_acquire_owned()
             .map_err(|_| StartError::QueueFull)?;
-        self.start_workers().await;
+        let requested = Instant::now();
         let (receiver, _project_waiter) = {
-            let mut state = self.0.state.lock().await;
+            let mut state = timeout(wait, async {
+                self.start_workers().await;
+                self.0.state.lock().await
+            })
+            .await
+            .map_err(|_| StartError::QueueTimeout)?;
+            // Tokio prefers a ready future when the deadline and lock become
+            // ready together. Never admit new work after the caller expired.
+            if requested.elapsed() >= wait {
+                return Err(StartError::QueueTimeout);
+            }
             // Waiter pools outlive completed operations while their callers
             // still hold permits. Keep only weak registry references, so a
             // burst over many project IDs cannot leave an unbounded cache.
@@ -329,7 +339,7 @@ impl Scheduler {
                 (receiver, project_waiter)
             }
         };
-        wait_for(receiver, wait).await
+        wait_for(receiver, wait.saturating_sub(requested.elapsed())).await
     }
 
     /// Queue limits are surfaced for health telemetry without exposing project
@@ -420,6 +430,49 @@ mod waiter_tests {
         future::Future,
         task::{Context, Poll, Waker},
     };
+
+    #[tokio::test(start_paused = true)]
+    async fn admission_deadline_drops_the_waiter_without_creating_a_job() {
+        let scheduler = Scheduler::new(1, 0, Duration::from_secs(30)).unwrap();
+        let state = scheduler.0.state.lock().await;
+        let result = timeout(
+            Duration::from_secs(2),
+            scheduler.start(Uuid::from_u128(1), Duration::from_secs(1), || async {
+                panic!("expired admission cannot launch work")
+            }),
+        )
+        .await;
+        assert_eq!(result, Ok(Err(StartError::QueueTimeout)));
+        assert_eq!(scheduler.waiters(), 0);
+        assert!(state.in_flight.is_empty());
+        assert_eq!(state.outstanding, 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn admission_and_result_share_one_caller_deadline() {
+        let scheduler = Scheduler::new(1, 0, Duration::from_secs(30)).unwrap();
+        let state = scheduler.0.state.lock().await;
+        let (finish, done) = tokio::sync::oneshot::channel();
+        let mut start = Box::pin(scheduler.start(
+            Uuid::from_u128(1),
+            Duration::from_secs(3),
+            move || async move {
+                done.await.unwrap();
+                Ok(())
+            },
+        ));
+        let before = Instant::now();
+        assert!(start
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_pending());
+        tokio::time::advance(Duration::from_secs(2)).await;
+        drop(state);
+        assert_eq!(start.await, Err(StartError::WaitTimeout));
+        assert!(before.elapsed() < Duration::from_secs(4));
+        assert_eq!(scheduler.0.state.lock().await.outstanding, 1);
+        finish.send(()).unwrap();
+    }
 
     #[tokio::test]
     async fn global_waiter_limit_also_bounds_callers_waiting_for_state_admission() {

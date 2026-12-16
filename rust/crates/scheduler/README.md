@@ -32,6 +32,9 @@ state, Docker identity and resource capacity after dequeue and immediately
 before changing Docker state. The scheduler itself does not authorize users or
 call Docker.
 
+The caller deadline covers worker initialization, state lock acquisition and
+waiting for the result. Expiry before admission returns `QueueTimeout` and
+leaves no job. After admission, `WaitTimeout` means the outcome is uncertain.
 Caller timeout and cancellation do not cancel already accepted work. Queue
 expiration removes work before it starts and sends a generic timeout result.
 Dropping the final `Scheduler` handle closes the executor: an active operation

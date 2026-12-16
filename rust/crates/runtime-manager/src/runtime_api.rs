@@ -320,12 +320,18 @@ async fn start_activity<O: ContainerOperations, G: StartGuard, S: DesiredStore>(
                             )) => {
                                 tokio::time::sleep(Duration::from_secs(1).min(remaining)).await;
                             }
-                            // These checks precede Docker admission. A concurrent
-                            // manual stop can invalidate a previously reserved token.
+                            // QueueFull never admits this caller. QueueTimeout
+                            // expires the job before the worker invokes it.
+                            // The backend can acknowledge these rejections and
+                            // release its slot. WaitTimeout is different: work
+                            // may continue and still requires recovery.
                             Err(
                                 CommandError::NotFound
                                 | CommandError::Local(
-                                    ControlError::Disabled | ControlError::NotFound,
+                                    ControlError::Disabled
+                                    | ControlError::NotFound
+                                    | ControlError::QueueFull
+                                    | ControlError::QueueTimeout,
                                 ),
                             ) => break Err(true),
                             Err(_) => break Err(false),
@@ -686,6 +692,16 @@ mod tests {
         ActivityOperations,
         DurableCommands<ActivityOperations, Store, Store>,
     ) {
+        activity_fixture_with_scheduler(Scheduler::new(1, 8, Duration::from_secs(2)).unwrap()).await
+    }
+
+    async fn activity_fixture_with_scheduler(
+        scheduler: Scheduler,
+    ) -> (
+        tempfile::TempDir,
+        ActivityOperations,
+        DurableCommands<ActivityOperations, Store, Store>,
+    ) {
         let directory = tempfile::tempdir().unwrap();
         std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
         let store = Store(
@@ -708,7 +724,6 @@ mod tests {
             gate: Arc::new(Semaphore::new(0)),
             entered: Arc::new(tokio::sync::Notify::new()),
         };
-        let scheduler = Scheduler::new(1, 8, Duration::from_secs(2)).unwrap();
         let controller = RuntimeControl::new(
             operations.clone(),
             scheduler,
@@ -724,6 +739,121 @@ mod tests {
             .await
             .unwrap();
         (directory, operations, commands)
+    }
+
+    async fn start_http(app: &Router) -> Uuid {
+        let response = app
+            .clone()
+            .oneshot(request(
+                "activity/reserve",
+                r#"{"kind":"http"}"#.to_owned(),
+                Some(42),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let value: serde_json::Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        let token = Uuid::parse_str(value["token"].as_str().unwrap()).unwrap();
+        let response = app
+            .clone()
+            .oneshot(request(
+                &format!("activity/{token}/start"),
+                String::new(),
+                Some(42),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::ACCEPTED);
+        token
+    }
+
+    async fn settled(book: &crate::activity::ActivityBook, token: Uuid) -> &'static str {
+        for _ in 0..65 {
+            let state = book
+                .status(id(2), id(1), token)
+                .await
+                .unwrap_or_else(|_| panic!("missing token"))
+                .state;
+            if state != "starting" {
+                return state;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        panic!("start never settled")
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn queue_full_rejects_activity_without_losing_slots() {
+        check_queue_rejection(0).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn queue_expiration_rejects_activity_without_losing_slots() {
+        check_queue_rejection(1).await;
+    }
+
+    async fn check_queue_rejection(backlog: usize) {
+        let scheduler = Scheduler::new(1, backlog, Duration::from_secs(2)).unwrap();
+        let (_directory, operations, commands) =
+            activity_fixture_with_scheduler(scheduler.clone()).await;
+        let book = commands.activity_book();
+        let app = router(commands, 42);
+        let (entered, started) = tokio::sync::oneshot::channel();
+        let (finish, done) = tokio::sync::oneshot::channel();
+        let occupied = tokio::spawn(async move {
+            scheduler
+                .start_for(
+                    id(3),
+                    id(4),
+                    Duration::from_secs(3600),
+                    move || async move {
+                        entered.send(()).unwrap();
+                        done.await.unwrap();
+                        Ok(())
+                    },
+                )
+                .await
+        });
+        started.await.unwrap();
+        // More than the 16 slots available to one project.
+        for _ in 0..20 {
+            let token = start_http(&app).await;
+            assert_eq!(settled(&book, token).await, "rejected");
+            let response = app
+                .clone()
+                .oneshot(request(
+                    &format!("activity/{token}/complete"),
+                    String::new(),
+                    Some(42),
+                ))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        }
+        assert_eq!(operations.starts.load(Ordering::SeqCst), 0);
+        finish.send(()).unwrap();
+        occupied.await.unwrap().unwrap();
+        operations.gate.add_permits(1);
+        let token = start_http(&app).await;
+        assert_eq!(settled(&book, token).await, "active");
+        assert_eq!(operations.starts.load(Ordering::SeqCst), 1);
+        assert!(book.complete(id(2), id(1), token).await.is_ok());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn caller_timeout_after_worker_start_still_requires_recovery() {
+        let (_directory, operations, commands) = activity_fixture().await;
+        let book = commands.activity_book();
+        let app = router(commands, 42);
+        let token = start_http(&app).await;
+        operations.entered.notified().await;
+        assert_eq!(settled(&book, token).await, "failed");
+        assert!(matches!(
+            book.complete(id(2), id(1), token).await,
+            Err(BookError::InProgress)
+        ));
+        operations.gate.add_permits(1);
     }
 
     #[tokio::test]

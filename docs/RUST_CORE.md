@@ -1,3 +1,12 @@
+## 16 grudnia 2026 — Kolejka uruchamiania PHP
+
+Czas oczekiwania obejmuje wejście do planisty i odbiór wyniku. Odmowa
+przed uruchomieniem zadania zwraca stan rejected. Backend może zamknąć
+rezerwację aktywności. Po przekroczeniu czasu oczekiwania na zadanie,
+które już przyjęto, pozostaje blokada do uzgodnienia stanu.
+Próby z zatrzymanym zegarem Tokio obejmują 20 odmów przy limicie 16
+aktywności, kolejny udany start oraz niepewny wynik po rozpoczęciu pracy.
+Zmiany dotyczą eksperymentalnego menedżera.
 ## 16 grudnia 2026 — Rozliczanie rezerwacji
 
 Po awarii porównujemy sumę limitów w rejestrze z oczekiwanym budżetem

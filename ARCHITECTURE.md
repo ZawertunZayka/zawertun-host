@@ -1,5 +1,11 @@
 # Zawertun Engine — architektura i granice odbioru
 
+## Kolejka PHP i stan aktywności
+
+Planista wlicza oczekiwanie na blokadę do czasu przydzielonego klientowi.
+QueueFull oraz QueueTimeout oznaczają brak wykonania operacji przez to
+zgłoszenie. WaitTimeout po przyjęciu nie rozstrzyga o stanie kontenera.
+W tym przypadku nie zwalniamy rezerwacji na podstawie samego upływu czasu.
 ## Granice integracji — 14 grudnia 2026
 
 Klient TypeScript może zarezerwować aktywność przez prywatne gniazdo Unix
