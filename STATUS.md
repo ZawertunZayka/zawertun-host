@@ -1,3 +1,12 @@
+## 2026-12-19 — Runtime handoff component test
+
+The hosted native SFTP fixture now includes PHP-FPM, project approval
+in PostgreSQL and a real broker drain and resume. It checks disabled,
+banned, expired-ban, changed-memory and stopped-project cases. Only the
+storage approval call is simulated in this fixture. The ext4 test covers
+that check separately. MariaDB, a machine reboot and a complete production
+cutover are outside this component test.
+
 ## 2026-12-19 — Pre-SQL recovery
 
 Selective runtime recovery now accepts a closed cancellation after verifying

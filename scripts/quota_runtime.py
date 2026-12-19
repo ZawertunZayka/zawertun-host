@@ -33,10 +33,11 @@ SELECT coalesce(json_agg(json_build_object(
 FROM projects p JOIN users u ON u.id=p.user_id
 JOIN project_runtime_configuration r ON r.project_id=p.id AND r.owner_id=p.user_id
   AND r.state='applied' AND r.container_id=p.container_id AND r.applied_runtime=p.runtime
-  AND r.applied_slug=p.slug
+  AND r.applied_slug=p.slug AND r.applied_memory_mb=p.memory_mb
 LEFT JOIN project_sftp_configuration s ON s.project_id=p.id AND s.owner_id=p.user_id
   AND s.state='applied' AND s.port=p.sftp_port
-WHERE NOT u.disabled AND p.status='running' AND p.execution_mode='docker' AND p.runtime='php'
+WHERE NOT u.disabled AND (NOT u.banned OR (u.banned_until IS NOT NULL AND u.banned_until<=now()))
+  AND p.status='running' AND p.execution_mode='docker' AND p.runtime='php'
 """
 
 

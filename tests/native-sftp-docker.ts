@@ -8,6 +8,7 @@ import {readFile,writeFile,lstat} from 'node:fs/promises';
 import path from 'node:path';
 import Docker from '../apps/backend/node_modules/dockerode/lib/docker.js';
 import postgres from '../apps/backend/node_modules/postgres/src/index.js';
+import {RuntimeConfigurationStore,runtimeConfigurationMigration} from '../apps/backend/src/runtimeConfiguration.js';
 import {provisionNativeSftp} from '../apps/backend/src/nativeSftp.js';
 import {SftpConfigurationStore,sftpConfigurationMigration} from '../apps/backend/src/sftpConfiguration.js';
 
@@ -172,6 +173,33 @@ async function main(){
   const resumed=await raw.getContainer(restoredRecord.container_id).inspect();assert.equal(resumed.State.Running,true);assert.equal(resumed.NetworkSettings.Networks?.['zawertun-sftp']?.NetworkID,approvedNetwork.Id);
   await retry(()=>sftp(key2,probe));await sftp(key2,batch);assert.deepEqual(await readFile(secondDownload),payload);await sftp(key1,probe,true);
   assert.equal((await readFile(hostKeyPath,'utf8')).trim(),hostPublicKey);
+  phase='prepare approved PHP for the maintenance handoff';
+  const phpId=required('ZH_PHP_ID'),phpNetwork=required('ZH_PHP_NETWORK'),phpImage=required('ZH_PHP_IMAGE');
+  const php=await raw.getContainer(phpId).inspect();
+  assert.equal(php.Config.Labels?.[label],token);assert.equal(php.Name,'/zh-p-'+project);
+  assert.equal(php.Image,phpImage);assert.equal(php.State.Running,false);
+  await sql.unsafe(`ALTER TABLE projects ADD COLUMN container_id text, ADD COLUMN slug text DEFAULT 'ci-handoff', ADD COLUMN memory_mb integer DEFAULT 128;`);
+  await sql.unsafe(runtimeConfigurationMigration);
+  const projects=new RuntimeConfigurationStore(sql);
+  const {generation}=await projects.begin(project,owner,{runtime:'php',slug:'ci-handoff',memoryMb:128,nanoCpus:250000000,pidsLimit:64,imageId:phpImage,networkId:phpNetwork});
+  await docker.getContainer(phpId).start();
+  await projects.complete(project,generation,phpId);
+  phase='real broker PHP and SFTP drain, refusal and recovery';
+  try{
+   const handoff=await run('python3',['-B','tests/quota_runtime_docker.py'],{timeout:100000,maxBuffer:16384});
+   assert.equal(handoff.stdout.trim(),'handoff_ok');
+  }catch(error){
+   const lines=[...String((error as {stderr?:string}).stderr).matchAll(/(?:quota_runtime_docker|quota_runtime)\.py", line (\d+)/g)];
+   console.error('Maintenance lab failure at fixture/runtime lines',lines.map(match=>match[1]).join(','));
+   throw error;
+  }
+  phase='SFTP after maintenance';
+  await retry(()=>sftp(key2,probe));
+  const recovered=path.join(directory,'recovered.bin');
+  await writeFile(batch,`get /files/native-fixture.bin ${recovered}\nquit\n`,{mode:0o600});
+  await sftp(key2,batch);assert.deepEqual(await readFile(recovered),payload);await sftp(key1,probe,true);
+  assert.equal((await readFile(hostKeyPath,'utf8')).trim(),hostPublicKey);
+  console.log('Verified real maintenance drain, account and memory policy refusal, PHP restart and SFTP file recovery with pinned host key');
   console.log('Verified real Rust executable SFTP policy audit (read-only metadata, not writer readiness), native SFTP provisioning, PostgreSQL policy, SSH transfer/key rotation, preserved files/host key and stopped restore-mode resume (component test only)');
  }finally{await sql.end({timeout:5});}
 }

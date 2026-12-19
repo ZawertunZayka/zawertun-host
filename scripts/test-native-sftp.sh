@@ -25,7 +25,8 @@ chmod 700 "$lab"
 printf '%s\n' "$token" > "$lab/.native-sftp-token"
 project_directory="/opt/zawertun-host/data/projects/$project"
 project_marker="/opt/zawertun-host/data/.native-sftp-$project"
-broker='' postgres='' writer='' sockets='' keys='' network='' image_id=''
+php_image="zawertun-disposable/handoff:$token"
+php='' php_network='' broker='' postgres='' writer='' sockets='' keys='' network='' image_id=''
 cleanup(){
   local result=$? failed=0 item actual observed native_absent=false
   trap - EXIT INT TERM
@@ -44,7 +45,7 @@ cleanup(){
     # An inspect transport failure is NOT evidence that a container is absent.
     if observed=$(docker ps -a --filter "name=^/zh-sftp-$project$" --format '{{.ID}}') && [[ -z $observed ]]; then native_absent=true; fi
   fi
-  for item in "$broker" "$postgres"; do
+  for item in "$php" "$broker" "$postgres"; do
     [[ -z $item ]] && continue
     if [[ $(docker inspect "$item" --format "{{index .Config.Labels \"$label\"}}") == "$token" ]]; then docker rm -f "$item" >/dev/null || failed=1
     else echo 'Refusing cleanup of unowned fixture container' >&2;failed=1;fi
@@ -54,11 +55,15 @@ cleanup(){
     if [[ $(docker volume inspect "$item" --format "{{index .Labels \"$label\"}}") == "$token" ]]; then docker volume rm "$item" >/dev/null || failed=1
     else echo 'Refusing cleanup of unowned fixture volume' >&2;failed=1;fi
   done
+  if [[ -n $php_network ]]; then
+    if [[ $(docker network inspect "$php_network" --format "{{index .Labels \"$label\"}}") == "$token" ]]; then docker network rm "$php_network" >/dev/null || failed=1
+    else echo 'Refusing cleanup of unowned PHP network' >&2;failed=1;fi
+  fi
   if [[ -n $network ]]; then
     if [[ $(docker network inspect "$network" --format "{{index .Labels \"$label\"}}") == "$token" ]]; then docker network rm "$network" >/dev/null || failed=1
     else echo 'Refusing cleanup of unowned SFTP network' >&2;failed=1;fi
   fi
-  for item in "$image" "$broker_image"; do
+  for item in "$image" "$broker_image" "$php_image"; do
     if docker image inspect "$item" >/dev/null 2>&1; then
       if [[ $(docker image inspect "$item" --format "{{index .Config.Labels \"$label\"}}") == "$token" ]]; then docker image rm "$item" >/dev/null || failed=1
       else echo 'Refusing cleanup of unowned fixture image' >&2;failed=1;fi
@@ -66,7 +71,7 @@ cleanup(){
   done
   # A failed/timeout fixture may have accepted daemon work still in flight.
   # Retain even owned files on failure rather than assuming process exit drained it.
-  if (( result == 0 )) && "$native_absent"; then
+  if (( result == 0 && failed == 0 )) && "$native_absent"; then
     sudo -n python3 - "$project" "$token" <<'PY' || failed=1
 import os,pathlib,re,shutil,stat,sys
 project,token=sys.argv[1:]
@@ -134,7 +139,7 @@ writer=$(docker volume create --label "$label=$token" "zh-native-writer-$token")
 sockets=$(docker volume create --label "$label=$token" "zh-native-socket-$token")
 keys=$(docker volume create --label "$label=$token" "zh-sshkeys-$project")
 command timeout --kill-after=10s 300s docker --host unix:///var/run/docker.sock pull "$pg_image"
-postgres=$(docker run --detach --label "$label=$token" --restart=no --memory 256m --memory-swap 256m --cpus .5 --pids-limit 80 \
+postgres=$(docker run --detach --name zh-postgres --label "$label=$token" --restart=no --memory 256m --memory-swap 256m --cpus .5 --pids-limit 80 \
   --publish 127.0.0.1::5432 --tmpfs /var/lib/postgresql/data:rw,nosuid,nodev,size=128m \
   --env POSTGRES_USER=zawertun --env POSTGRES_DB=zawertun --env POSTGRES_HOST_AUTH_METHOD=trust \
   "$pg_image" postgres -c shared_buffers=32MB -c max_connections=12)
@@ -142,7 +147,7 @@ pg_ready=false
 for _ in {1..60};do if docker exec "$postgres" pg_isready -U zawertun -d zawertun >/dev/null 2>&1;then pg_ready=true;break;fi;sleep 1;done
 "$pg_ready" || { echo 'Disposable PostgreSQL did not become ready' >&2;exit 1; }
 pg_port=$(docker inspect "$postgres" --format '{{(index (index .NetworkSettings.Ports "5432/tcp") 0).HostPort}}')
-broker=$(docker run --detach --label "$label=$token" --restart=no --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+broker=$(docker run --detach --name zh-runtime --label "$label=$token" --restart=no --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true \
   --memory 96m --pids-limit 32 --env ZAWERTUN_NATIVE_SFTP_NETWORK=zawertun-sftp \
   --volume "$writer:/run/zawertun-writer" --volume "$sockets:/run/zawertun-runtime" --volume /var/run/docker.sock:/var/run/docker.sock "$broker_image")
 broker_ready=false
@@ -152,9 +157,24 @@ for _ in {1..30};do
 done
 "$broker_ready" || { echo 'Disposable runtime broker did not become ready' >&2;exit 1; }
 socket_root=$(docker volume inspect "$sockets" --format '{{.Mountpoint}}')
+# Use an actual PHP-FPM image with a private network for the final handoff.
+command timeout --kill-after=10s 600s docker --host unix:///var/run/docker.sock build \
+  --label "$label=$token" --tag "$php_image" "$repo/docker/php"
+php_image_id=$(docker image inspect "$php_image" --format '{{.Id}}')
+php_network=$(docker network create --driver bridge --internal --label "$label=$token" \
+  --label "zawertun.project=$project" "zh-net-$project")
+php=$(docker create --name "zh-p-$project" --hostname ci-handoff \
+  --user 1000:1000 --workdir /var/www/html --network "zh-net-$project" \
+  --label "zawertun.project=$project" --label "zawertun.owner=$owner" --label "$label=$token" \
+  --read-only --cap-drop ALL --security-opt no-new-privileges:true --restart no \
+  --memory 128m --memory-swap 128m --cpus .25 --pids-limit 64 \
+  --volume "$project_directory:/var/www/html:rw" \
+  --tmpfs /tmp:rw,noexec,nosuid,nodev,size=32m,uid=1000,gid=1000 \
+  --log-driver json-file --log-opt max-size=5m --log-opt max-file=2 "$php_image")
 npm ci --prefix apps/backend
 node_binary=$(command -v node)
 sudo -n env GITHUB_ACTIONS=true CI=true RUNNER_ENVIRONMENT=github-hosted ZAWERTUN_DISPOSABLE_DOCKER_TESTS=1 \
+  ZH_PHP_ID="$php" ZH_PHP_NETWORK="$php_network" ZH_PHP_IMAGE="$php_image_id" \
   ZH_NATIVE_TOKEN="$token" ZH_NATIVE_PROJECT="$project" ZH_NATIVE_OWNER="$owner" ZH_NATIVE_DIRECTORY="$lab" \
   ZH_NATIVE_BROKER_ID="$broker" ZH_NATIVE_POSTGRES_ID="$postgres" ZH_NATIVE_PG_PORT="$pg_port" \
   ZH_NATIVE_SOCKET_VOLUME="$sockets" ZH_NATIVE_SOCKET="$socket_root/runtime.sock" \

@@ -1362,6 +1362,9 @@ python3 -B scripts/quota_runtime.py resume "${rt[@]}" --direction abort \
 Resume wymaga potwierdzonej wersji dziennika i ponownie wykonuje
 verify-broker. Sprawdza właściciela, generację, pełne identyfikatory
 kontenerów i obrazów, sieć i przypisanie portu SFTP do 127.0.0.1.
+Sprawdza też zgodność limitu RAM z zatwierdzoną konfiguracją i odrzuca
+wznowienie konta wyłączonego lub z aktywną blokadą. Jeśli polityka
+zmieniła się podczas przerwy, ponownie sprawdź stan przed otwarciem ruchu.
 Uruchamia po jednym kontenerze przez broker z kontrolą zasobów. PHP
 wraca przed SFTP. Sprawdź verified_running przed przywróceniem pozostałych
 usług. Potwierdzenie końcowe blokuje ponowne użycie starej listy.
