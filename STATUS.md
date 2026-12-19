@@ -1,3 +1,11 @@
+## 2026-12-19 — Interrupted guest boot
+
+The 300-pool KVM test now interrupts an additional guest boot before
+Docker starts. One automated run missed the final success marker.
+Its cause is unresolved. After separating the test console from system
+output, a full rerun passed, including all 300 files after the interruption.
+See [results and scope](docs/test-results/reboot-vm-2026-12-19.md).
+
 ## 2026-12-19 — Ubuntu reboot with 300 shared pools
 
 A disposable 2-vCPU, 2-GiB Ubuntu 26.04.1 guest restored 300 ext4

@@ -26,7 +26,7 @@ Wants=docker.service
 Type=oneshot
 StandardOutput=tty
 StandardError=tty
-TTYPath=/dev/ttyS0
+TTYPath=/dev/ttyS1
 ExecStart=/usr/bin/python3 -u /root/check.py
 TimeoutStartSec=480
 [Install]

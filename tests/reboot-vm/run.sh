@@ -58,16 +58,23 @@ qemu-img create -q -f qcow2 -F qcow2 -b "$work/base.img" boot.qcow2 "$size"
 ulimit -f 3145728
 for phase in provision restored fenced recovered; do
   echo "Booting $phase"
-  if ! timeout -k 8 650 qemu-system-x86_64 -accel kvm -cpu host -smp 2 -m 2048 \
-      -nodefaults -display none -nic none -monitor none -no-reboot \
-      -smbios type=1,serial=ZH-DISPOSABLE-REBOOT \
-      -drive if=virtio,format=qcow2,file=boot.qcow2,discard=unmap,detect-zeroes=unmap \
-      -drive media=cdrom,readonly=on,file=seed.iso,format=raw \
-      -serial "file:$phase.log" ||
-     ! grep -aq "ZH_BOOT_OK $phase " "$phase.log"; then
+  options=(-accel kvm -cpu host -smp 2 -m 2048
+      -nodefaults -display none -nic none -monitor none -no-reboot
+      -smbios type=1,serial=ZH-DISPOSABLE-REBOOT
+      -drive if=virtio,format=qcow2,file=boot.qcow2,discard=unmap,detect-zeroes=unmap
+      -drive media=cdrom,readonly=on,file=seed.iso,format=raw
+      -serial "file:$phase.log" -serial "file:$phase.result")
+  if [[ $phase == restored && ${ZH_BOOT_POOLS:-1} == 300 ]]; then
+    # Extra cold boot. Kill only a child created by this invocation.
+    python3 "$here/interrupt.py" "${options[@]}"
+  fi
+  if ! timeout -k 8 650 qemu-system-x86_64 "${options[@]}" ||
+     ! grep -aq "ZH_BOOT_OK $phase " "$phase.result"; then
     echo "Failed at $phase" >&2
-    grep -aiE 'ZH_SETUP|error|failed|traceback|Docker|zawertun|check.py|assert|^  File |dependency|^  +[a-z]' "$phase.log" | grep -aviE 'ssh|key|ed255|rsa|ecdsa|fingerprint' | tail -c 4000 | tr -cd '\11\12\15\40-\176' >&2
+    { grep -aiE 'ZH_SETUP|error:|failed to start|dependency failed|Traceback|ordering cycle' "$phase.log" || true
+      tail -c 7200 "$phase.result"
+    } | grep -aviE 'ssh|key|ed255|rsa|ecdsa|fingerprint' | tr -cd '\11\12\15\40-\176' >&2
     exit 1
   fi
-  grep -aoE "ZH_BOOT_OK $phase [a-z0-9_= .-]+" "$phase.log"
+  grep -aoE "ZH_BOOT_OK $phase [a-z0-9_= .-]+" "$phase.result"
 done

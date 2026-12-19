@@ -1,7 +1,7 @@
 # Odtworzenie pul po restarcie Ubuntu
 
 Na odizolowanym stanowisku x86_64 uruchom jako użytkownik z dostępem do
-/dev/kvm. Wymagane są Bash, curl, coreutils, xorriso, qemu-img oraz
+/dev/kvm. Wymagane są Bash, curl, coreutils, Python 3, xorriso, qemu-img oraz
 qemu-system-x86_64 z KVM. Przygotuj co najmniej 6 GiB wolnego miejsca
 w /tmp i zapas pamięci dla maszyny z 2 GiB RAM. Jeśli /tmp jest w tmpfs,
 zaplanuj również pamięć na pobrane pliki i zmiany dysku gościa.
@@ -38,7 +38,15 @@ Test sprawdza wszystkie pliki przez gniazdo brokera i ścieżkę statyczną.
    znacznik testowy z prawidłowym identyfikatorem.
 4. recovered ponownie sprawdza limity, pliki i kontener po restarcie.
 
-Wymagane są cztery różne identyfikatory rozruchu. Nie usuwaj rzeczywistego
+Obie próby wymagają czterech pełnych rozruchów z różnymi identyfikatorami.
+W trybie 300 pul przed etapem restored występuje jeszcze jeden niepełny
+rozruch. Skrypt interrupt.py uruchamia własny proces QEMU i przerywa go
+2,2 s po komunikacie startowym usługi magazynu. Odrzuca przebieg, jeśli
+w logu pojawił się już komunikat gotowości brokera lub startu Dockera.
+Następnie uruchamia tę samą maszynę z tym samym dyskiem. To próba utraty
+procesu maszyny wirtualnej. Nie symuluje zaniku zasilania nośnika fizycznego.
+
+Nie usuwaj rzeczywistego
 dziennika migracji na podstawie tego testu. Na serwerze obowiązuje procedura
 w docs/SHARED_ACCOUNT_STORAGE.md.
 
