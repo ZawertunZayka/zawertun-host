@@ -159,7 +159,8 @@ jobs:
           release_dir=$(mktemp -d)
           python3 scripts/release-package.py create --repo . --ref HEAD --output "$release_dir/source.tar.gz"
           python3 scripts/release-package.py verify "$release_dir/source.tar.gz" --expected-commit "$(git rev-parse HEAD)"
-          for script in scripts/*.sh; do bash -n "$script"; done
+          for script in scripts/*.sh tests/reboot-vm/*.sh; do bash -n "$script"; done
+          python3 -m py_compile tests/reboot-vm/check.py
           python3 scripts/init-env.py
           docker compose config --quiet
   dependency-audit:

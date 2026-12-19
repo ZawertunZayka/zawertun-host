@@ -1,5 +1,9 @@
 # Odbiór szkolnej pojemności 200 statycznych + 100 PHP
 
+## Restart magazynu w KVM
+
+[Próba 300 pul ext4](test-results/reboot-vm-2026-12-19.md) obejmuje działający broker Python i Docker na Ubuntu 26.04. Odbiór eksperymentalnego runtime Rust, PHP i fizycznego HDD pozostaje osobnym zadaniem.
+
 ## Profil mieszany — 16 grudnia 2026
 
 Domyślny budżet 160 GiB obejmuje 300 kont po 512 MiB (150 GiB łącznie).

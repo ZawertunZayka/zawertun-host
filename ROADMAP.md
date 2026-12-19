@@ -1,3 +1,8 @@
+## 19 grudnia 2026 — Restart Ubuntu
+
+- [x] Cztery rozruchy KVM, 300 pul ext4, odmowa startu z blokadą i odtworzenie odczytu przez Docker.
+- [ ] Pełna instalacja z panelem, bazami i PHP po restarcie na reprezentatywnym dysku.
+
 ## 19 grudnia 2026 — Anulowanie przed zapisem SQL
 
 - [x] Wznowienie poprzednio aktywnych kontenerów po sprawdzeniu oryginalnych montowań i tras.

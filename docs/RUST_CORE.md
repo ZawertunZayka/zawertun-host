@@ -1,3 +1,7 @@
+## 19 grudnia 2026 — Start Dockera po przywróceniu pul
+
+[Próba 300 pul ext4](test-results/reboot-vm-2026-12-19.md) obejmuje działający broker Python i Docker na Ubuntu 26.04. Odbiór eksperymentalnego runtime Rust, PHP i fizycznego HDD pozostaje osobnym zadaniem.
+
 ## 16 grudnia 2026 — Granica odpowiedzialności przy migracji
 
 Operacje drain i resume podczas zmiany limitu obsługują obecny broker

@@ -1,3 +1,13 @@
+## 2026-12-19 — Ubuntu reboot with 300 shared pools
+
+A disposable 2-vCPU, 2-GiB Ubuntu 26.04.1 guest restored 300 ext4
+account pools before Docker in 8.04 s and 8.06 s of broker startup.
+An intervening boot with a synthetic migration barrier kept Docker down.
+All 300 distinct files survived, with zero OOM kills on the successful
+boots. The qcow2 disk used tmpfs. This covers storage and a Docker reader.
+The production quota switch and the full-stack HDD trial are still open.
+See [measurements](docs/test-results/reboot-vm-2026-12-19.md).
+
 ## 2026-12-19 — Cancel and retry on the same pair of sites
 
 The hosted handoff test now publishes a smaller image, checks the

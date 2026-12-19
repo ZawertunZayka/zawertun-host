@@ -1,3 +1,8 @@
+## 2026-12-19 — Ubuntu storage reboot test
+
+- Added an offline Ubuntu 26.04 guest with pinned artifacts to exercise the
+  actual storage unit and Docker ordering on one shared or 300 separate pools.
+
 ## 2026-12-19 — Cancelled quota maintenance
 
 - Require ownership and UID agreement with restored storage before
