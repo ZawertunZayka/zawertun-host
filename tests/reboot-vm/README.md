@@ -28,6 +28,8 @@ Pierwsza wersja testu używa jednego konta z dwiema witrynami i sprawdza
 odmowę trzeciej. Druga tworzy 300 pul i po jednej witrynie w każdej.
 Każdy projekt dostaje własny plik. Kontener BusyBox z obrazu zbudowanego
 w gościu czyta pierwszy projekt przez montowanie tylko do odczytu.
+Kontener ma limit 64 zadań jak w szkolnym profilu. Każdy udany etap
+wymaga 10 odczytów Docker i zera odmów w pids.events.
 Test sprawdza wszystkie pliki przez gniazdo brokera i ścieżkę statyczną.
 
 1. provision instaluje brokera i Docker, tworzy pule i uruchamia kontener.

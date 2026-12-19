@@ -47,7 +47,7 @@ def provision(data):
     source = BASE / 'projects' / next(iter(data['bindings']))
     data['container'] = run('docker', 'run', '--pull=never', '-d', '--name', 'zh-boot-reader',
                             '--network=none', '--restart=always', '--init', '--stop-timeout=3', '--read-only', '--user=1000:1000',
-                            '--cap-drop=ALL', '--security-opt=no-new-privileges', '--pids-limit=8',
+                            '--cap-drop=ALL', '--security-opt=no-new-privileges', '--pids-limit=64',
                             '--memory=32m', '--mount', f'type=bind,src={source},dst=/site,readonly',
                             'zh-probe:lab', '/busybox', 'sleep', '3600')
 
@@ -77,7 +77,23 @@ def healthy(data):
         if run('docker', 'inspect', '-f', '{{.State.Running}}', data['container']) == 'true':
             break
         time.sleep(.2)
-    assert run('docker', 'exec', data['container'], '/busybox', 'cat', '/site/index.html') == next(iter(data['bindings']))
+    # Match PROJECT_PIDS in the school template. OCI exec creates transient
+    # tasks in the target cgroup, even when running a single busybox applet.
+    pid = int(run('docker', 'inspect', '-f', '{{.State.Pid}}', data['container']))
+    assert pid > 1
+    group = Path('/proc', str(pid), 'cgroup').read_text().strip()
+    assert group.startswith('0::/') and data['container'] in group
+    cgroup = Path('/sys/fs/cgroup') / group.removeprefix('0::/')
+    assert (cgroup / 'pids.max').read_text().strip() == '64'
+    try:
+        for _ in range(10):
+            assert run('docker', 'exec', data['container'], '/busybox', 'cat',
+                       '/site/index.html') == next(iter(data['bindings']))
+    finally:
+        peak_pids = int((cgroup / 'pids.peak').read_text())
+        events = dict(line.split() for line in (cgroup / 'pids.events').read_text().splitlines())
+        print('ZH_READER', 'peak_tasks', peak_pids, 'refusals', events['max'])
+    assert 0 < peak_pids <= 64 and int(events['max']) == 0
     if data['phase'] == 'restored':
         with PENDING.open('x') as marker:
             marker.write(data['owner'])
@@ -88,7 +104,7 @@ def healthy(data):
     assert int(dict(line.split() for line in Path('/proc/vmstat').read_text().splitlines())['oom_kill']) == 0
     return (f'pools={len(owners)} bindings={len(data["bindings"])} quota_mib=512 '
             f'storage_ready_us={ready} docker_start_us={start} storage_startup_us={ready-begin} '
-            f'broker_peak_bytes={peak} oom_kills=0')
+            f'broker_peak_bytes={peak} oom_kills=0 reader_peak_tasks={peak_pids} pids_refusals=0')
 
 
 def fenced(data):

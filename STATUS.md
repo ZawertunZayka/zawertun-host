@@ -1,3 +1,12 @@
+## 2026-12-19 — Reader process budget
+
+A repeated KVM run exposed an OCI exec failure in the test reader at eight
+tasks. A focused reproduction recorded 20 PID denials and zero OOM kills.
+The reader now uses the school template's 64-task cap. Both suites passed
+with a peak of nine tasks, 60 successful Docker reads and no PID denials.
+The 300-pool broker took 8.11 s after a forced guest interruption and 8.10 s
+after the maintenance barrier. No changes were made to production services.
+
 ## 2026-12-19 — Interrupted guest boot
 
 The 300-pool KVM test now interrupts an additional guest boot before
