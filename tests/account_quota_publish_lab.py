@@ -234,7 +234,11 @@ assert result['fenced']==(sys.argv[2]!='close')
             assert digest(active) == original_hash and metadata.read_bytes() == old_raw
             assert digest(base / ('.quota-retained-' + batch[0]) / candidate.name) == candidate_hash
             assert not (base / '.account-migration.pending').exists()
-            print('quota_pre_sql_abort=true source_reopened=true candidate_retained=true')
+            from shared_account_storage import SharedAccountStorage
+            engine = SharedAccountStorage(base, max_quota_mib=1200)
+            verify_boot(engine, owner, records, environment, 1200, check_mounts=lambda:
+                        check_mounted_broker(home, environment['LAB_SNAPSHOT'], 'abort', environment))
+            print('quota_pre_sql_abort=true source_reopened=true candidate_retained=true broker_verified=true stale_routes_refused=true')
             return
     metadata_child = '''import os,sys
 import account_quota_publication as publication
@@ -556,14 +560,56 @@ retention.relocate(home/'data',os.environ['LAB_BATCH'],home/'private',sys.argv[2
     print(f'after_rollback={rolled_back} retention_rename_crash_resume=true retention_return_crash_resume=true retention_fenced=true')
 
 
+def check_mounted_broker(home, snapshot, direction, environment):
+    """Check all release directions through the real private broker socket."""
+    require_lab()
+    child = """import hashlib,os,pathlib,sys,tempfile,threading
+from quota_config_plan import _POLICY
+home=pathlib.Path(sys.argv[1])
+os.environ.update(_POLICY.parse_policy((home/'policy').read_text()))
+import quota_config_activation as activation
+import quota_abort,quota_close,quota_preflight,storage
+activation.ENV_PATH=home/'.env'
+activation.POLICY_PATH=home/'policy'
+storage.BASE=quota_close.BASE=home/'data'
+batch=os.environ['LAB_BATCH']
+private=home/'private'
+def verify():
+ if sys.argv[3]=='abort':
+  plan=hashlib.sha256((private/'plan.json').read_bytes()).hexdigest()
+  return quota_abort.run('verify-broker',batch,private,sys.argv[2],os.environ['LAB_VERIFIED'],
+                         os.environ['LAB_INPUTS'],plan)['broker_verified']
+ return quota_close.run('verify-broker',batch,sys.argv[3],private,sys.argv[2])=='broker_verified'
+lock=storage.acquire_service_lock()
+storage.SHARED_BINDINGS=storage.account_engine().restore_accounts()
+with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+ quota_preflight.SOCKET=tmp+'/test.sock'
+ with storage.BoundedStorageServer(quota_preflight.SOCKET,storage.StorageHandler) as server:
+  worker=threading.Thread(target=server.serve_forever,daemon=True)
+  worker.start()
+  try:
+   if not verify():
+    raise RuntimeError('Broker state not verified')
+   storage.SHARED_BINDINGS={}
+   try:
+    verify()
+   except ValueError as exc:
+    if 'routing inventory drift' not in str(exc):raise
+   else:
+    raise RuntimeError('Empty broker routing map accepted')
+  finally:
+   server.shutdown()
+   worker.join()
+"""
+    subprocess.run([sys.executable, '-c', child, str(home), snapshot, direction],
+                   env=environment, stdin=subprocess.DEVNULL, timeout=120, check=True)
+
+
 def exercise_release(home, batch, digest_value, db, environment, proof, direction, records):
     """Abort immediately before release, then test lost acknowledgement after rollback."""
     require_lab()
     child = """import os,sys,pathlib,json
 home=pathlib.Path(sys.argv[1])
-if sys.argv[4]=='mounted':
- from quota_config_plan import _POLICY
- os.environ.update(_POLICY.parse_policy((home/'policy').read_text()))
 import quota_config_activation as activation
 import quota_close,quota_finalize
 activation.ENV_PATH=home/'.env'
@@ -579,30 +625,7 @@ def interrupt(*args,**kwargs):
  os._exit(24)
 quota_finalize.publication.rename_noreplace=interrupt
 args=(os.environ['LAB_BATCH'],sys.argv[3],home/'private',sys.argv[2])
-if step=='mounted':
- import storage,quota_preflight,tempfile,threading
- storage.BASE=home/'data'
- lock=storage.acquire_service_lock()
- storage.SHARED_BINDINGS=storage.account_engine().restore_accounts()
- with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
-  quota_preflight.SOCKET=tmp+'/test.sock'
-  with storage.BoundedStorageServer(quota_preflight.SOCKET,storage.StorageHandler) as server:
-   worker=threading.Thread(target=server.serve_forever,daemon=True)
-   worker.start()
-   try:
-    if quota_close.run('verify-broker',*args)!='broker_verified':
-     raise RuntimeError('Broker state not verified')
-    storage.SHARED_BINDINGS={}
-    try:
-     quota_close.run('verify-broker',*args)
-    except ValueError as exc:
-     if 'routing inventory drift' not in str(exc):raise
-    else:
-     raise RuntimeError('Empty broker routing map accepted')
-   finally:
-    server.shutdown()
-    worker.join()
-elif step=='lost':
+if step=='lost':
  if quota_close.run('status',*args)!='archived' or quota_close.run('commit',*args)!='archived':
   raise RuntimeError('Lost acknowledgement was not recognized')
 else:
@@ -642,8 +665,7 @@ else:
     quota = 512 if direction == 'apply' else 1200
     engine = SharedAccountStorage(base, max_quota_mib=quota)
     def check_mounts():
-        subprocess.run([sys.executable, '-c', child, str(home), digest_value, direction, 'mounted'],
-                       env=environment, stdin=subprocess.DEVNULL, timeout=120, check=True)
+        check_mounted_broker(home, digest_value, direction, environment)
 
     verify_boot(engine, batch[1], records, environment, quota, check_mounts=check_mounts)
     print(f'quota_close_direction={direction} before_rename_fenced=true after_rename_checked=true lost_commit_replayed=true boot_after_release=true mounts_verified=true broker_verified=true stale_routes_refused=true')

@@ -44,6 +44,54 @@ class SourceRecovery(ActivationFixture, unittest.TestCase):
             self.assertEqual(hashlib.sha256(original.read_bytes()).hexdigest(), row['source_manifest_sha256'])
             self.assertEqual((vault / ('.quota-' + row['transaction'] + '.img')).read_bytes(), b'n' * 512)
 
+    def test_reopen_only_the_original_generation_after_close(self):
+        rows = self.begin(2)
+        images.run('publish', *self.args)
+        self.cancel('restore')
+        with patch('quota_boot.verify_mounted_inventory') as mounted:
+            with self.assertRaises(ValueError):
+                self.cancel('verify-broker')
+            mounted.assert_not_called()
+            self.cancel('close')
+            self.assertEqual(self.cancel('verify-broker'), dict(broker_verified=True, services_started=False))
+            originals = {row['owner']: json.loads((self.metadata.parent / (row['owner']+'.json')).read_bytes())
+                         for row in rows}
+            mounted.assert_called_once_with(self.base, (self.config.old_env, self.config.old_policy),
+                                            originals, live=True)
+        self.verify_closed(rows)
+
+    def test_refuse_split_state_or_incomplete_cancellation(self):
+        row, = self.begin(1)
+        self.cancel('restore')
+        self.cancel('close')
+        archive = self.base / ('.quota-closed-' + self.batch + '-abort')
+        candidate = self.base / ('.quota-retained-' + self.batch) / ('.quota-' + row['transaction'] + '.img')
+        with patch('quota_boot.verify_mounted_inventory') as mounted:
+            for path in (self.marker, self.base / TEMPORARY, self.snapshots / '.db-summary.json.next',
+                         self.base / ('.quota-closed-' + self.batch + '-apply')):
+                path.touch(mode=0o600)
+                with self.assertRaises(ValueError):
+                    self.cancel('verify-broker')
+                path.unlink()
+            for path in (candidate, self.snapshots / 'sql-source.sha256'):
+                original = path.read_bytes()
+                path.write_bytes(original[:-1])
+                with self.assertRaises(ValueError):
+                    self.cancel('verify-broker')
+                path.write_bytes(original)
+            for index in (3, 4, 5):
+                args = list(self.abort_args)
+                args[index] = '0'*64
+                with self.assertRaises(ValueError):
+                    abort.run('verify-broker', *args)
+            raw = archive.read_bytes()
+            archive.write_bytes(raw.replace(b'"verified"', b'"published"'))
+            with self.assertRaises(ValueError):
+                self.cancel('verify-broker')
+            mounted.assert_not_called()
+            archive.write_bytes(raw)
+            self.assertTrue(self.cancel('verify-broker')['broker_verified'])
+
     def test_abort_before_first_rename_retains_candidates(self):
         rows = self.begin()
         self.assertEqual(self.cancel('restore')['restored'], 0)

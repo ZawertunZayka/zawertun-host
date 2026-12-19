@@ -1,3 +1,9 @@
+## 2026-12-19 — Cancelled quota maintenance
+
+- Verify original storage and live broker routes before selectively resuming
+  PHP and SFTP after a pre-SQL cancellation. Reject conflicting outcomes
+  in both the normal and cancelled recovery paths.
+
 ## 2026-12-16 — Startup, routing and service recovery
 
 - Preserve Ubuntu isolation during service stops and update each family

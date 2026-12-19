@@ -10,8 +10,9 @@ import re
 import stat
 import subprocess
 
-from account_quota_journal import PENDING, TEMPORARY, identity
-from account_quota_publication import Publication, rename_noreplace
+from account_quota_journal import BatchJournal, PENDING, TEMPORARY, identity, private_file
+import account_quota_publication as publication
+from account_quota_publication import Publication, manifest, rename_noreplace
 import quota_config_activation as activation
 from quota_activate import PLAN_LIMIT, _pinned
 from quota_config_plan import _POLICY
@@ -22,14 +23,15 @@ from quota_images import _verify_journal
 from quota_inputs import _build
 from quota_retention import _open_private
 
-ACTIONS = ('check', 'restore', 'recover-journal', 'close')
+ACTIONS = ('check', 'restore', 'recover-journal', 'close', 'verify-broker')
 PHASES = ('published', 'publishing', 'rolling_back', 'rolled_back', 'verified')
 
 
 def _source(fd, batch, config, plan_sha256, inputs_sha256):
     # The offline operator must obtain this transcript from a fresh verify-source.
     # A digest binds the reviewed bytes, it does not authenticate the SQL process.
-    if {'db-summary.json', 'sql-apply.sha256', 'sql-rollback.sha256',
+    if {'db-summary.json', '.db-summary.json.next', 'sql-apply.sha256', 'sql-rollback.sha256',
+            '.sql-apply.sha256.next', '.sql-rollback.sha256.next',
             'root-inventory.json', '.root-inventory.next'} & set(os.listdir(fd)):
         raise ValueError('Evidence of SQL apply or activation')
     raw = _pinned(fd, 'inputs.json', PLAN_LIMIT, inputs_sha256)
@@ -84,6 +86,68 @@ def _parking(pub, records, parked):
     return sequence
 
 
+def _verify_closed(base, batch, config, doc, approved):
+    """Check original mounts after a completed abort, without taking the running service lock."""
+    from quota_boot import verify_mounted_inventory
+    with contextlib.ExitStack() as stack:
+        parent = _POLICY.protected_parent(base / PENDING)
+        stack.callback(os.close, parent)
+        archive = '.quota-closed-' + batch + '-abort'
+        def closed():
+            names = set(os.listdir(parent))
+            if ({PENDING, TEMPORARY} & names
+                    or {n for n in names if n.startswith('.quota-closed-' + batch + '-')} != {archive}
+                    or any(x is not None for x in activation.read_receipts(parent, batch))):
+                raise ValueError('Ambiguous cancellation state')
+            return _read(parent, archive, BatchJournal.LIMIT)
+
+        saved = closed()
+        _open_private(parent, '.quota-abort-' + batch, stack)
+        vault = _open_private(parent, '.quota-retained-' + batch, stack)
+        journal = BatchJournal(base, batch, doc['plans'][0]['owner'])
+        records = journal._check(load(saved, journal.LIMIT))['records']
+        _verify_journal(batch, records, approved)
+        if (_order(records) or doc['format'] != 'quota-inputs-v1' or doc['batch'] != batch
+                or doc['sourceConfigSha256'] != config.old_env_sha256):
+            raise ValueError('Incomplete abort or unrelated inputs')
+        changed = {r['owner']: r for r in records}
+        expected = {}
+        for entry in doc['plans'] + doc['existing']:
+            if 'sourceAbsenceRaw' in entry:
+                continue
+            owner = entry['owner']
+            raw = entry['sourceManifestRaw'].encode()
+            data = manifest(raw, entry)
+            if (owner in expected or data['generation'] != entry['sourceGeneration']
+                    or hashlib.sha256(raw).hexdigest() != entry['sourceManifestSha256']):
+                raise ValueError('Source manifest mismatch')
+            if 'transaction' in entry:
+                row = changed.pop(owner)
+                phase = 'verified' if row['phase'] == 'verified' else 'rolled_back'
+                activation._require_phase(row, entry, phase)
+                if (row['old_generation'] != data['generation'] or row['source_mib'] != data['quota_mib']
+                        or row['source_manifest_sha256'] != entry['sourceManifestSha256']):
+                    raise ValueError('Unrelated source generation')
+                flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
+                candidate = os.open('.quota-' + row['transaction'] + '.img', flags, dir_fd=vault)
+                try:
+                    info = os.fstat(candidate)
+                    private_file(info)
+                    if info.st_size != row['target_mib'] * publication.MIB:
+                        raise ValueError('Unexpected retained capacity')
+                finally:
+                    os.close(candidate)
+            elif data['quota_mib'] != 512:
+                raise ValueError('Unexpected unchanged quota')
+            expected[owner] = data
+        if changed:
+            raise ValueError('Missing source manifest')
+        verify_mounted_inventory(base, (config.old_env, config.old_policy), expected, live=True)
+        if closed() != saved:
+            raise ValueError('Journal changed during recovery')
+        return dict(broker_verified=True, services_started=False)
+
+
 def run(action, batch, evidence, snapshot_sha256, journal_sha256, inputs_sha256, plan_sha256):
     identity(batch)
     if os.geteuid() != 0 or action not in ACTIONS:
@@ -100,6 +164,8 @@ def run(action, batch, evidence, snapshot_sha256, journal_sha256, inputs_sha256,
         if stat.S_IMODE(os.fstat(fd).st_mode) != 0o700:
             raise ValueError('Unprotected evidence directory')
         raw, doc, absent = _source(fd, batch, config, plan_sha256, inputs_sha256)
+        if action == 'verify-broker':
+            return _verify_closed(base, batch, config, doc, journal_sha256)
         pub = stack.enter_context(Publication(base, batch=(batch, doc['plans'][0]['owner'])))
         store = pub.journal
         parent = store.fd

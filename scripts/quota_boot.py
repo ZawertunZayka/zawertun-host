@@ -70,6 +70,12 @@ def verify_boot(base, batch, direction, evidence, digest, saved, root, db, *, li
     if changed:
         raise ValueError('Missing batch member')
     settings = (plan.old_env, plan.old_policy) if reverse else (plan.new_env, plan.new_policy)
+    verify_mounted_inventory(base, settings, expected, live=live)
+
+
+def verify_mounted_inventory(base, settings, expected, *, live):
+    if base != activation.ENV_PATH.parent / 'data':
+        raise ValueError('Unexpected mounted inventory root')
     with existing_lock(base / 'account-meta' / '.writer.lock'):
         for path, content in zip((activation.ENV_PATH, activation.POLICY_PATH), settings):
             fd = _POLICY.protected_parent(path)

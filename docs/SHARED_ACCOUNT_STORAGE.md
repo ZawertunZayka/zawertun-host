@@ -1043,9 +1043,19 @@ sudo python3 -B scripts/quota_abort.py close "${abort_args[@]}"
 
 Po przerwaniu przenoszenia plików przy nadal obecnym dzienniku powtórz
 close. Jeśli dziennik został już przeniesiony, sprawdź stan końcowy.
-Usługi pozostają zatrzymane. Uruchom sam broker i sprawdź pierwotny
-limit, montowania, właścicieli i powiązania projektów przed włączeniem
-pozostałych usług. Nie używaj tego trybu po zmianie aktywnej konfiguracji.
+Przy nadal zablokowanym Dockerze uruchom tylko nowy broker z pierwotną
+konfiguracją. Wymagane są zamknięty dziennik anulowania i świeży wynik
+verify-source uzyskany przed zamknięciem. Zachowaj blokadę zapisów.
+
+```bash
+sudo python3 -B scripts/quota_abort.py verify-broker "${abort_args[@]}"
+```
+
+Wymagaj broker_verified=true. Kontrola porównuje pierwotną konfigurację,
+generacje, właścicieli, montowania i trasy brokera. Sprawdza obecność
+i rozmiar odłożonych obrazów, bez ponownego czytania ich treści.
+Nie używaj tego trybu po zmianie SQL lub aktywnej konfiguracji.
+Wznowienie kontenerów opisano na końcu dokumentu.
 
 ### Izolowany PostgreSQL na Ubuntu 26.04
 
@@ -1330,7 +1340,23 @@ czy na hoście działa właściwa ochrona sieci i nie ruszyły inne usługi.
 
 ```bash
 (cd /opt/zawertun-host && docker compose up -d --wait --no-deps postgres mariadb runtime)
+```
+
+Dla zakończonego apply lub rollback ustaw odpowiednią wartość direction.
+
+```bash
 python3 -B scripts/quota_runtime.py resume "${rt[@]}" --direction "$direction" --snapshot-sha256 "$digest"
+```
+
+Po anulowaniu przed zmianą SQL wykonaj zamiast tego poniższe polecenie.
+Wymaga ono pomyślnego quota_abort.py verify-broker i tych samych trzech
+usług bazowych. Użyj zapisanych wcześniej sum zatwierdzonego dziennika
+verified, wejścia i planu. Nie wyliczaj ich ponownie po awarii.
+
+```bash
+python3 -B scripts/quota_runtime.py resume "${rt[@]}" --direction abort \
+  --snapshot-sha256 "$digest" --journal-sha256 "$verified_sha" \
+  --inputs-sha256 "$inputs_sha" --plan-sha256 "$plan_sha"
 ```
 
 Resume wymaga potwierdzonej wersji dziennika i ponownie wykonuje

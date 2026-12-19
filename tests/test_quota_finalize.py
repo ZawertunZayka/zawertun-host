@@ -175,6 +175,19 @@ class FinalizationTest(ActivationFixture, unittest.TestCase):
         self.assertFalse((self.base / ('.quota-retained-' + self.batch)).exists())
         self.assertTrue(self.marker.exists())
 
+    def test_cancellation_marker_and_archive_exclude_normal_closure(self):
+        args = self.prepare_close()
+        for name in ('.quota-abort-' + self.batch, '.quota-closed-' + self.batch + '-abort'):
+            conflict = self.base / name
+            conflict.touch(mode=0o600)
+            with self.assertRaises(ValueError):
+                quota_close.run('commit', *args)
+            conflict.unlink()
+        self.assertEqual(quota_close.run('commit', *args), 'archived')
+        conflict.touch(mode=0o600)
+        with self.assertRaises(ValueError):
+            quota_close.run('status', *args)
+
     def test_rollback_close_and_conflicting_journal(self):
         self.activate(rollback=True)
         with publication.Publication(self.base, batch=(self.batch, self.owner)) as publisher:

@@ -10,6 +10,7 @@ import subprocess
 
 from account_quota_journal import identity
 from assess_account_quota import existing_lock
+from quota_abort import run as cancellation
 from quota_close import run as closure
 from quota_config_snapshot import _read
 from quota_inputs import save_evidence
@@ -149,7 +150,7 @@ def observe(private):
     return records, active
 
 
-def handoff(fd, action, batch, direction, snapshot, evidence, approved_digest):
+def handoff(fd, action, batch, direction, snapshot, evidence, approved_digest, *, abort_proofs=()):
     records, active = observe(True)
     if action == 'capture':
         raw = json.dumps(dict(batch=batch, records=records, active=sorted(active)),
@@ -182,9 +183,15 @@ def handoff(fd, action, batch, direction, snapshot, evidence, approved_digest):
             raise ValueError('Incomplete drain')
         save_evidence(fd, DRAINED, '.'+DRAINED+'.next', stamp, 64)
         return dict(stopped=len(active))
-    if direction not in ('apply', 'rollback') or not snapshot or _read(fd, DRAINED, 64) != stamp:
+    if direction not in ('apply', 'rollback', 'abort') or not snapshot or _read(fd, DRAINED, 64) != stamp:
         raise ValueError('Missing drain proof')
-    if closure('verify-broker', batch, direction, evidence, snapshot) != 'broker_verified':
+    if direction == 'abort':
+        if len(abort_proofs) != 3 or not all(abort_proofs):
+            raise ValueError('Missing source cancellation proofs')
+        result = cancellation('verify-broker', batch, evidence, snapshot, *abort_proofs)
+        if result.get('broker_verified') is not True:
+            raise ValueError('Unverified cancellation')
+    elif any(abort_proofs) or closure('verify-broker', batch, direction, evidence, snapshot) != 'broker_verified':
         raise ValueError('Unverified mounts or broker')
     queue = sorted(wanted - active, key=lambda cid: (records[cid]['kind'], cid))
     # Verify the full set before admitting the first task. Re-check each
@@ -209,7 +216,8 @@ def handoff(fd, action, batch, direction, snapshot, evidence, approved_digest):
     return dict(started=len(queue), verified_running=len(wanted))
 
 
-def run(action, batch=None, evidence=None, direction=None, snapshot_sha256=None, runtime_sha256=None):
+def run(action, batch=None, evidence=None, direction=None, snapshot_sha256=None, runtime_sha256=None,
+        journal_sha256=None, inputs_sha256=None, plan_sha256=None):
     if os.geteuid() != 0:
         raise PermissionError('Root required')
     if action == 'preview':
@@ -221,7 +229,8 @@ def run(action, batch=None, evidence=None, direction=None, snapshot_sha256=None,
     with existing_lock(Path('/run/zawertun-backup.lock')):
         fd = checked_dir(evidence)
         try:
-            return handoff(fd, action, batch, direction, snapshot_sha256, evidence, runtime_sha256)
+            return handoff(fd, action, batch, direction, snapshot_sha256, evidence, runtime_sha256,
+                           abort_proofs=(journal_sha256, inputs_sha256, plan_sha256))
         finally:
             os.close(fd)
 
@@ -231,7 +240,9 @@ if __name__ == '__main__':
     parser.add_argument('action', choices=('preview', 'capture', 'drain', 'resume'))
     parser.add_argument('--batch')
     parser.add_argument('--evidence', type=Path)
-    parser.add_argument('--direction', choices=('apply', 'rollback'))
+    parser.add_argument('--direction', choices=('apply', 'rollback', 'abort'))
+    for key in ('journal', 'inputs', 'plan'):
+        parser.add_argument('--'+key+'-sha256')
     parser.add_argument('--snapshot-sha256')
     parser.add_argument('--runtime-sha256')
     try:

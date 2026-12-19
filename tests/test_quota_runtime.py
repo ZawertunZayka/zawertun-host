@@ -92,6 +92,26 @@ class RuntimeTest(unittest.TestCase):
                 self.phase(action)
         self.assertEqual(len(self.calls), 4)
 
+    def test_cancelled_cutover_needs_source_proofs_and_keeps_inactive_sftp_off(self):
+        self.active.remove(self.sftp)
+        self.capture()
+        self.phase('drain')
+        args = (self.fd, 'resume', self.batch, 'abort', 'snapshot', self.evidence, self.digest)
+        proofs = ('journal', 'inputs', 'plan')
+        with patch.object(q, 'cancellation', return_value=dict(broker_verified=False)) as check:
+            for partial in ((), proofs[:2], ('', *proofs[1:])):
+                with self.assertRaises(ValueError):
+                    q.handoff(*args, abort_proofs=partial)
+            check.assert_not_called()
+            with self.assertRaises(ValueError):
+                q.handoff(*args, abort_proofs=proofs)
+            self.assertEqual(self.active, set())
+            check.return_value = dict(broker_verified=True)
+            self.assertEqual(q.handoff(*args, abort_proofs=proofs), dict(started=1, verified_running=1))
+            check.assert_called_with('verify-broker', self.batch, self.evidence, 'snapshot', *proofs)
+        q.closure.assert_not_called()
+        self.assertEqual(self.active, {self.php})
+
     def test_port_or_network_mismatch_blocks_capture(self):
         for change in (dict(sftp_port=22002), dict(network='0'*64), dict(sftp_network='1'*64)):
             with patch.dict(self.row, change), self.assertRaises(ValueError):

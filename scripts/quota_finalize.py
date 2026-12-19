@@ -49,6 +49,13 @@ def _check_boot_paths(base):
                 raise ValueError('Storage boot path occupied')
 
 
+def check_release_direction(names, batch, direction):
+    prefix = '.quota-closed-' + batch + '-'
+    if ('.quota-abort-' + batch in names
+            or any(name.startswith(prefix) and name != prefix + direction for name in names)):
+        raise ValueError('Opposite direction or cancellation already recorded')
+
+
 def finalize(base, batch_id, snapshots, digest, root_json, db_json, *, direction, sql_check):
     """Atomically archive the pending journal. No service starts or file deletion."""
     return _finish(base, batch_id, snapshots, digest, root_json, db_json, direction, sql_check, None, False)
@@ -79,13 +86,7 @@ def _finish(base, batch_id, snapshots, digest, root_json, db_json, direction, sq
         check_budget(plan, db_json, reverse=reverse)
         _check_boot_paths(Path(base))
         parent = pub.journal.fd
-        opposite = 'apply' if reverse else 'rollback'
-        try:
-            os.stat('.quota-closed-' + batch_id + '-' + opposite, dir_fd=parent, follow_symlinks=False)
-        except FileNotFoundError:
-            pass
-        else:
-            raise ValueError('Opposite direction already completed')
+        check_release_direction(os.listdir(parent), batch_id, direction)
         archive = '.quota-closed-' + batch_id + '-' + direction
         if journal_sha256 is not None:
             if archive in os.listdir(parent):

@@ -12,7 +12,7 @@ from account_quota_journal import BatchJournal, PENDING, TEMPORARY, identity
 from quota_config_plan import _POLICY
 from quota_config_snapshot import _read
 from quota_cutover_plan import MAX_BYTES, load
-from quota_finalize import close_batch
+from quota_finalize import check_release_direction, close_batch
 from quota_inputs import save_evidence
 
 BASE = Path('/opt/zawertun-host/data')
@@ -39,7 +39,8 @@ def journal_state(base, batch, direction, saved):
     try:
         def detect():
             names = set(os.listdir(fd))
-            if TEMPORARY in names or prefix + ('rollback' if direction == 'apply' else 'apply') in names:
+            check_release_direction(names, batch, direction)
+            if TEMPORARY in names:
                 raise ValueError('Conflicting journal')
             if (PENDING in names) == (archive in names):
                 raise ValueError('Ambiguous journal outcome')

@@ -1,3 +1,8 @@
+## 19 grudnia 2026 — Anulowanie przed zapisem SQL
+
+- [x] Wznowienie poprzednio aktywnych kontenerów po sprawdzeniu oryginalnych montowań i tras.
+- [ ] Próba z rzeczywistym brokerem kontenerów i niezależnym środowiskiem Ubuntu.
+
 ## 16 grudnia 2026 — Powrót po przerwie
 
 - [x] Kontrola aktywnych PHP i SFTP oraz odtwarzanie przez broker.

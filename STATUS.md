@@ -1,3 +1,13 @@
+## 2026-12-19 — Pre-SQL recovery
+
+Selective runtime recovery now accepts a closed cancellation after verifying
+the original allocation, policy, mounted project bindings and live broker
+routes. The private kit built and passed its checksum check. Local Python
+results were 283 passed and one skipped. The Docker and SQL boundaries of
+the selective restart are simulated locally. The kernel fixture now also
+checks broker routing after a cancelled publication and cold remount.
+No production quota, service or backup changes were made.
+
 ## 2026-12-16 — Classroom routing and maintenance recovery
 
 The private Ubuntu kit includes a bounded progress notifier, a broker
