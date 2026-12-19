@@ -71,6 +71,24 @@ liczy odpowiedzi HTTP 200 z błędną treścią. Do zaliczenia testu wymagana
 jest co najmniej jedna pełna runda po aktywnych witrynach bez błędów.
 Raporty komponentów nie potwierdzają wydajności i5 ani HDD.
 
+### Odczyt wyników I/O i ciągłości pracy
+
+W polach `provisionResources.diskIO`, `waves[].resources.diskIO` i
+`soak.resources.diskIO` porównaj odczyty i zapisy w bajtach, liczbę operacji
+oraz czas zajętości urządzenia w ms. Są to przyrosty liczników całej VM.
+Nie sumuj partycji, dysku i urządzeń mapowanych. Mogą reprezentować te same
+dane. Zmiana urządzenia lub cofnięcie licznika daje wynik niedostępny.
+Ustal, które urządzenie obsługuje katalog danych, np. poleceniem
+`findmnt -no MAJ:MIN,SOURCE --target /opt/zawertun-host/data`.
+
+Po utworzeniu projektów test zapamiętuje identyfikatory pracujących
+kontenerów. Po każdej fali i po teście ciągłym pole `containers` pokazuje
+zmiany względem tego samego stanu początkowego. Nie sumuj kolejnych fal.
+`restarted` liczy kontenery ze zmienionym czasem uruchomienia lub licznikiem
+restartów. `restarts` sumuje tylko dodatnie przyrosty liczników. Zmiana
+procesu, utrata kontenera, zatrzymanie lub sygnał OOM wyklucza zaliczenie
+próby. Nie są śledzone krótkotrwałe kontenery powstałe między próbkami.
+
 ### Kontrolowany ruch klasy i próba przeciążenia
 
 W izolowanej VM można ustawić wspólny limit żądań rozpoczynanych na sekundę

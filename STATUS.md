@@ -1,3 +1,10 @@
+## 2026-12-19 — Mixed workload observations
+
+Provisioning, wave and soak reports include per-device Linux disk deltas.
+The load fixture checks initial container lifetimes between waves and at
+soak completion. All 18 workload unit tests passed. A read-only local
+sample parsed eight diskstats rows. This did not run the VM workload.
+
 ## 2026-12-19 — Runtime handoff component test
 
 The hosted native SFTP fixture now includes PHP-FPM, project approval

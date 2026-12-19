@@ -2,7 +2,7 @@
 // ZAWERTUN_LOAD_PROFILE=mixed ZAWERTUN_LOAD_ACTIVE_PHP=30 selects 200 static
 // plus 100 PHP, manually stopping 70 PHP fixtures during provisioning.
 // Shared pools require explicit opt-in and retain their private archives on the throwaway VM.
-import {schoolVmBudget,accountInventory,cleanupFixture,seedUsers,resourceWindow,probe,wave,workload,soak,soakOptions} from './site-load-wave.mjs';
+import {runningInventory,containerWindow,schoolVmBudget,accountInventory,cleanupFixture,seedUsers,resourceWindow,probe,wave,workload,soak,soakOptions} from './site-load-wave.mjs';
 import assert from 'node:assert/strict';
 import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {cpus,totalmem,release} from 'node:os';
@@ -63,6 +63,16 @@ function docker(args,input){
  const r=spawnSync('docker',args,{input,encoding:'utf8',timeout:180000,maxBuffer:2*1024*1024});
  if(r.status!==0)throw new Error(`Docker operation failed (${r.status??r.error?.message??'unknown'})`);
  return r.stdout;
+}
+function containers(initial){
+ // Reinspect exited containers too. A missing original ID means a removal
+ // or replacement even when a new container has exactly the same name.
+ const ids=docker(['ps','--quiet','--no-trunc',...(initial?['--all']:[])]).trim().split('\n')
+  .filter(id=>!initial||initial.has(id));
+ if(initial&&!ids.length)return new Map();
+ assert.ok(ids.length<=1024&&ids.every(id=>/^[a-f0-9]{64}$/.test(id)),'Unexpected running inventory');
+ return runningInventory(docker(['inspect','--type=container','--format',
+  '{{.Id}} {{.State.Running}} {{.RestartCount}} {{.State.StartedAt}} {{.State.OOMKilled}}',...ids]));
 }
 function inside(source,payload){return docker(['exec','-i','zh-backend','node','--import','tsx','--input-type=module','-e',source],JSON.stringify(payload));}
 function accountSnapshot(rows){
@@ -139,6 +149,7 @@ try{
  }
  assert.equal(outcome,'accepted','Uncertain fixture seed result');
  sample('before');
+ const provisionBefore=resources();
  const provisionStart=performance.now();
  for(const a of accounts){
   if(interrupted)throw new Error('Interrupted; starting fixture cleanup');
@@ -155,7 +166,9 @@ try{
   }
   if(created.length%25===0){console.log(`Created ${created.length}/${count} projects`);report();}
  }
- results.provisionMs=Math.round(performance.now()-provisionStart);sample('after-provision');
+ results.provisionMs=Math.round(performance.now()-provisionStart);
+ results.provisionResources=resourceWindow(provisionBefore,resources());
+ sample('after-provision');
  if(created.length!==count)throw new Error(`Only ${created.length} of ${count} projects could be created; see createFailures`);
  if(storageMode==='account'){
   results.storageLoaded=accountSnapshot(created);
@@ -165,6 +178,7 @@ try{
  // Interleave PHP with static targets, even in the smaller waves.
  const targets=active.map((a,i)=>({a,key:(a.runtime==='static'?i/plan.staticCount:(i-plan.staticCount)/plan.activePhp)}))
   .sort((a,b)=>a.key-b.key).map(({a})=>a);
+ const initial=containers();
  for(const clients of plan.clients){
   if(interrupted)throw new Error('Interrupted; starting fixture cleanup');
   const before=resources();
@@ -174,8 +188,10 @@ try{
   metrics.resources=resourceWindow(before,resources());
   await concurrentSample;
   results.waves.push(metrics);
+  metrics.containers=containerWindow(initial,containers(initial));
   results.http=metrics; // Preserve historical PHP-only report shape.
   report();
+  assert.ok(metrics.containers.stable,'Container stopped, replaced or restarted during waves');
   assert.equal(metrics.resources.after.oomKills,results.baseline.oomKills,'VM OOM before or during wave');
  }
  if(longRun.durationMs){
@@ -191,6 +207,8 @@ try{
    },
   });
   results.soak.resources=resourceWindow(before,resources());
+  results.soak.containers=containerWindow(initial,containers(initial));
+  assert.ok(results.soak.containers.stable,'Container stopped, replaced or restarted during soak');
   assert.ok(!results.soak.interrupted&&results.soak.total>=targets.length&&results.soak.totalMs>=longRun.durationMs);
   assert.equal(results.soak.successful,results.soak.total,'Soak HTTP or site isolation failure');
  }

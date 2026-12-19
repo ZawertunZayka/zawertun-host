@@ -264,7 +264,72 @@ export function resourceWindow(before,after){
  assert.ok(after.oomKills>=before.oomKills,'VM OOM counter reset');
  const total=delta.reduce((a,b)=>a+b,0);
  const valid=total>0&&delta.every(n=>n>=0);
- return {before,after,oomKills:after.oomKills-before.oomKills,
+ return {before,after,diskIO:before.disk&&after.disk?diskWindow(before.disk,after.disk):null,
+  oomKills:after.oomKills-before.oomKills,
   cpuBusyPercent:valid?100*(total-delta[3]-delta[4]-delta[7])/total:null,
   ioWaitPercent:valid?100*delta[4]/total:null};
+}
+
+// Linux diskstats uses 512-byte sectors even when a device has 4 KiB blocks.
+// Keep each partition, mapper and disk separate. Adding them double-counts IO.
+export function diskWindow(before,after){
+ function parse(rows){
+  const devices=new Map();
+  for(const row of rows){
+   const [major,minor,name,...stats]=row.trim().split(/\s+/);
+   assert.ok(/^\d+$/.test(major)&&/^\d+$/.test(minor)&&name&&stats.length>=11,'Invalid diskstats row');
+   const key=major+':'+minor;
+   assert.ok(!devices.has(key),'Duplicate device in diskstats');
+   const counters=[0,2,4,6,9,10].map(i=>Number(stats[i]));
+   assert.ok(counters.every(n=>Number.isSafeInteger(n)&&n>=0),'Invalid device counters');
+   devices.set(key,{name,counters});
+  }
+  return devices;
+ }
+ const start=parse(before),end=parse(after);
+ return [...new Set([...start.keys(),...end.keys()])].map(device=>{
+  const a=start.get(device),b=end.get(device);
+  const identity={device,name:b?.name??a.name};
+  if(!a||!b||a.name!==b.name)return {...identity,unavailable:'device-changed'};
+  const delta=b.counters.map((n,i)=>n-a.counters[i]);
+  if(delta.some(n=>n<0))return {...identity,unavailable:'counter-reset'};
+  const [reads,readSectors,writes,writeSectors,busyMs,weightedMs]=delta;
+  const readBytes=readSectors*512,writeBytes=writeSectors*512;
+  assert.ok(Number.isSafeInteger(readBytes)&&Number.isSafeInteger(writeBytes));
+  return {...identity,reads,writes,readBytes,writeBytes,busyMs,weightedMs};
+ });
+}
+
+// Capture only immutable IDs, start times and health counters. Never serialize
+// docker inspect JSON, which would contain secrets from container environments.
+export function runningInventory(output){
+ const inventory=new Map();
+ for(const row of output.trim().split('\n')){
+  const [id,running,count,started,oom,...extra]=row.trim().split(/\s+/);
+  assert.match(id,/^[a-f0-9]{64}$/);
+  assert.ok(!inventory.has(id)&&!extra.length,'Ambiguous container sample');
+  assert.ok(['true','false'].includes(running)&&['true','false'].includes(oom));
+  assert.ok(/^\d+$/.test(count)&&Number.isSafeInteger(Number(count)));
+  assert.ok(Number.isFinite(Date.parse(started)));
+  inventory.set(id,{running:running==='true',restarts:Number(count),started,oom:oom==='true'});
+ }
+ return inventory;
+}
+
+export function containerWindow(before,after){
+ assert.ok(before.size>0,'Missing initial container sample');
+ let restarts=0,stopped=0,missing=0,restarted=0,oomKilled=0;
+ for(const [id,initial] of before){
+  assert.ok(initial.running&&!initial.oom,'Unhealthy initial container');
+  const current=after.get(id);
+  if(!current){missing++;continue;}
+  if(!current.running)stopped++;
+  if(current.oom)oomKilled++;
+  // Docker may reset RestartCount on a manual restart. StartedAt is a
+  // separate signal and is compared at full Docker timestamp precision.
+  if(current.started!==initial.started||current.restarts!==initial.restarts)restarted++;
+  restarts+=Math.max(0,current.restarts-initial.restarts);
+ }
+ return {tracked:before.size,restarts,restarted,stopped,missing,oomKilled,
+  stable:restarted+stopped+missing+oomKilled===0};
 }

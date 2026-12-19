@@ -1,5 +1,6 @@
 ## 2026-12-19 — Cancelled quota maintenance
 
+- Report per-device I/O and reject interrupted container lifetimes in the school load test.
 - Prevent resuming banned accounts or stale PHP memory allocations.
 - Verify original storage and live broker routes before selectively resuming
   PHP and SFTP after a pre-SQL cancellation. Reject conflicting outcomes

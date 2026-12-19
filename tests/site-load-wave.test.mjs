@@ -326,3 +326,33 @@ test('school run budgets cleanup before seeding and rejects an oversized test ma
  }
  assert.throws(()=>schoolVmBudget(vm,storage,299));
 });
+
+test('disk windows keep layers separate and mark reset or hot-plugged devices',async()=>{
+ const {diskWindow}=await import('./site-load-wave.mjs');
+ const start='  8  0 sda 11 0 100 0 20 0 500 0 2 50 80 0 0';
+ const end='8 0 sda 14 0 102 0 24 0 508 0 0 60 101 0 0';
+ const partition=end.replace('0 sda','1 sda1');
+ const [device,extra]=diskWindow([start],[end,partition]);
+ assert.deepEqual(device,{device:'8:0',name:'sda',reads:3,writes:4,readBytes:1024,writeBytes:4096,busyMs:10,weightedMs:21});
+ assert.equal(extra.unavailable,'device-changed');
+ assert.equal(diskWindow([partition],[])[0].unavailable,'device-changed');
+ assert.equal(diskWindow([end],[start])[0].unavailable,'counter-reset');
+ assert.equal(diskWindow([end],[end.replace('sda','sdb')])[0].unavailable,'device-changed');
+ assert.throws(()=>diskWindow([end,end],[]),/Duplicate/);
+ assert.throws(()=>diskWindow(['8 0 sda 3'],[]),/Invalid/);
+});
+
+test('container samples catch lost and manually restarted processes even if RestartCount resets',async()=>{
+ const {runningInventory,containerWindow}=await import('./site-load-wave.mjs');
+ const row=(id,options={})=>id.repeat(64)+' '+(options.running??true)+' '+(options.count??2)+
+  ' 2026-12-19T13:15:00.00000000'+(options.ns??1)+'Z '+(options.oom??false);
+ const before=runningInventory(['a','b','c','d'].map(id=>row(id)).join('\n'));
+ assert.ok(containerWindow(before,before).stable);
+ const after=runningInventory([row('a',{ns:2,count:0}),row('b',{running:false,oom:true}),
+  row('c',{count:5}),row('e')].join('\n'));
+ assert.deepEqual(containerWindow(before,after),{tracked:4,restarts:3,restarted:2,stopped:1,missing:1,
+  oomKilled:1,stable:false});
+ assert.throws(()=>containerWindow(after,before),/Unhealthy/);
+ assert.throws(()=>runningInventory(row('a')+'\n'+row('a')),/Ambiguous/);
+ assert.throws(()=>runningInventory(''));
+});
