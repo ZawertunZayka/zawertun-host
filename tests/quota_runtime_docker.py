@@ -1,14 +1,13 @@
-"""GitHub-hosted component lab. The separate ext4 lab covers storage approval."""
+"""GitHub-hosted PHP/SFTP handoff across an actual shared ext4 cutover."""
 import os
 from pathlib import Path
 import sys
-import tempfile
 import time
-from unittest.mock import patch
 from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import quota_runtime as q
+import quota_runtime_storage as pools
 
 
 def trial():
@@ -45,44 +44,49 @@ def trial():
                           '-U', 'zawertun', '-d', 'zawertun', '-c', stmt)
         assert result.decode().strip() == key
 
-    with tempfile.TemporaryDirectory(dir='/run') as directory:
-        evidence = Path(directory)
-        fd = q.checked_dir(evidence)
-        batch = str(uuid4())
-        def phase(action, digest=None):
-            return q.handoff(fd, action, batch, 'apply', 'fixture', evidence, digest)
+    batch = str(uuid4())
+    evidence = pools.HOME / 'private'
+    evidence.mkdir(mode=0o700)
+
+    def phase(action, digest=None, snapshot=None):
+        return q.run(action, batch, evidence, 'apply', snapshot, digest)
+
+    captured = phase('capture')
+    assert captured['previously_running'] == 2
+    digest = captured['runtime_sha256']
+    assert phase('drain', digest) == dict(stopped=2)
+    assert phase('drain', digest) == dict(stopped=0)
+    for table, values, key, reset in (
+            ('users', 'disabled=true', owner, 'disabled=false'),
+            ('users', 'banned=true,banned_until=null', owner, 'banned=false'),
+            ('users', "banned=true,banned_until=now()+interval '1 day'", owner,
+             "banned_until=now()-interval '1 day'"),
+            ('projects', 'memory_mb=64', project, 'memory_mb=128'),
+            ('projects', "status='stopped'", project, "status='running'")):
+        update(table, values, key)
+        assert q.approved() == []
         try:
-            captured = phase('capture')
-            assert captured['previously_running'] == 2
-            digest = captured['runtime_sha256']
-            assert phase('drain', digest) == dict(stopped=2)
-            assert phase('drain', digest) == dict(stopped=0)
-            for table, values, key, reset in (
-                    ('users', 'disabled=true', owner, 'disabled=false'),
-                    ('users', 'banned=true,banned_until=null', owner, 'banned=false'),
-                    ('users', "banned=true,banned_until=now()+interval '1 day'", owner,
-                     "banned_until=now()-interval '1 day'"),
-                    ('projects', 'memory_mb=64', project, 'memory_mb=128'),
-                    ('projects', "status='stopped'", project, "status='running'")):
-                update(table, values, key)
-                assert q.approved() == []
-                try:
-                    phase('resume', digest)
-                except ValueError as exc:
-                    assert 'Inventory drift' in str(exc)
-                else:
-                    raise AssertionError('Changed policy admitted a restart')
-                assert not q.observe(True)[1]
-                update(table, reset, key)
-                assert q.approved() == rows
-            # The volume is disposable and never migrated in this test. Only
-            # the storage attestation is replaced. SQL, Docker, the broker and
-            # the persisted runtime evidence are real.
-            with patch.object(q, 'closure', return_value='broker_verified') as verified:
-                assert phase('resume', digest) == dict(started=2, verified_running=2)
-                verified.assert_called_once_with('verify-broker', batch, 'apply', evidence, 'fixture')
-        finally:
-            os.close(fd)
+            phase('resume', digest)
+        except ValueError as exc:
+            assert 'Inventory drift' in str(exc)
+        else:
+            raise AssertionError('Changed policy admitted a restart')
+        assert not q.observe(True)[1]
+        update(table, reset, key)
+        assert q.approved() == rows
+    with pools.cutover(batch, evidence, pg, env['ZH_NATIVE_BROKER_ID']) as snapshot:
+        # A stale broker must not admit even the first PHP container.
+        routes = pools.storage.SHARED_BINDINGS
+        pools.storage.SHARED_BINDINGS = {}
+        try:
+            phase('resume', digest, snapshot)
+        except ValueError as exc:
+            assert 'routing inventory drift' in str(exc)
+        else:
+            raise AssertionError('Empty routing table admitted a restart')
+        assert not q.observe(True)[1]
+        pools.storage.SHARED_BINDINGS = routes
+        assert phase('resume', digest, snapshot) == dict(started=2, verified_running=2)
     # Verify a response via PHP-FPM, not just Docker's Running flag.
     root = Path('/opt/zawertun-host/data/projects') / project
     with (root / 'handoff.php').open('x') as out:

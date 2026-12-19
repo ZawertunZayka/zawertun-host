@@ -8,6 +8,7 @@ import {readFile,writeFile,lstat} from 'node:fs/promises';
 import path from 'node:path';
 import Docker from '../apps/backend/node_modules/dockerode/lib/docker.js';
 import postgres from '../apps/backend/node_modules/postgres/src/index.js';
+import {quotaSchema} from '../apps/backend/test/quotaFixture.js';
 import {RuntimeConfigurationStore,runtimeConfigurationMigration} from '../apps/backend/src/runtimeConfiguration.js';
 import {provisionNativeSftp} from '../apps/backend/src/nativeSftp.js';
 import {SftpConfigurationStore,sftpConfigurationMigration} from '../apps/backend/src/sftpConfiguration.js';
@@ -53,9 +54,14 @@ async function main(){
  const sql=postgres({host:'127.0.0.1',port:pgPort,username:'zawertun',database:'zawertun',max:2,onnotice:()=>{},connect_timeout:5});
  try{
   phase='isolated PostgreSQL schema';
-  await sql.unsafe(`CREATE TABLE users(id uuid PRIMARY KEY,disabled boolean NOT NULL DEFAULT false,banned boolean NOT NULL DEFAULT false,banned_until timestamptz); CREATE TABLE projects(id uuid PRIMARY KEY,user_id uuid NOT NULL REFERENCES users(id),runtime text NOT NULL,execution_mode text NOT NULL,status text NOT NULL,sftp_port integer);`);
+  const staticProject=required('ZH_STATIC_PROJECT');
+  assert.match(staticProject,uuid);
+  await sql.unsafe(quotaSchema);
   await sql.unsafe(sftpConfigurationMigration);
-  await sql`insert into users(id) values(${owner})`;await sql`insert into projects(id,user_id,runtime,execution_mode,status) values(${project},${owner},'php','docker','running')`;
+  await sql`insert into users(id,max_projects) values(${owner},2)`;
+  await sql`insert into projects(id,user_id,runtime_uid,runtime,execution_mode,status,storage_mb,slug,sftp_port)
+    values(${project},${owner},1000,'php','docker','running',1200,'ci-handoff',null),
+          (${staticProject},${owner},23001,'static','static','running',1200,'ci-static',null)`;
   // Discovery checks all managed network references, including PHP.
   // Docker only supplies the full NetworkID after its first start.
   phase='prepare approved PHP for the maintenance handoff';
@@ -63,7 +69,7 @@ async function main(){
   const php=await raw.getContainer(phpId).inspect();
   assert.equal(php.Config.Labels?.[label],token);assert.equal(php.Name,'/zh-p-'+project);
   assert.equal(php.Image,phpImage);assert.equal(php.State.Running,false);
-  await sql.unsafe(`ALTER TABLE projects ADD COLUMN container_id text, ADD COLUMN slug text DEFAULT 'ci-handoff', ADD COLUMN memory_mb integer DEFAULT 128;`);
+  await sql.unsafe(`ALTER TABLE projects ADD COLUMN container_id text, ADD COLUMN memory_mb integer DEFAULT 128;`);
   await sql.unsafe(runtimeConfigurationMigration);
   const projects=new RuntimeConfigurationStore(sql);
   const {generation}=await projects.begin(project,owner,{runtime:'php',slug:'ci-handoff',memoryMb:128,nanoCpus:250000000,pidsLimit:64,imageId:phpImage,networkId:phpNetwork});
@@ -188,12 +194,12 @@ async function main(){
   const resumed=await raw.getContainer(restoredRecord.container_id).inspect();assert.equal(resumed.State.Running,true);assert.equal(resumed.NetworkSettings.Networks?.['zawertun-sftp']?.NetworkID,approvedNetwork.Id);
   await retry(()=>sftp(key2,probe));await sftp(key2,batch);assert.deepEqual(await readFile(secondDownload),payload);await sftp(key1,probe,true);
   assert.equal((await readFile(hostKeyPath,'utf8')).trim(),hostPublicKey);
-  phase='real broker PHP and SFTP drain, refusal and recovery';
+  phase='real broker PHP and SFTP drain, ext4 quota cutover and recovery';
   try{
-   const handoff=await run('python3',['-B','tests/quota_runtime_docker.py'],{timeout:100000,maxBuffer:16384});
+   const handoff=await run('python3',['-B','tests/quota_runtime_docker.py'],{timeout:550000,maxBuffer:16384});
    assert.equal(handoff.stdout.trim(),'handoff_ok');
   }catch(error){
-   const lines=[...String((error as {stderr?:string}).stderr).matchAll(/(?:quota_runtime_docker|quota_runtime)\.py", line (\d+)/g)];
+   const lines=[...String((error as {stderr?:string}).stderr).matchAll(/(?:quota_[a-z_]+|shared_account_storage|account_quota_[a-z_]+)\.py", line (\d+)/g)];
    console.error('Maintenance lab failure at fixture/runtime lines',lines.map(match=>match[1]).join(','));
    throw error;
   }
@@ -203,7 +209,7 @@ async function main(){
   await writeFile(batch,`get /files/native-fixture.bin ${recovered}\nquit\n`,{mode:0o600});
   await sftp(key2,batch);assert.deepEqual(await readFile(recovered),payload);await sftp(key1,probe,true);
   assert.equal((await readFile(hostKeyPath,'utf8')).trim(),hostPublicKey);
-  console.log('Verified real maintenance drain, account and memory policy refusal, PHP restart and SFTP file recovery with pinned host key');
+  console.log('Verified real maintenance drain, account and memory policy refusal, two-site 1200 to 512 MiB migration, PostgreSQL and PHP restart and SFTP file recovery with pinned host key');
   console.log('Verified real Rust executable SFTP policy audit (read-only metadata, not writer readiness), native SFTP provisioning, PostgreSQL policy, SSH transfer/key rotation, preserved files/host key and stopped restore-mode resume (component test only)');
  }finally{await sql.end({timeout:5});}
 }

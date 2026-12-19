@@ -1374,3 +1374,21 @@ zamknięciem dziennika, pozostaw ruch zamknięty. Uzgodnij stan ręcznie
 z prywatnym rejestrem i PostgreSQL. Nie włączaj wszystkich kontenerów
 według prefiksu nazw. Próbne uruchomienie na środowisku testowym jest
 wymagane przed wykorzystaniem mechanizmu na danych uczniów.
+
+### Próba dwóch witryn na jednym koncie
+
+W zadaniu CI `rust-docker-adoption` skrypt `test-native-sftp.sh`
+tworzy jednorazową pulę 1200 MiB z projektem PHP i statycznym.
+Przesyła plik przez SFTP, sprawdza blokadę konta, zatrzymuje kontenery
+i odmontowuje obie witryny. Przygotowuje kopię 512 MiB przez systemd,
+uruchamia PostgreSQL do operacji SQL, a po zamknięciu dziennika ponownie
+montuje pulę i sprawdza trasy przez gniazdo brokera. Pusta mapa tras
+musi zatrzymać wznowienie przed pierwszym startem. Po poprawnym
+wznowieniu test sprawdza wykonanie PHP, dane statyczne, zawartość pliku
+SFTP, klucz hosta i odmowę dostępu poprzednim kluczem.
+
+Próba wymaga pustego środowiska GitHub-hosted. Nie uruchamiaj jej
+na instalacji szkolnej. Obrazy w katalogu roboczym pozostają na maszynie
+jednorazowej aż do jej wycofania. Podczas operacji dyskowych Docker
+pozostaje dostępny z pustą listą działających kontenerów. Osobnej próby
+wymagają blokada usług systemd, restart hosta i przywrócenie ruchu.

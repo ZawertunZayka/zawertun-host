@@ -15,6 +15,7 @@ export DOCKER_CONFIG=${DOCKER_CONFIG:-$HOME/.docker}
 docker(){ command timeout --kill-after=5s 45s docker --host unix:///var/run/docker.sock "$@"; }
 token=$(python3 -c 'import uuid; print(uuid.uuid4())')
 project=$(python3 -c 'import uuid; print(uuid.uuid4())')
+static_project=$(python3 -c 'import uuid; print(uuid.uuid4())')
 owner=$(python3 -c 'import uuid; print(uuid.uuid4())')
 label=zawertun.disposable-native-sftp
 image=zawertun/sftp:local
@@ -26,7 +27,13 @@ printf '%s\n' "$token" > "$lab/.native-sftp-token"
 project_directory="/opt/zawertun-host/data/projects/$project"
 project_marker="/opt/zawertun-host/data/.native-sftp-$project"
 php_image="zawertun-disposable/handoff:$token"
-php='' php_network='' broker='' postgres='' writer='' sockets='' keys='' network='' image_id=''
+pg_volume='' php='' php_network='' broker='' postgres='' writer='' sockets='' keys='' network='' image_id=''
+storage_fixture(){
+  sudo -n env GITHUB_ACTIONS=true CI=true RUNNER_ENVIRONMENT=github-hosted \
+    ZAWERTUN_DISPOSABLE_DOCKER_TESTS=1 ZAWERTUN_DISPOSABLE_SHARED_STORAGE_TEST=1 \
+    ZH_NATIVE_TOKEN="$token" ZH_NATIVE_PROJECT="$project" ZH_NATIVE_OWNER="$owner" ZH_STATIC_PROJECT="$static_project" \
+    python3 -B tests/quota_runtime_storage.py "$1"
+}
 cleanup(){
   local result=$? failed=0 item actual observed native_absent=false
   trap - EXIT INT TERM
@@ -50,7 +57,7 @@ cleanup(){
     if [[ $(docker inspect "$item" --format "{{index .Config.Labels \"$label\"}}") == "$token" ]]; then docker rm -f "$item" >/dev/null || failed=1
     else echo 'Refusing cleanup of unowned fixture container' >&2;failed=1;fi
   done
-  for item in "$keys" "$writer" "$sockets"; do
+  for item in "$keys" "$writer" "$sockets" "$pg_volume"; do
     [[ -z $item ]] && continue
     if [[ $(docker volume inspect "$item" --format "{{index .Labels \"$label\"}}") == "$token" ]]; then docker volume rm "$item" >/dev/null || failed=1
     else echo 'Refusing cleanup of unowned fixture volume' >&2;failed=1;fi
@@ -72,23 +79,7 @@ cleanup(){
   # A failed/timeout fixture may have accepted daemon work still in flight.
   # Retain even owned files on failure rather than assuming process exit drained it.
   if (( result == 0 && failed == 0 )) && "$native_absent"; then
-    sudo -n python3 - "$project" "$token" <<'PY' || failed=1
-import os,pathlib,re,shutil,stat,sys
-project,token=sys.argv[1:]
-assert re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}',project)
-root=pathlib.Path('/opt/zawertun-host/data/projects')/project
-marker=root.parent.parent/('.native-sftp-'+project)
-if not os.path.lexists(root) and not os.path.lexists(marker): sys.exit(0)
-info=marker.lstat()
-assert stat.S_ISREG(info.st_mode) and info.st_uid==0 and info.st_nlink==1 and stat.S_IMODE(info.st_mode)==0o600
-assert marker.read_text().strip()==token+':'+project
-for ancestor in root.parents:
-    info=ancestor.lstat();assert stat.S_ISDIR(info.st_mode) and info.st_uid==0 and not info.st_mode&0o022
-if os.path.lexists(root):
-    info=root.lstat();assert stat.S_ISDIR(info.st_mode) and info.st_uid in (0,1000)
-    shutil.rmtree(root)
-marker.unlink()
-PY
+    storage_fixture detach || failed=1
   else echo 'Fixture failed or native absence is unconfirmed; project fixture directory retained for safety' >&2;fi
   python3 - "$lab" "$token" <<'PY' || failed=1
 import os,pathlib,shutil,stat,sys
@@ -108,25 +99,7 @@ trap 'exit 143' TERM
 if docker image inspect "$image" >/dev/null 2>&1 || docker network inspect zawertun-sftp >/dev/null 2>&1 || docker volume inspect "zh-sshkeys-$project" >/dev/null 2>&1 || docker inspect "zh-sftp-$project" >/dev/null 2>&1; then
   echo 'Native SFTP fixture names already exist; a fresh runner is required.' >&2;exit 1
 fi
-sudo -n python3 - "$project" "$token" <<'PY'
-import os,pathlib,re,stat,sys
-project,token=sys.argv[1:]
-assert re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}',project)
-# GitHub-hosted /opt may be runner-owned/writable. In this explicitly
-# disposable VM only, harden that real directory before placing a fixed-path
-# privileged fixture beneath it. Never relax ancestry checks to accept it.
-opt=pathlib.Path('/opt');info=opt.lstat();assert stat.S_ISDIR(info.st_mode) and not opt.is_symlink()
-os.chown(opt,0,0);os.chmod(opt,0o755)
-base=pathlib.Path('/opt/zawertun-host/data/projects')
-for directory in reversed((base,*base.parents)):
-    if not os.path.lexists(directory): directory.mkdir(mode=0o755)
-    info=directory.lstat();assert stat.S_ISDIR(info.st_mode) and info.st_uid==0 and not info.st_mode&0o022, 'Unsafe fixture ancestor: '+str(directory)
-root=base/project;marker=base.parent/('.native-sftp-'+project)
-assert not os.path.lexists(root) and not os.path.lexists(marker)
-fd=os.open(marker,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
-with os.fdopen(fd,'w') as stream: stream.write(token+':'+project+'\n');stream.flush();os.fsync(stream.fileno())
-root.mkdir(mode=0o755);os.chown(root,1000,1000)
-PY
+storage_fixture setup
 ssh-keygen -q -t ed25519 -N '' -f "$lab/key1"
 ssh-keygen -q -t ed25519 -N '' -f "$lab/key2"
 chmod 600 "$lab/key1" "$lab/key2"
@@ -139,10 +112,13 @@ writer=$(docker volume create --label "$label=$token" "zh-native-writer-$token")
 sockets=$(docker volume create --label "$label=$token" "zh-native-socket-$token")
 keys=$(docker volume create --label "$label=$token" "zh-sshkeys-$project")
 command timeout --kill-after=10s 300s docker --host unix:///var/run/docker.sock pull "$pg_image"
+# Keep the fixture cluster across the offline image and configuration phases.
+pg_volume=$(docker volume create --label "$label=$token" "zh-native-pg-$token")
+mkdir -m 777 "$lab/pg-socket"
 postgres=$(docker run --detach --name zh-postgres --label "$label=$token" --restart=no --memory 256m --memory-swap 256m --cpus .5 --pids-limit 80 \
-  --publish 127.0.0.1::5432 --tmpfs /var/lib/postgresql/data:rw,nosuid,nodev,size=128m \
+  --publish 127.0.0.1::5432 --volume "$pg_volume:/var/lib/postgresql/data" --volume "$lab/pg-socket:/run/zh-quota" \
   --env POSTGRES_USER=zawertun --env POSTGRES_DB=zawertun --env POSTGRES_HOST_AUTH_METHOD=trust \
-  "$pg_image" postgres -c shared_buffers=32MB -c max_connections=12)
+  "$pg_image" postgres -c shared_buffers=32MB -c max_connections=12 -c unix_socket_directories=/var/run/postgresql,/run/zh-quota)
 pg_ready=false
 for _ in {1..60};do if docker exec "$postgres" pg_isready -U zawertun -d zawertun >/dev/null 2>&1;then pg_ready=true;break;fi;sleep 1;done
 "$pg_ready" || { echo 'Disposable PostgreSQL did not become ready' >&2;exit 1; }
@@ -174,9 +150,10 @@ php=$(docker create --name "zh-p-$project" --hostname ci-handoff \
 npm ci --prefix apps/backend
 node_binary=$(command -v node)
 sudo -n env GITHUB_ACTIONS=true CI=true RUNNER_ENVIRONMENT=github-hosted ZAWERTUN_DISPOSABLE_DOCKER_TESTS=1 \
+  ZAWERTUN_DISPOSABLE_SHARED_STORAGE_TEST=1 ZH_STATIC_PROJECT="$static_project" LAB_NODE="$node_binary" \
   ZH_PHP_ID="$php" ZH_PHP_NETWORK="$php_network" ZH_PHP_IMAGE="$php_image_id" \
   ZH_NATIVE_TOKEN="$token" ZH_NATIVE_PROJECT="$project" ZH_NATIVE_OWNER="$owner" ZH_NATIVE_DIRECTORY="$lab" \
   ZH_NATIVE_BROKER_ID="$broker" ZH_NATIVE_POSTGRES_ID="$postgres" ZH_NATIVE_PG_PORT="$pg_port" \
   ZH_NATIVE_SOCKET_VOLUME="$sockets" ZH_NATIVE_SOCKET="$socket_root/runtime.sock" \
   ZH_NATIVE_IMAGE_ID="$image_id" ZH_NATIVE_NETWORK_ID="$network" ZH_NATIVE_RUST_AUDIT_BIN="$repo/rust/target/debug/zawertun-runtime-inspector" \
-  timeout --kill-after=10s 240s "$node_binary" --import "$repo/apps/backend/node_modules/tsx/dist/loader.mjs" "$repo/tests/native-sftp-docker.ts"
+  timeout --kill-after=10s 600s "$node_binary" --import "$repo/apps/backend/node_modules/tsx/dist/loader.mjs" "$repo/tests/native-sftp-docker.ts"

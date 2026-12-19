@@ -1,5 +1,7 @@
 ## 2026-12-19 — Cancelled quota maintenance
 
+- Exercise two projects on one real ext4 pool through the SQL quota
+  change and PHP/SFTP handoff in the hosted CI job.
 - Report per-device I/O and reject interrupted container lifetimes in the school load test.
 - Prevent resuming banned accounts or stale PHP memory allocations.
 - Verify original storage and live broker routes before selectively resuming

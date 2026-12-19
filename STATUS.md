@@ -1,3 +1,13 @@
+## 2026-12-19 — Joined storage and runtime rehearsal
+
+The hosted test now starts with an actual 1200 MiB ext4 account holding
+one static site and one PHP project. It uses the maintenance SQL CLI and
+storage broker in place of the previous simulated approval. It checks
+that wrong routes prevent any start, then checks PHP and SFTP after
+remount. This is a disposable Ubuntu runner, with the Docker daemon
+running but all containers stopped during filesystem publication.
+It does not cover a reboot, MariaDB or a production installation.
+
 ## 2026-12-19 — Mixed workload observations
 
 Provisioning, wave and soak reports include per-device Linux disk deltas.
