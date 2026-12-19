@@ -1,5 +1,10 @@
 # Odbiór szkolnej pojemności 200 statycznych + 100 PHP
 
+## Restart usług w KVM
+
+[Odtworzenie dwóch baz i jednego PHP-FPM](test-results/reboot-services-2026-12-19.md)
+przeszło z 300 pulami na dysku wirtualnym. Próba obciążenia całej klasy pozostaje otwarta.
+
 ## Restart magazynu w KVM
 
 [Próba 300 pul ext4](test-results/reboot-vm-2026-12-19.md) obejmuje działający broker Python i Docker na Ubuntu 26.04. Odbiór eksperymentalnego runtime Rust, PHP i fizycznego HDD pozostaje osobnym zadaniem.

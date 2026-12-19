@@ -11,6 +11,11 @@ case ${ZH_BOOT_POOLS:-1} in
   300) size=184G ;;
   *) echo 'Use ZH_BOOT_POOLS=1 or 300.' >&2; exit 64 ;;
 esac
+case ${ZH_BOOT_SERVICES:-0} in
+  0) ;;
+  1) command -v skopeo >/dev/null || { echo 'Install skopeo for the services profile.' >&2; exit 64; } ;;
+  *) echo 'Use ZH_BOOT_SERVICES=0 or 1.' >&2; exit 64 ;;
+esac
 artifacts=
 if [[ $# -gt 0 ]]; then
   artifacts=$(realpath -e -- "$1")
@@ -36,6 +41,24 @@ while read -r hash file; do
   fetch "packages/$name" "https://download.docker.com/linux/ubuntu/$file" "seed/$name"
   printf '%s  %s\n' "$hash" "seed/$name" | sha256sum --check
 done <"$here/docker.lock"
+if [[ ${ZH_BOOT_SERVICES:-0} == 1 ]]; then
+  # Only the reviewed Linux amd64 manifests, never a floating tag.
+  while read -r name version parent digest; do
+    definition="$root/docker-compose.yml"
+    [[ $name != php ]] || definition="$root/docker/php/Dockerfile"
+    grep -Fq "$name:$version@sha256:$parent" "$definition" || {
+      echo "Image lock out of date for $name" >&2; exit 1; }
+    src="docker://docker.io/library/$name@sha256:$digest"
+    if [[ -n $artifacts ]]; then
+      src="dir:$artifacts/images/$name"
+    fi
+    skopeo copy --quiet --preserve-digests --digestfile "$name.digest" "$src" \
+      "oci-archive:seed/$name.tar:localhost/zh-lab-$name"
+    [[ $(<"$name.digest") == "sha256:$digest" ]] || {
+      echo "Unexpected manifest for $name" >&2; exit 1; }
+  done <"$here/services.lock"
+  cp "$root/docker/php/"{pool.conf,php.ini} "$here/services.py" seed/
+fi
 cp "$root/scripts/"{storage,storage_policy,shared_account_storage,init-env,configure-storage-policy}.py seed/
 cp "$root/.env.example" seed/env-template
 cp "$root/infra/ubuntu/"{network-guard.sh,zawertun-storage.service,zawertun-host-guard.service,docker.service.d/zawertun.conf} seed/
@@ -75,6 +98,9 @@ for phase in provision restored fenced recovered; do
       tail -c 7200 "$phase.result"
     } | grep -aviE 'ssh|key|ed255|rsa|ecdsa|fingerprint' | tr -cd '\11\12\15\40-\176' >&2
     exit 1
+  fi
+  if [[ ${ZH_BOOT_SERVICES:-0} == 1 && $phase != fenced ]]; then
+    grep -aq "ZH_BOOT_OK $phase .* postgres=ok mariadb=ok php=ok rows_per_db=" "$phase.result"
   fi
   grep -aoE "ZH_BOOT_OK $phase [a-z0-9_= .-]+" "$phase.result"
 done

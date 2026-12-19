@@ -15,6 +15,11 @@ install -m 0644 zawertun.conf /etc/systemd/system/docker.service.d/
 install -m 0755 network-guard.sh /usr/local/libexec/zawertun-network-guard
 install -m 0600 pools /root/pools
 install -m 0700 check.py /root/check.py
+if [[ -f services.py ]]; then
+  install -m 0600 services.py /root/
+  install -d /opt/zh-lab
+  install -m 0644 pool.conf php.ini /opt/zh-lab/
+fi
 install -m 0644 env-template /opt/zawertun-host/.env.example
 python3 /opt/zawertun-host/scripts/init-env.py --school
 python3 /opt/zawertun-host/scripts/configure-storage-policy.py

@@ -1,3 +1,8 @@
+## 2026-12-19 — Service recovery in the Ubuntu guest
+
+- Add an optional offline PostgreSQL, MariaDB and PHP-FPM reboot scenario
+  with pinned images, persisted project identities and cgroup checks.
+
 ## 2026-12-19 — Ubuntu storage reboot test
 
 - Added an offline Ubuntu 26.04 guest with pinned artifacts to exercise the

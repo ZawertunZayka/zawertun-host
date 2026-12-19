@@ -1,3 +1,8 @@
+## 19 grudnia 2026 — Usługi po restarcie
+
+- [x] Trwałość danych PostgreSQL i MariaDB oraz wykonanie PHP-FPM na VM po odtworzeniu pul.
+- [ ] Pełna ścieżka przez Caddy, API, docelowy obraz PHP i bazy użytkowników po restarcie.
+
 ## 19 grudnia 2026 — Restart Ubuntu
 
 - [x] Cztery rozruchy KVM, 300 pul ext4, odmowa startu z blokadą i odtworzenie odczytu przez Docker.

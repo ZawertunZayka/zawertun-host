@@ -94,6 +94,10 @@ def healthy(data):
         events = dict(line.split() for line in (cgroup / 'pids.events').read_text().splitlines())
         print('ZH_READER', 'peak_tasks', peak_pids, 'refusals', events['max'])
     assert 0 < peak_pids <= 64 and int(events['max']) == 0
+    service_report = ''
+    if Path('/root/services.py').is_file():
+        from services import verify_services
+        service_report = verify_services(data, request)
     if data['phase'] == 'restored':
         with PENDING.open('x') as marker:
             marker.write(data['owner'])
@@ -104,7 +108,7 @@ def healthy(data):
     assert int(dict(line.split() for line in Path('/proc/vmstat').read_text().splitlines())['oom_kill']) == 0
     return (f'pools={len(owners)} bindings={len(data["bindings"])} quota_mib=512 '
             f'storage_ready_us={ready} docker_start_us={start} storage_startup_us={ready-begin} '
-            f'broker_peak_bytes={peak} oom_kills=0 reader_peak_tasks={peak_pids} pids_refusals=0')
+            f'broker_peak_bytes={peak} oom_kills=0 reader_peak_tasks={peak_pids} pids_refusals=0' + service_report)
 
 
 def fenced(data):

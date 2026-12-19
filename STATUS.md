@@ -1,3 +1,12 @@
+## 2026-12-19 — Ubuntu guest with both databases and PHP-FPM
+
+Both KVM service profiles passed. The larger one rechecked 300 project
+and owner pairs in each database and executed PHP after an interrupted
+boot and after a maintenance barrier. The single-pool profile kept two
+projects and rejected the third. One FPM container was exercised.
+See [scope and measurements](docs/test-results/reboot-services-2026-12-19.md).
+The full application, production migration and HDD load test remain open.
+
 ## 2026-12-19 — Reader process budget
 
 A repeated KVM run exposed an OCI exec failure in the test reader at eight

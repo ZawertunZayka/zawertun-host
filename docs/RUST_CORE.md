@@ -1,3 +1,10 @@
+## 19 grudnia 2026 — Odtworzenie usług w VM
+
+[Próba 300 pul z PostgreSQL, MariaDB i PHP-FPM](test-results/reboot-services-2026-12-19.md)
+sprawdza obecny broker i kolejność rozruchu Dockera. Właścicielem
+kontenerów testowych jest skrypt gościa. Nie uruchamia on eksperymentalnego
+menedżera Rust ani drugiego procesu zarządzającego kontenerami.
+
 ## 19 grudnia 2026 — Start Dockera po przywróceniu pul
 
 [Próba 300 pul ext4](test-results/reboot-vm-2026-12-19.md) obejmuje działający broker Python i Docker na Ubuntu 26.04. Odbiór eksperymentalnego runtime Rust, PHP i fizycznego HDD pozostaje osobnym zadaniem.
