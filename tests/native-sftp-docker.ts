@@ -56,6 +56,21 @@ async function main(){
   await sql.unsafe(`CREATE TABLE users(id uuid PRIMARY KEY,disabled boolean NOT NULL DEFAULT false,banned boolean NOT NULL DEFAULT false,banned_until timestamptz); CREATE TABLE projects(id uuid PRIMARY KEY,user_id uuid NOT NULL REFERENCES users(id),runtime text NOT NULL,execution_mode text NOT NULL,status text NOT NULL,sftp_port integer);`);
   await sql.unsafe(sftpConfigurationMigration);
   await sql`insert into users(id) values(${owner})`;await sql`insert into projects(id,user_id,runtime,execution_mode,status) values(${project},${owner},'php','docker','running')`;
+  // Discovery checks all managed network references, including PHP.
+  // Docker only supplies the full NetworkID after its first start.
+  phase='prepare approved PHP for the maintenance handoff';
+  const phpId=required('ZH_PHP_ID'),phpNetwork=required('ZH_PHP_NETWORK'),phpImage=required('ZH_PHP_IMAGE');
+  const php=await raw.getContainer(phpId).inspect();
+  assert.equal(php.Config.Labels?.[label],token);assert.equal(php.Name,'/zh-p-'+project);
+  assert.equal(php.Image,phpImage);assert.equal(php.State.Running,false);
+  await sql.unsafe(`ALTER TABLE projects ADD COLUMN container_id text, ADD COLUMN slug text DEFAULT 'ci-handoff', ADD COLUMN memory_mb integer DEFAULT 128;`);
+  await sql.unsafe(runtimeConfigurationMigration);
+  const projects=new RuntimeConfigurationStore(sql);
+  const {generation}=await projects.begin(project,owner,{runtime:'php',slug:'ci-handoff',memoryMb:128,nanoCpus:250000000,pidsLimit:64,imageId:phpImage,networkId:phpNetwork});
+  await docker.getContainer(phpId).start();
+  await projects.complete(project,generation,phpId);
+  const runningPhp=await raw.getContainer(phpId).inspect();
+  assert.equal(runningPhp.NetworkSettings.Networks?.['zh-net-'+project]?.NetworkID,phpNetwork);
   const configurations=new SftpConfigurationStore(sql);
   const dependencies={docker,configurations,networkName:'zawertun-sftp',logConfig:{Type:'json-file',Config:{'max-size':'5m','max-file':'2'}}};
   phase='approved native SFTP provisioning';
@@ -173,17 +188,6 @@ async function main(){
   const resumed=await raw.getContainer(restoredRecord.container_id).inspect();assert.equal(resumed.State.Running,true);assert.equal(resumed.NetworkSettings.Networks?.['zawertun-sftp']?.NetworkID,approvedNetwork.Id);
   await retry(()=>sftp(key2,probe));await sftp(key2,batch);assert.deepEqual(await readFile(secondDownload),payload);await sftp(key1,probe,true);
   assert.equal((await readFile(hostKeyPath,'utf8')).trim(),hostPublicKey);
-  phase='prepare approved PHP for the maintenance handoff';
-  const phpId=required('ZH_PHP_ID'),phpNetwork=required('ZH_PHP_NETWORK'),phpImage=required('ZH_PHP_IMAGE');
-  const php=await raw.getContainer(phpId).inspect();
-  assert.equal(php.Config.Labels?.[label],token);assert.equal(php.Name,'/zh-p-'+project);
-  assert.equal(php.Image,phpImage);assert.equal(php.State.Running,false);
-  await sql.unsafe(`ALTER TABLE projects ADD COLUMN container_id text, ADD COLUMN slug text DEFAULT 'ci-handoff', ADD COLUMN memory_mb integer DEFAULT 128;`);
-  await sql.unsafe(runtimeConfigurationMigration);
-  const projects=new RuntimeConfigurationStore(sql);
-  const {generation}=await projects.begin(project,owner,{runtime:'php',slug:'ci-handoff',memoryMb:128,nanoCpus:250000000,pidsLimit:64,imageId:phpImage,networkId:phpNetwork});
-  await docker.getContainer(phpId).start();
-  await projects.complete(project,generation,phpId);
   phase='real broker PHP and SFTP drain, refusal and recovery';
   try{
    const handoff=await run('python3',['-B','tests/quota_runtime_docker.py'],{timeout:100000,maxBuffer:16384});
