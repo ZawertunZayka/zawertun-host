@@ -13,6 +13,7 @@ from shared_account_pool import require_lab, command, digest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from account_quota_journal import private_file
+import quota_abort
 import quota_activate
 import quota_candidate
 import quota_close
@@ -119,7 +120,8 @@ def sql(action, source, *extra):
 
 
 @contextmanager
-def cutover(batch, evidence, pg, broker):
+def cutover(batch, evidence, pg, broker, direction):
+    assert direction in ('abort', 'apply')
     _, owner, php, site = fixture()
     assert pg == os.environ['ZH_NATIVE_POSTGRES_ID'] and broker == os.environ['ZH_NATIVE_BROKER_ID']
     assert runtime.observe(True)[1] == set()
@@ -146,41 +148,66 @@ def cutover(batch, evidence, pg, broker):
     assert moved['moved'] == 1 and moved['fenced']
     assert quota_inputs.export(*args, 'zawertun', 'published') == inputs
     start_database(pg)
-    result = sql('apply', document)
-    write(evidence / 'db-summary.json', result)
-    summary = digest(evidence / 'db-summary.json')
-    write(evidence / 'sql-apply.sha256', sql('verify-apply', document, summary))
-    runtime.docker('stop', pg)
-    quota_activate.run('apply', *args, digest(evidence / 'plan.json'), summary)
-    release = batch, 'apply', evidence, snapshot
-    assert quota_close.run('capture', *release) == 'captured_fenced'
-    assert quota_close.run('commit', *release) == 'archived'
+    proofs = ()
+    release = batch, direction, evidence, snapshot
+    if direction == 'abort':
+        # The replacement is already in place. Prove that SQL is still at
+        # the source revision before putting back the original filesystem.
+        write(evidence / 'sql-source.sha256', sql('verify-source', document))
+        runtime.docker('stop', pg)
+        proofs = prepared['journal_sha256'], inputs, digest(evidence / 'plan.json')
+        assert quota_abort.run('check', *args, *proofs)['remaining'] == 1
+        assert quota_abort.run('restore', *args, *proofs)['restored'] == 1
+        assert quota_abort.run('close', *args, *proofs)['fenced'] is False
+        assert activation.ENV_PATH.read_bytes() == activation.POLICY_PATH.read_bytes() == SETTINGS
+        quota = 1200
+    else:
+        result = sql('apply', document)
+        write(evidence / 'db-summary.json', result)
+        summary = digest(evidence / 'db-summary.json')
+        write(evidence / 'sql-apply.sha256', sql('verify-apply', document, summary))
+        runtime.docker('stop', pg)
+        quota_activate.run('apply', *args, digest(evidence / 'plan.json'), summary)
+        assert quota_close.run('capture', *release) == 'captured_fenced'
+        assert quota_close.run('commit', *release) == 'archived'
+        quota = 512
+
+    def verify(**kwargs):
+        if direction == 'abort':
+            assert quota_abort.run('verify-broker', *args, *proofs, **kwargs)['broker_verified']
+        else:
+            assert quota_close.run('verify-broker', *release, **kwargs) == 'broker_verified'
 
     os.environ.update(_POLICY.parse_policy(activation.POLICY_PATH.read_text()))
+    # Emulate fresh service startup in this process, including the old
+    # 120 GiB platform budget after a cancelled migration.
+    storage.ACTIVE_LIMIT = storage.disk_policy(os.environ)['PLATFORM_STORAGE_MB'] * MIB
+    assert storage.SHARED_ENGINE is None
     lock = storage.acquire_service_lock()
     try:
         engine = storage.account_engine()
         storage.SHARED_BINDINGS = engine.restore_accounts()
         assert storage.SHARED_BINDINGS == {php: owner, site: owner}
-        assert engine.usage(owner)['quota_bytes'] == 512 * MIB
+        assert engine.usage(owner)['quota_bytes'] == quota * MIB
         assert (BASE / 'projects' / site / 'index.html').read_text() == site
         assert digest(BASE / 'projects' / php / 'native-fixture.bin') == original
-        assert quota_close.run('verify-boot', *release) == 'mounts_verified'
+        if direction == 'apply':
+            assert quota_close.run('verify-boot', *release) == 'mounts_verified'
         quota_preflight.SOCKET = str(evidence / 'storage.sock')
         with storage.BoundedStorageServer(quota_preflight.SOCKET, storage.StorageHandler) as server:
             worker = threading.Thread(target=server.serve_forever, daemon=True)
             worker.start()
             try:
-                assert quota_close.run('verify-broker', *release) == 'broker_verified'
+                verify()
                 try:
-                    quota_close.run('verify-broker', *release, required_bindings={php: (owner, 23001)})
+                    verify(required_bindings={php: (owner, 23001)})
                 except ValueError as exc:
                     assert 'Runtime storage binding mismatch' in str(exc)
                 else:
                     raise AssertionError('PHP accepted the sibling site UID')
                 start_database(pg)
                 count = runtime.docker('exec', pg, 'psql', '-XAtq', '-U', 'zawertun', '-d', 'zawertun',
-                                       '-c', 'SELECT count(*) FROM projects WHERE storage_mb=512')
+                                       '-c', f'SELECT count(*) FROM projects WHERE storage_mb={quota}')
                 assert count.strip() == b'2'
                 runtime.docker('start', broker)
                 for _ in range(60):
@@ -191,7 +218,7 @@ def cutover(batch, evidence, pg, broker):
                         time.sleep(0.5)
                 else:
                     raise RuntimeError('Fixture runtime unavailable')
-                yield snapshot
+                yield snapshot, proofs
             finally:
                 server.shutdown()
                 worker.join()

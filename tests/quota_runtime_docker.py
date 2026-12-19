@@ -10,7 +10,8 @@ import quota_runtime as q
 import quota_runtime_storage as pools
 
 
-def trial():
+def trial(direction):
+    assert direction in ('abort', 'apply')
     env = os.environ
     if (os.geteuid() != 0 or not __debug__ or env.get('GITHUB_ACTIONS') != 'true'
             or env.get('CI') != 'true' or env.get('RUNNER_ENVIRONMENT') != 'github-hosted'
@@ -45,11 +46,11 @@ def trial():
         assert result.decode().strip() == key
 
     batch = str(uuid4())
-    evidence = pools.HOME / 'private'
+    evidence = pools.HOME / ('private-' + direction)
     evidence.mkdir(mode=0o700)
 
-    def phase(action, digest=None, snapshot=None):
-        return q.run(action, batch, evidence, 'apply', snapshot, digest)
+    def phase(action, digest=None, snapshot=None, proofs=()):
+        return q.run(action, batch, evidence, direction, snapshot, digest, *proofs)
 
     captured = phase('capture')
     assert captured['previously_running'] == 2
@@ -74,32 +75,32 @@ def trial():
         assert not q.observe(True)[1]
         update(table, reset, key)
         assert q.approved() == rows
-    with pools.cutover(batch, evidence, pg, env['ZH_NATIVE_BROKER_ID']) as snapshot:
+    with pools.cutover(batch, evidence, pg, env['ZH_NATIVE_BROKER_ID'], direction) as (snapshot, proofs):
         # A stale broker must not admit even the first PHP container.
         routes = pools.storage.SHARED_BINDINGS
         pools.storage.SHARED_BINDINGS = {}
         try:
-            phase('resume', digest, snapshot)
+            phase('resume', digest, snapshot, proofs)
         except ValueError as exc:
             assert 'routing inventory drift' in str(exc)
         else:
             raise AssertionError('Empty routing table admitted a restart')
         assert not q.observe(True)[1]
         pools.storage.SHARED_BINDINGS = routes
-        assert phase('resume', digest, snapshot) == dict(started=2, verified_running=2)
+        assert phase('resume', digest, snapshot, proofs) == dict(started=2, verified_running=2)
     # Verify a response via PHP-FPM, not just Docker's Running flag.
     root = Path('/opt/zawertun-host/data/projects') / project
-    with (root / 'handoff.php').open('x') as out:
+    with (root / (direction + '.php')).open('x') as out:
         out.write('<?php echo "ready";')
         os.fchmod(out.fileno(), 0o644)
     for _ in range(20):
         if q.docker('exec', php, 'php', '-r',
-                    'echo @file_get_contents("http://127.0.0.1:8080/handoff.php");') == b'ready':
+                    f'echo @file_get_contents("http://127.0.0.1:8080/{direction}.php");') == b'ready':
             return
         time.sleep(0.25)
     raise RuntimeError('No PHP response after handoff')
 
 
 if __name__ == '__main__':
-    trial()
+    trial(sys.argv[1])
     print('handoff_ok')

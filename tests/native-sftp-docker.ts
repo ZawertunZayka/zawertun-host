@@ -194,22 +194,24 @@ async function main(){
   const resumed=await raw.getContainer(restoredRecord.container_id).inspect();assert.equal(resumed.State.Running,true);assert.equal(resumed.NetworkSettings.Networks?.['zawertun-sftp']?.NetworkID,approvedNetwork.Id);
   await retry(()=>sftp(key2,probe));await sftp(key2,batch);assert.deepEqual(await readFile(secondDownload),payload);await sftp(key1,probe,true);
   assert.equal((await readFile(hostKeyPath,'utf8')).trim(),hostPublicKey);
-  phase='real broker PHP and SFTP drain, ext4 quota cutover and recovery';
-  try{
-   const handoff=await run('python3',['-B','tests/quota_runtime_docker.py'],{timeout:550000,maxBuffer:16384});
-   assert.equal(handoff.stdout.trim(),'handoff_ok');
-  }catch(error){
-   const lines=[...String((error as {stderr?:string}).stderr).matchAll(/(?:quota_[a-z_]+|shared_account_storage|account_quota_[a-z_]+)\.py", line (\d+)/g)];
-   console.error('Maintenance lab failure at fixture/runtime lines',lines.map(match=>match[1]).join(','));
-   throw error;
+  for(const direction of ['abort','apply']){
+   phase='real broker drain, ext4 quota '+direction+' and recovery';
+   try{
+    const handoff=await run('python3',['-B','tests/quota_runtime_docker.py',direction],{timeout:550000,maxBuffer:16384});
+    assert.equal(handoff.stdout.trim(),'handoff_ok');
+   }catch(error){
+    const lines=[...String((error as {stderr?:string}).stderr).matchAll(/(?:quota_[a-z_]+|shared_account_storage|account_quota_[a-z_]+)\.py", line (\d+)/g)];
+    console.error('Maintenance lab failure at fixture/runtime lines',lines.map(match=>match[1]).join(','));
+    throw error;
+   }
+   phase='SFTP after '+direction;
+   await retry(()=>sftp(key2,probe));
+   const recovered=path.join(directory,direction+'-recovered.bin');
+   await writeFile(batch,`get /files/native-fixture.bin ${recovered}\nquit\n`,{mode:0o600});
+   await sftp(key2,batch);assert.deepEqual(await readFile(recovered),payload);await sftp(key1,probe,true);
+   assert.equal((await readFile(hostKeyPath,'utf8')).trim(),hostPublicKey);
   }
-  phase='SFTP after maintenance';
-  await retry(()=>sftp(key2,probe));
-  const recovered=path.join(directory,'recovered.bin');
-  await writeFile(batch,`get /files/native-fixture.bin ${recovered}\nquit\n`,{mode:0o600});
-  await sftp(key2,batch);assert.deepEqual(await readFile(recovered),payload);await sftp(key1,probe,true);
-  assert.equal((await readFile(hostKeyPath,'utf8')).trim(),hostPublicKey);
-  console.log('Verified real maintenance drain, account and memory policy refusal, two-site 1200 to 512 MiB migration, PostgreSQL and PHP restart and SFTP file recovery with pinned host key');
+  console.log('Verified real maintenance drain, account and memory policy refusal, two-site pre-SQL cancellation at 1200 MiB then migration to 512 MiB, PostgreSQL and PHP restart and SFTP file recovery with pinned host key');
   console.log('Verified real Rust executable SFTP policy audit (read-only metadata, not writer readiness), native SFTP provisioning, PostgreSQL policy, SSH transfer/key rotation, preserved files/host key and stopped restore-mode resume (component test only)');
  }finally{await sql.end({timeout:5});}
 }

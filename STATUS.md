@@ -1,3 +1,13 @@
+## 2026-12-19 — Cancel and retry on the same pair of sites
+
+The hosted handoff test now publishes a smaller image, checks the
+unchanged SQL source and cancels before SQL apply. It checks the original
+1200 MiB pool, 120 GiB platform budget and both project bindings before
+resuming PHP/SFTP. A new batch then attempts the 512 MiB cutover on the
+same sites. Each pass requires PHP output, the static file, SFTP download,
+a pinned host key and refusal of the previous user key. Run in the
+disposable GitHub-hosted Docker job only. Local quota suite passed 136 tests.
+
 ## 2026-12-19 — Match resumed runtimes to the restored filesystem
 
 Runtime capture now records the PostgreSQL filesystem UID, including the
