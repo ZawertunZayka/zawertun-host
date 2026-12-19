@@ -57,8 +57,16 @@ class SourceRecovery(ActivationFixture, unittest.TestCase):
             originals = {row['owner']: json.loads((self.metadata.parent / (row['owner']+'.json')).read_bytes())
                          for row in rows}
             mounted.assert_called_once_with(self.base, (self.config.old_env, self.config.old_policy),
-                                            originals, live=True)
+                                            originals, live=True, required_bindings=None)
         self.verify_closed(rows)
+
+    def test_cancelled_batch_rejects_an_unrelated_runtime_before_broker_access(self):
+        self.begin(1)
+        self.cancel('restore')
+        self.cancel('close')
+        with self.assertRaisesRegex(ValueError, 'Runtime storage binding mismatch'):
+            abort.run('verify-broker', *self.abort_args,
+                      required_bindings={self.batch: (self.owner, 1000)})
 
     def test_refuse_split_state_or_incomplete_cancellation(self):
         row, = self.begin(1)

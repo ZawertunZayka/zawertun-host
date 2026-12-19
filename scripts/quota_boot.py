@@ -52,7 +52,7 @@ def check_broker(status, policy, expected):
         raise ValueError('Broker pool or routing inventory drift')
 
 
-def verify_boot(base, batch, direction, evidence, digest, saved, root, db, *, live=False):
+def verify_boot(base, batch, direction, evidence, digest, saved, root, db, *, live=False, required_bindings=None):
     if base != activation.ENV_PATH.parent / 'data' or direction not in ('apply', 'rollback'):
         raise ValueError('Invalid recovery target')
     plan = recover(evidence, batch, digest)
@@ -70,12 +70,22 @@ def verify_boot(base, batch, direction, evidence, digest, saved, root, db, *, li
     if changed:
         raise ValueError('Missing batch member')
     settings = (plan.old_env, plan.old_policy) if reverse else (plan.new_env, plan.new_policy)
-    verify_mounted_inventory(base, settings, expected, live=live)
+    verify_mounted_inventory(base, settings, expected, live=live, required_bindings=required_bindings)
 
 
-def verify_mounted_inventory(base, settings, expected, *, live):
+def verify_runtime_bindings(expected, required):
+    """Only restore runtimes whose approved owner and UID match the checked pool."""
+    for project, (owner, uid) in required.items():
+        data = expected.get(owner)
+        if data is None or data['projects'].get(project) != {'state': 'ready', 'uid': uid}:
+            raise ValueError('Runtime storage binding mismatch')
+
+
+def verify_mounted_inventory(base, settings, expected, *, live, required_bindings=None):
     if base != activation.ENV_PATH.parent / 'data':
         raise ValueError('Unexpected mounted inventory root')
+    if required_bindings is not None:
+        verify_runtime_bindings(expected, required_bindings)
     with existing_lock(base / 'account-meta' / '.writer.lock'):
         for path, content in zip((activation.ENV_PATH, activation.POLICY_PATH), settings):
             fd = _POLICY.protected_parent(path)

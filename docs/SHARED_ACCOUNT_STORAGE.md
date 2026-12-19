@@ -1320,6 +1320,9 @@ python3 -B scripts/quota_runtime.py capture "${rt[@]}"
 ```
 
 Zapisz runtime_sha256 poza katalogiem roboczym jako runtime_sha.
+Używaj tej samej wersji zestawu od capture do resume. Bieżący format
+utrwala UID projektu razem z właścicielem. Nie podmieniaj narzędzi
+w trakcie rozpoczętej operacji i nie uzupełniaj starszych plików ręcznie.
 Porównaj liczbę aktywnych kontenerów z inwentaryzacją. Dopiero wtedy
 zatrzymaj przez broker wcześniej uruchomione SFTP i PHP. Inny aktywny
 kontener lub zmieniona konfiguracja powoduje odmowę.
@@ -1362,6 +1365,9 @@ python3 -B scripts/quota_runtime.py resume "${rt[@]}" --direction abort \
 Resume wymaga potwierdzonej wersji dziennika i ponownie wykonuje
 verify-broker. Sprawdza właściciela, generację, pełne identyfikatory
 kontenerów i obrazów, sieć i przypisanie portu SFTP do 127.0.0.1.
+Dla każdej wznawianej witryny porównuje właściciela oraz UID z PostgreSQL
+z powiązaniem w sprawdzonym manifeście puli. Ponawia odczyt uprawnień
+przed pierwszym startem. Blokada zapisów nadal jest wymagana.
 Sprawdza też zgodność limitu RAM z zatwierdzoną konfiguracją i odrzuca
 wznowienie konta wyłączonego lub z aktywną blokadą. Jeśli polityka
 zmieniła się podczas przerwy, ponownie sprawdź stan przed otwarciem ruchu.

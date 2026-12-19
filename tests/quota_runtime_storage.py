@@ -172,6 +172,12 @@ def cutover(batch, evidence, pg, broker):
             worker.start()
             try:
                 assert quota_close.run('verify-broker', *release) == 'broker_verified'
+                try:
+                    quota_close.run('verify-broker', *release, required_bindings={php: (owner, 23001)})
+                except ValueError as exc:
+                    assert 'Runtime storage binding mismatch' in str(exc)
+                else:
+                    raise AssertionError('PHP accepted the sibling site UID')
                 start_database(pg)
                 count = runtime.docker('exec', pg, 'psql', '-XAtq', '-U', 'zawertun', '-d', 'zawertun',
                                        '-c', 'SELECT count(*) FROM projects WHERE storage_mb=512')

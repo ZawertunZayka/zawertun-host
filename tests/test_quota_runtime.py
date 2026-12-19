@@ -22,7 +22,7 @@ class RuntimeTest(unittest.TestCase):
         self.owner, self.project = str(uuid4()), str(uuid4())
         self.php, self.sftp = 'a'*64, 'b'*64
         self.row = dict(network='f'*64, sftp_network='e'*64, sftp_network_name='zawertun-sftp',
-                        sftp_port=22001, owner=self.owner, project=self.project, container=self.php,
+                        sftp_port=22001, owner=self.owner, uid=1000, project=self.project, container=self.php,
                         image='sha256:'+'1'*64, generation=str(uuid4()), sftp=self.sftp,
                         sftp_image='sha256:'+'2'*64, sftp_generation=str(uuid4()))
         self.active = {self.php, self.sftp}
@@ -108,9 +108,38 @@ class RuntimeTest(unittest.TestCase):
             self.assertEqual(self.active, set())
             check.return_value = dict(broker_verified=True)
             self.assertEqual(q.handoff(*args, abort_proofs=proofs), dict(started=1, verified_running=1))
-            check.assert_called_with('verify-broker', self.batch, self.evidence, 'snapshot', *proofs)
+            check.assert_called_with('verify-broker', self.batch, self.evidence, 'snapshot', *proofs,
+                                     required_bindings={self.project: (self.owner, 1000)})
         q.closure.assert_not_called()
         self.assertEqual(self.active, {self.php})
+
+    def test_changed_approval_during_storage_verification_prevents_first_start(self):
+        self.capture()
+        self.phase('drain')
+        def change(*args, required_bindings):
+            self.assertEqual(required_bindings, {self.project: (self.owner, 1000)})
+            self.row['uid'] = 23001
+            return 'broker_verified'
+        q.closure.side_effect = change
+        with self.assertRaisesRegex(ValueError, 'approval changed'):
+            self.phase('resume')
+        self.assertEqual(self.active, set())
+
+    def test_ambiguous_or_invalid_project_identity_blocks_capture(self):
+        for uid in (0, True, 1001, 90000, None):
+            with patch.dict(self.row, uid=uid), self.assertRaises(ValueError):
+                self.capture()
+        with self.assertRaisesRegex(ValueError, 'Ambiguous project'):
+            q.inventory([self.row, self.row], self.api('json'))
+
+    def test_runtime_requires_exact_project_owner_and_uid_in_mounted_inventory(self):
+        from quota_boot import verify_runtime_bindings
+        expected = {self.owner: {'projects': {self.project: dict(uid=1000, state='ready')}}}
+        verify_runtime_bindings(expected, {self.project: (self.owner, 1000)})
+        for project, owner, uid in ((str(uuid4()), self.owner, 1000), (self.project, str(uuid4()), 1000),
+                                    (self.project, self.owner, 23001)):
+            with self.assertRaisesRegex(ValueError, 'binding mismatch'):
+                verify_runtime_bindings(expected, {project: (owner, uid)})
 
     def test_port_or_network_mismatch_blocks_capture(self):
         for change in (dict(sftp_port=22002), dict(network='0'*64), dict(sftp_network='1'*64)):
@@ -145,7 +174,7 @@ class RuntimeTest(unittest.TestCase):
             self.phase('drain')
         self.assertEqual(self.calls, [])
         self.phase('drain')
-        for change in (dict(generation=str(uuid4())), dict(owner=str(uuid4())), dict(container='c'*64),
+        for change in (dict(uid=23001), dict(generation=str(uuid4())), dict(owner=str(uuid4())), dict(container='c'*64),
                        dict(image='sha256:'+'a'*64), dict(sftp_generation=str(uuid4()))):
             with patch.dict(self.row, change), self.assertRaises(ValueError):
                 self.phase('resume')

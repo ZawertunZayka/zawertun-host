@@ -24,7 +24,7 @@ DONE = 'runtime-resumed.sha256'
 BASE = {'zh-postgres', 'zh-mariadb', 'zh-runtime'}
 SQL = """
 SELECT coalesce(json_agg(json_build_object(
- 'project',p.id, 'owner',p.user_id, 'container',p.container_id,
+ 'project',p.id, 'owner',p.user_id, 'uid',coalesce(p.runtime_uid,1000), 'container',p.container_id,
  'image',r.applied_image_id, 'generation',r.generation,
  'network',r.applied_network_id, 'sftp_network',s.applied_network_id,
  'sftp_network_name',s.applied_network_name, 'sftp_port',s.port,
@@ -62,11 +62,15 @@ def runtime(path, *, mutate=False):
 
 
 def inventory(rows, containers):
-    allowed = {}
+    allowed, projects = {}, set()
     for row in rows:
         project, owner = row['project'], row['owner']
         identity(project)
         identity(owner)
+        uid = row['uid']
+        if project in projects or type(uid) is not int or not (uid == 1000 or 20000 <= uid <= 89999):
+            raise ValueError('Ambiguous project or invalid storage UID')
+        projects.add(project)
         for kind, field, prefix in [('p', 'container', ''), ('sftp', 'sftp', 'sftp_')]:
             cid = row[field]
             if kind == 'sftp' and cid is None:
@@ -79,7 +83,7 @@ def inventory(rows, containers):
             if not re.fullmatch('[a-f0-9]{64}', network):
                 raise ValueError('Missing network identity')
             identity(row[prefix+'generation'])
-            allowed[cid] = dict(kind=kind, project=project, owner=owner, image=image,
+            allowed[cid] = dict(kind=kind, project=project, owner=owner, uid=uid, image=image,
                                 generation=row[prefix+'generation'], network=network)
             if kind == 'sftp':
                 if (row['sftp_network_name'] not in ('zawertun-sftp', 'zawertun-egress')
@@ -186,14 +190,21 @@ def handoff(fd, action, batch, direction, snapshot, evidence, approved_digest, *
         return dict(stopped=len(active))
     if direction not in ('apply', 'rollback', 'abort') or not snapshot or _read(fd, DRAINED, 64) != stamp:
         raise ValueError('Missing drain proof')
+    required = {records[cid]['project']: (records[cid]['owner'], records[cid]['uid']) for cid in wanted}
     if direction == 'abort':
         if len(abort_proofs) != 3 or not all(abort_proofs):
             raise ValueError('Missing source cancellation proofs')
-        result = cancellation('verify-broker', batch, evidence, snapshot, *abort_proofs)
+        result = cancellation('verify-broker', batch, evidence, snapshot, *abort_proofs,
+                              required_bindings=required)
         if result.get('broker_verified') is not True:
             raise ValueError('Unverified cancellation')
-    elif any(abort_proofs) or closure('verify-broker', batch, direction, evidence, snapshot) != 'broker_verified':
+    elif any(abort_proofs) or closure('verify-broker', batch, direction, evidence, snapshot,
+                                      required_bindings=required) != 'broker_verified':
         raise ValueError('Unverified mounts or broker')
+    # A slow remount check can span account and project policy changes.
+    # Re-read the complete authorization set once before the first start.
+    if inventory(approved(), runtime('json')) != (records, active):
+        raise ValueError('Runtime approval changed during storage verification')
     queue = sorted(wanted - active, key=lambda cid: (records[cid]['kind'], cid))
     # Verify the full set before admitting the first task. Re-check each
     # immutable ID at dispatch, including its parent before starting SFTP.

@@ -1,5 +1,7 @@
 ## 2026-12-19 — Cancelled quota maintenance
 
+- Require ownership and UID agreement with restored storage before
+  restarting a runtime. Recheck SQL approval after mount verification.
 - Exercise two projects on one real ext4 pool through the SQL quota
   change and PHP/SFTP handoff in the hosted CI job.
 - Report per-device I/O and reject interrupted container lifetimes in the school load test.

@@ -1,3 +1,13 @@
+## 2026-12-19 — Match resumed runtimes to the restored filesystem
+
+Runtime capture now records the PostgreSQL filesystem UID, including the
+legacy default of 1000. Apply, rollback and pre-SQL cancellation check the
+approved project, owner and UID against the verified pool before resume.
+A second approval read catches changes during mount verification.
+Use one kit version throughout a maintenance operation. Earlier runtime
+capture files lack the UID and are intentionally rejected by this version.
+Local Python results were 287 passed and one skipped (restic unavailable).
+
 ## 2026-12-19 — Joined storage and runtime rehearsal
 
 The hosted test now starts with an actual 1200 MiB ext4 account holding

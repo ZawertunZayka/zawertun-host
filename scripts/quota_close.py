@@ -54,7 +54,7 @@ def journal_state(base, batch, direction, saved):
         os.close(fd)
 
 
-def run(action, batch, direction, evidence, snapshot_sha256=None):
+def run(action, batch, direction, evidence, snapshot_sha256=None, *, required_bindings=None):
     if os.geteuid() != 0:
         raise PermissionError('Root required')
     identity(batch)
@@ -82,7 +82,8 @@ def run(action, batch, direction, evidence, snapshot_sha256=None):
             if current != 'archived':
                 raise ValueError('Unfinished closure')
             from quota_boot import verify_boot
-            verify_boot(BASE, batch, direction, evidence, snapshot_sha256, saved, root, db, live=action == 'verify-broker')
+            verify_boot(BASE, batch, direction, evidence, snapshot_sha256, saved, root, db,
+                        live=action == 'verify-broker', required_bindings=required_bindings)
             if journal_state(BASE, batch, direction, saved) != 'archived':
                 raise ValueError('Journal changed during mount check')
             return 'broker_verified' if action == 'verify-broker' else 'mounts_verified'

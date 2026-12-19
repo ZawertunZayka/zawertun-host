@@ -86,7 +86,7 @@ def _parking(pub, records, parked):
     return sequence
 
 
-def _verify_closed(base, batch, config, doc, approved):
+def _verify_closed(base, batch, config, doc, approved, required_bindings):
     """Check original mounts after a completed abort, without taking the running service lock."""
     from quota_boot import verify_mounted_inventory
     with contextlib.ExitStack() as stack:
@@ -142,13 +142,15 @@ def _verify_closed(base, batch, config, doc, approved):
             expected[owner] = data
         if changed:
             raise ValueError('Missing source manifest')
-        verify_mounted_inventory(base, (config.old_env, config.old_policy), expected, live=True)
+        verify_mounted_inventory(base, (config.old_env, config.old_policy), expected, live=True,
+                                 required_bindings=required_bindings)
         if closed() != saved:
             raise ValueError('Journal changed during recovery')
         return dict(broker_verified=True, services_started=False)
 
 
-def run(action, batch, evidence, snapshot_sha256, journal_sha256, inputs_sha256, plan_sha256):
+def run(action, batch, evidence, snapshot_sha256, journal_sha256, inputs_sha256, plan_sha256,
+        *, required_bindings=None):
     identity(batch)
     if os.geteuid() != 0 or action not in ACTIONS:
         raise ValueError('Invalid source recovery request')
@@ -165,7 +167,7 @@ def run(action, batch, evidence, snapshot_sha256, journal_sha256, inputs_sha256,
             raise ValueError('Unprotected evidence directory')
         raw, doc, absent = _source(fd, batch, config, plan_sha256, inputs_sha256)
         if action == 'verify-broker':
-            return _verify_closed(base, batch, config, doc, journal_sha256)
+            return _verify_closed(base, batch, config, doc, journal_sha256, required_bindings)
         pub = stack.enter_context(Publication(base, batch=(batch, doc['plans'][0]['owner'])))
         store = pub.journal
         parent = store.fd
