@@ -7,6 +7,15 @@ permissions:
   contents: read
 
 jobs:
+  net2ftp-isolation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Two disposable Net2FTP projects with PHP-FPM, nginx and OpenSSH
+        env:
+          ZAWERTUN_DISPOSABLE_DOCKER_TESTS: '1'
+        run: bash tests/net2ftp-local/docker.sh
   rust-docker-adoption:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
