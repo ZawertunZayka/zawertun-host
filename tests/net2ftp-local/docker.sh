@@ -20,7 +20,7 @@ trap cleanup EXIT
 for kind in net2ftp net2ftp-sftp net2ftp-gateway; do
  docker build --quiet -t "lab-$kind:$token" "docker/$kind"
 done
-declare -A gateway private sftp
+declare -A gateway private sftp apps
 for side in a b; do
  id=$(cat /proc/sys/kernel/random/uuid)
  private[$side]="private-$id"
@@ -46,6 +46,7 @@ for side in a b; do
   --tmpfs /var/www/html/logs:rw,nosuid,nodev,noexec,size=4m,uid=82,gid=82 \
   -e "PROJECT_PATH=/_net2ftp/$id" "lab-net2ftp:$token")
  containers+=("$app")
+ apps[$side]=$app
  # Exercise the fixed private transport independently from FPM. Diagnostics
  # include only the exception type and source location, never arguments.
  docker exec "$app" php -d auto_prepend_file= -r '
@@ -77,31 +78,24 @@ for side in a b; do
  done
  if ! grep -q "marker-$side.txt" "$work/list"; then
   for c in "${containers[@]}"; do docker inspect -f '{{.State.Status}} oom={{.State.OOMKilled}}' "$c"; docker logs --tail 8 "$c" 2>&1 | grep -E 'nginx:|PHP Fatal|ERROR:|emerg|Permission denied' || true; done
-  docker exec "$app" php -d auto_prepend_file= -r '
-   $_SERVER["HTTP_HOST"]="localhost";
-   $_SERVER["REMOTE_ADDR"]="127.0.0.1";
-   $_SERVER["SCRIPT_NAME"]=$_SERVER["PHP_SELF"]="/index.php";
-   $_SERVER["REQUEST_URI"]="/client";
-   $_SERVER["HTTP_X_ZH_STANDALONE"]="1";
-   $_SERVER["HTTP_X_ZH_BRIDGE"]=str_repeat("a",64);
-   register_shutdown_function(function() {
-    $error=error_get_last();
-    if($error)fwrite(STDERR,"Net2FTP PHP ".basename($error["file"]).":".$error["line"]." type=".$error["type"]."\n");
-   });
-   try{require "/usr/local/lib/net2ftp-bootstrap.php";require "index.php";}
-   catch(Throwable $e){fwrite(STDERR,get_class($e)." ".basename($e->getFile()).":".$e->getLine()."\n");}
-  ' >/dev/null
+  address=$(docker inspect -f "{{(index .NetworkSettings.Networks \"${private[$side]}\").IPAddress}}" "${apps[$side]}")
+  request -o /dev/null -w 'Direct nginx/FPM HTTP %{http_code}\n' "http://$address:8080/client" || true
   echo 'Missing project listing' >&2; exit 1
  fi
  ! grep -q "marker-$other.txt" "$work/list" || exit 1
  grep -q 'name="BrowseForm"' "$work/list"
  grep -q "proof = '$bridge'" "$work/list"
+ echo "PASS own project listing $side"
+ foreign_path=${gateway[$other]##*/}
+ status=$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' "${gateway[$side]%/*}/$foreign_path/client")
+ [[ $status == 404 ]]
  status=$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' "${gateway[$side]}/skins/shinra/missing.css")
  [[ $status == 404 ]]
  head -c 8192 /dev/urandom >"$work/transfer"
  request -F state=upload -F screen=2 -F directory=/files -F "file[]=@$work/transfer;filename=transfer-$side.bin" "${gateway[$side]}/client" >"$work/response"
  docker exec -u 1000:1000 "${sftp[$side]}" cat "/srv/files/transfer-$side.bin" >"$work/result"
  cmp "$work/transfer" "$work/result"
+ echo "PASS binary upload $side"
  docker exec -u 1000:1000 "${sftp[$other]}" test ! -e "/srv/files/transfer-$side.bin"
  [[ $(docker network inspect -f '{{.Internal}} {{len .Containers}}' "${private[$side]}") == 'true 3' ]]
 done
