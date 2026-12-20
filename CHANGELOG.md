@@ -1,3 +1,9 @@
+## 2026-12-20
+
+- Added disposable-only standalone Net2FTP sign-in and per-project password rotation in SFTP settings.
+- Fixed Net2FTP SFTP upload contents and Polish text encoding in the pinned client build.
+- Added real client browser tests and isolated PostgreSQL authorization tests.
+
 ## 2026-12-19 — Service recovery in the Ubuntu guest
 
 - Add an optional offline PostgreSQL, MariaDB and PHP-FPM reboot scenario

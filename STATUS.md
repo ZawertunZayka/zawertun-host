@@ -1,3 +1,14 @@
+## 2026-12-20 — Net2FTP standalone login in the disposable stack
+
+Chromium and Firefox passed the [loopback test](docs/NET2FTP.md) with the
+original Net2FTP 1.4b client, Caddy, Fastify, PostgreSQL, PHP CLI and AsyncSSH.
+The test verified navigation, directory creation, file bytes on disk, a Polish
+editor round trip and logout. It caught an upstream SFTP upload bug that
+stored a temporary filename. The build now specifies SOURCE_LOCAL_FILE.
+The Docker lifecycle was simulated in this test. Docker network isolation,
+nginx, PHP-FPM, OpenSSH and full project concurrency still need a separate VM.
+Production remains disabled.
+
 ## 2026-12-19 — Ubuntu guest with both databases and PHP-FPM
 
 Both KVM service profiles passed. The larger one rechecked 300 project

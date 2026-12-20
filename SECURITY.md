@@ -1,3 +1,12 @@
+## Net2FTP standalone test boundary
+
+The separate project password does not create a hosting account or a panel
+session. Only the authenticated owner can issue or revoke it. Keep
+`NET2FTP_ENABLED=false` outside a disposable lab. Never enable the disposable
+stack override on a live installation. The local browser test exercises
+the upstream PHP client with synthetic data and a loopback SFTP service.
+It does not certify tenant isolation on Docker. See [Net2FTP](docs/NET2FTP.md).
+
 ## Ubuntu broker deployment
 
 Run maintenance from a separately verified root-only kit. Keep its original
