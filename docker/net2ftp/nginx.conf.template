@@ -4,7 +4,7 @@ error_log /dev/stderr;
 events { worker_connections 32; }
 http {
   include /etc/nginx/mime.types;
-  access_log /dev/stdout;
+  access_log off;
   client_max_body_size 21m;
   client_body_temp_path /tmp/nginx/client;
   fastcgi_temp_path /tmp/nginx/fastcgi;
@@ -17,11 +17,12 @@ http {
     root /var/www/html;
     index index.php;
     location ~ /\. { deny all; }
-    location / {
-      try_files $uri $uri/ /index.php?$query_string;
-    }
-    location ~ \.php$ {
+    location ~ ^/(skins/shinra|modules)/[a-zA-Z0-9_/-]+[a-zA-Z0-9_.-]*[.](js|css|gif|png|jpg|ico)$ {
       try_files $uri =404;
+    }
+    location / { return 404; }
+    location ~ ^/(client|index[.]php)?$ {
+      rewrite ^ /index.php break;
       include /etc/nginx/fastcgi_params;
       fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
       fastcgi_param SCRIPT_NAME __PROJECT_PATH__/index.php;

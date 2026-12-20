@@ -1,0 +1,21 @@
+.n2f-screen{background:repeating-linear-gradient(130deg,#eaebed,#eaebed 2px,#e6e7ea 2px,#e6e7ea 3px);min-height:100dvh;display:grid;align-items:start;justify-items:center;padding:clamp(16px,9vh,110px) 16px;color:#23252a;color-scheme:light}
+.n2f-box{background:white;border-radius:16px;box-shadow:0 12px 40px #0001;overflow:hidden;width:min(890px,100%);min-width:0}
+.n2f-box header,.n2f-box footer,.n2f-client header{display:flex;gap:12px;align-items:center;background:#292a2e;color:#fff;padding:22px clamp(20px,4vw,48px)}
+.n2f-box header strong{font:500 27px/1.3 system-ui;letter-spacing:-.7px}
+.n2f-box header span,.n2f-box header svg{color:#ffda46}
+.n2f-content{display:grid;grid-template-columns:1.35fr 1fr;gap:clamp(24px,5vw,60px);padding:clamp(20px,4vw,48px);line-height:1.55}
+.n2f-content h1,.n2f-content h2{color:#24252c;font-family:system-ui;letter-spacing:-.03em;margin:0 0 16px}
+.n2f-content h1{font-size:30px}
+.n2f-content h2{font-size:18px;overflow-wrap:anywhere}
+.n2f-content aside{border-left:1px solid #e5e6eb;padding-left:28px;align-self:center}
+.n2f-content p,.n2f-content label{color:#545660;font-size:15px}
+.n2f-content label,.n2f-content form{display:grid;gap:6px;margin:0}
+.n2f-content form{gap:16px}
+.n2f-content input{background:#fbfbfc;color:#202225;border:1px solid #b1b5be;width:100%;border-radius:8px;min-height:43px;padding:8px 12px}
+.n2f-content input:focus-visible{outline:2px solid #275acc;outline-offset:1px}
+.n2f-content button{background:#ffda46;color:#242321;justify-self:start;border:none;font-weight:650;min-height:44px;padding:0 24px;border-radius:8px}
+.n2f-content button:hover{background:#ffcf10}
+.n2f-box footer a{color:white;text-decoration:underline}
+.n2f-client header{justify-content:space-between;padding:12px 24px}
+.n2f-client iframe{width:100%;height:calc(100dvh - 72px);border:0;background:white;display:block}
+@media(max-width:680px){.n2f-content{grid-template-columns:minmax(0,1fr)}.n2f-content aside{border-left:none;border-top:1px solid #e5e6eb;padding:20px 0 0}.n2f-content button{width:100%}}

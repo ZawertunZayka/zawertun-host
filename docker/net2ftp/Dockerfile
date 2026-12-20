@@ -11,9 +11,12 @@ RUN printf '%s  %s\n' '5bce714d5d189f3a533bc5bab52ddea4e7fb5b792e1777b29e27fa34f
  && rm -rf /tmp/net2ftp /tmp/net2ftp-v1.4.zip \
  && mkdir -p /var/www/html/temp /var/www/html/logs /tmp/php-sessions /tmp/upload /tmp/nginx/client /tmp/nginx/fastcgi /tmp/nginx/proxy \
  && chown -R www-data:www-data /var/www/html/temp /var/www/html/logs /tmp/php-sessions /tmp/upload /tmp/nginx
+COPY prepare.php /tmp/prepare.php
+RUN php /tmp/prepare.php && rm /tmp/prepare.php
 COPY php.ini /usr/local/etc/php/conf.d/99-zawertun.ini
 COPY settings.inc.php /var/www/html/settings.inc.php
 COPY settings_authorizations.inc.php /var/www/html/settings_authorizations.inc.php
+COPY frame.js /usr/local/lib/frame.js
 COPY bootstrap.php /usr/local/lib/net2ftp-bootstrap.php
 COPY nginx.conf.template /etc/nginx/nginx.conf.template
 COPY fpm.conf /usr/local/etc/php-fpm.d/zz-net2ftp.conf

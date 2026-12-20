@@ -1,3 +1,4 @@
+import {randomUUID} from 'node:crypto';
 import {chromium} from 'playwright';
 import assert from 'node:assert/strict';
 import {mkdir,writeFile} from 'node:fs/promises';
@@ -16,6 +17,7 @@ const browser=await chromium.launch({headless:true,
 const checks=[];
 let mode='microsoft',registered=false,authOptionsFail=false,oauthUrl='https://login.microsoftonline.com/test-tenant/oauth2/v2.0/authorize?state=test-state&code_challenge=test-challenge';
 let user=null,sessionRows=[];
+let accessEnabled=false;
 let project=null,net2ftpPath='https://attacker.example.test/steal';
 const calls=[];
 const errors=[];
@@ -31,6 +33,11 @@ await context.route('**/api/**',async route=>{
  else if(path==='/api/me'){if(user)body=user;else{status=401;body={error:'Sign in required'};}}
  else if(path==='/api/projects')body=project?[project]:[];
  else if(project&&path==='/api/projects/'+project.id)body=project;
+ else if(project&&path==='/api/projects/'+project.id+'/net2ftp/access'){
+  if(request.method()==='PUT')accessEnabled=true;
+  if(request.method()==='DELETE')accessEnabled=false;
+  body={login:user.username,slug:project.slug,enabled:accessEnabled};
+ }
  else if(project&&path==='/api/projects/'+project.id+'/net2ftp')body={path:net2ftpPath};
  else if(path==='/api/capacity')body={total:{used:1,limit:300,available:299},static:{used:1,limit:200,available:199},php:{used:0,limit:100,available:100}};
  else if(path==='/api/support/messages')body={messages:[]};
@@ -195,6 +202,25 @@ try{
   assert.equal(await frame.evaluate(element=>new URL(element.src).origin),origin);
   assert.equal(await frame.getAttribute('sandbox'),'allow-scripts allow-forms allow-downloads');
  });
+ await check('Only the project password form enables a standalone link, and revocation removes it',async()=>{
+  const link=page.getByRole('link',{name:/Strona logowania Net2FTP/});
+  assert.equal(await link.count(),0);
+  const secret=randomUUID();
+  await page.getByLabel('Nowe hasło projektu').fill(secret);
+  await page.getByLabel('Powtórz hasło').fill(randomUUID());
+  await page.getByRole('button',{name:'Ustaw hasło'}).click();
+  await page.getByText('Hasła muszą być identyczne.').waitFor();
+  assert.equal(accessEnabled,false);
+  await page.getByLabel('Powtórz hasło').fill(secret);
+  await page.getByRole('button',{name:'Ustaw hasło'}).click();
+  await link.waitFor();
+  assert.equal(await link.getAttribute('href'),'/net2ftp?projekt=browser-test');
+  assert.equal(await page.getByLabel('Nowe hasło projektu').inputValue(),'');
+  await page.getByRole('button',{name:'Wyłącz dostęp'}).click();
+  await page.getByRole('dialog').getByRole('button',{name:'Wyłącz',exact:true}).click();
+  await link.waitFor({state:'detached'});
+  assert.equal(accessEnabled,false);
+ });
  await check('Net2FTP release gate preserves SFTP and removes the active start button',async()=>{
   project.net2ftp_enabled=false;
   await page.goto(origin+'/projects/'+project.id+'/sftp');
@@ -202,6 +228,11 @@ try{
   assert.equal(await page.getByRole('button',{name:'Otwórz Net2FTP',exact:true}).count(),0);
   assert.equal(await page.locator('iframe.net2ftp-frame').count(),0);
   await page.getByLabel('Klucz publiczny',{exact:true}).waitFor();
+ });
+ await check('A disabled Net2FTP deep link never collects a password',async()=>{
+  await page.goto(origin+'/net2ftp');
+  await page.getByText('Net2FTP jest wyłączony na tym serwerze.').waitFor();
+  assert.equal(await page.locator('input[type=password]').count(),0);
  });
  assert.deepEqual(errors,[]);
  await writeFile(output+'/results.json',JSON.stringify({fixtureOnly:true,checks,errors},null,2));

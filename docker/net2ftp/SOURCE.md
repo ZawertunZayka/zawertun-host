@@ -21,3 +21,11 @@ As of 1 December 2026, the application is disabled by default behind `NET2FTP_EN
 The artifact is pinned for reproducibility, not declared safe by checksum. Only a hardened, project-scoped build with extraction disabled and browser/network isolation proven in disposable tests may be used. A failure of the sandbox/CSP compatibility gate blocks release.
 
 Known public advisory (for earlier versions only; not proof about 1.4b): [Synacktiv Net2FTP advisory](https://www.synacktiv.com/sites/default/files/2023-06/synacktiv-net2ftp-rce_0.pdf).
+
+## Disposable standalone client, 2026-12-20
+
+The original archive and digest are unchanged. During the image build,
+`prepare.php` checks the pinned source before correcting the SFTP upload
+mode and converting Polish strings to UTF-8. The standalone client uses
+the original PHP modules and a restricted form adapter. The security
+decision above still applies. See [the test and its limits](../../docs/NET2FTP.md).

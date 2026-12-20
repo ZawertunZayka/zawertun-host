@@ -2,7 +2,7 @@ import {useEffect,useState,type FormEvent,type ReactNode} from 'react';
 import {api} from './api';
 import {AuthBrand} from './AuthBrand';
 
-export type AuthOptions={mode:'legacy'|'microsoft'|'school_email';registrationOpen:boolean;schoolDomain:string};
+export type AuthOptions={net2ftp?:boolean;mode:'legacy'|'microsoft'|'school_email';registrationOpen:boolean;schoolDomain:string};
 type LoginProps={themeButton:ReactNode;describeError:(cause:unknown)=>string;go:(path:string)=>void};
 const statusMessages:Record<string,string>={
  invalid:'Sesja logowania wygasła albo link został już użyty. Rozpocznij logowanie ponownie.',
@@ -19,7 +19,7 @@ function LoginLayout({themeButton,children}:{themeButton:ReactNode;children:Reac
  </div>;
 }
 
-export function SchoolLogin({themeButton,describeError,go,schoolDomain}:LoginProps&{schoolDomain:string}){
+export function SchoolLogin({themeButton,describeError,go,schoolDomain,net2ftp}:LoginProps&{schoolDomain:string;net2ftp?:boolean}){
  const [link,setLink]=useState(false),[busy,setBusy]=useState(false);
  const [adminMfa,setAdminMfa]=useState(()=>new URLSearchParams(location.search).get('school')==='admin-otp');
  const [totpInfo,setTotpInfo]=useState<{configured:boolean;secret?:string;accountName?:string}|null>(null);
@@ -80,7 +80,7 @@ export function SchoolLogin({themeButton,describeError,go,schoolDomain}:LoginPro
   </button>
   <a className="link" href="/terms" onClick={event=>{event.preventDefault();go('/terms')}}>Zasady korzystania</a>
   <nav className="actions" aria-label="Informacje">
-   <a href="/privacy">Prywatność</a><a href="/report-abuse">Zgłoś nadużycie</a><a href="/status">Stan usług</a>
+   {net2ftp&&<a href="/net2ftp">Net2FTP</a>}<a href="/privacy">Prywatność</a><a href="/report-abuse">Zgłoś nadużycie</a><a href="/status">Stan usług</a>
   </nav>
   </>}
  </LoginLayout>;

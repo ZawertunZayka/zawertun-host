@@ -4,7 +4,7 @@ error_log /dev/stderr;
 events { worker_connections 32; }
 http {
   include /etc/nginx/mime.types;
-  access_log /dev/stdout;
+  access_log off;
   client_max_body_size 21m;
   client_body_temp_path /tmp/client_temp;
   proxy_temp_path /tmp/proxy_temp;
