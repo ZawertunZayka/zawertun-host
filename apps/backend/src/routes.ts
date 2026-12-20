@@ -31,7 +31,8 @@ import {registerSupportWebApi} from './supportWebApi.js';
 import {visibleProjectAccess} from './projectAccessPolicy.js';
 import {managedTerminal,terminalBindingCurrent,type TerminalRuntime} from './managedTerminal.js';
 import {terminalSession} from './terminalSession.js';
-import {ensureNet2Ftp,net2FtpAvailable,stopNet2Ftp} from './net2ftp.js';
+import {registerNet2ftpLogin} from './net2ftpLogin.js';
+import {net2ftpInstance,ensureNet2Ftp,net2FtpAvailable,stopNet2Ftp} from './net2ftp.js';
 import {applyBan,liftBan} from './accountAdminRuntime.js';
 import {isUserBlocked} from './accountAccess.js';
 import {presentActivity} from './activityFeed.js';
@@ -204,6 +205,16 @@ export async function routes(app:FastifyInstance,terminalRuntime?:TerminalRuntim
   const {imageFor}=await import('./runtime.js');await imageFor(p.runtime,b.packages);await createRuntime(p,b.packages,{start,restore:false,replaceExisting:true});await db.update(projects).set({packages:JSON.stringify(b.packages)}).where(eq(projects.id,p.id));await audit(req.user.id,`packages.rebuild:${p.id}`);return {ok:true};
  }));
  app.post('/api/projects/:id/sftp',async(req:any)=>exclusive(async()=>{const p=await owned(req,'sftp');requireProjectContainer(p);await new RuntimeConfigurationStore(sql).assertApplied(p.id,p.user_id);if(!(await inspect(p.id))?.State.Running)throw fail(409,'Start the project first');const b=z.object({publicKey:sftpPublicKey}).parse(req.body);const result=await setupSftp(p,b.publicKey);await audit(req.user.id,`sftp.key:${p.id}`);return result;}));
+ if(net2FtpEnabled)registerNet2ftpLogin(app,{
+  connection:sql,origins:[config.PANEL_ORIGIN,config.LOCAL_ORIGIN],
+  start:(id,owner)=>exclusive(async()=>{
+   const [project]=await sql`select * from projects where id=${id} and user_id=${owner}`;
+   if(!net2FtpAvailable(project)||!(await inspect(id))?.State.Running)throw fail(409,'NET2FTP_NOT_RUNNING');
+   await ensureNet2Ftp(project,{maxRunning:config.NET2FTP_MAX_RUNNING});
+   await reloadProxy();
+  }),
+  running:async id=>(await inspect(id))?.State.Running?net2ftpInstance(id):null,
+ });
  app.post('/api/projects/:id/net2ftp',{config:{rateLimit:{max:4,timeWindow:'1 minute'}},handler:async(req:any,reply)=>exclusive(async()=>{const p=await owned(req,'sftp');if(!net2FtpEnabled)return reply.code(503).send({error:'NET2FTP_UNAVAILABLE'});requireProjectContainer(p);if(!net2FtpAvailable(p)||!(await inspect(p.id))?.State.Running)throw fail(409,'Net2FTP requires a running PHP project');const result=await ensureNet2Ftp(p,{maxRunning:config.NET2FTP_MAX_RUNNING});await reloadProxy();await audit(req.user.id,`net2ftp.start:${p.id}`);return result;})});
  app.delete('/api/projects/:id/net2ftp',async(req:any)=>exclusive(async()=>{const p=await owned(req,'sftp');await stopNet2Ftp(p.id);await reloadProxy();await audit(req.user.id,`net2ftp.stop:${p.id}`);return {ok:true};}));
  app.get('/api/projects/:id/net2ftp/authorize',async(req:any,reply)=>{const p=await owned(req,'sftp');if(!net2FtpEnabled)return reply.code(503).send({error:'NET2FTP_UNAVAILABLE'});if(!net2FtpAvailable(p)||!(await inspect(p.id))?.State.Running)return reply.code(404).send();const runtime=await docker.getContainer(`zh-n2f-${p.id}`).inspect().catch(()=>null);if(!runtime?.State?.Running||runtime.Config?.Labels?.['zawertun.project']!==p.id||runtime.Config?.Labels?.['zawertun.net2ftp']!=='app')return reply.code(404).send();return reply.code(204).send();});

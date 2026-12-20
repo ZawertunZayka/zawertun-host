@@ -43,6 +43,11 @@ test('Net2FTP permits all three isolated templates and rejects writable roots or
    const altered=structuredClone(body);mutate(altered);
    assert.throws(()=>containerSpec(altered,altered.name,limits),{statusCode:403});
   }
+  if(body.NetworkingConfig){
+   const altered=structuredClone(body);
+   altered.NetworkingConfig.EndpointsConfig['zawertun-control']={};
+   assert.throws(()=>containerSpec(altered,altered.name,limits),{statusCode:403});
+  }
   if(body.HostConfig.Binds){
    const altered=structuredClone(body);
    altered.HostConfig.Binds=altered.HostConfig.Binds.map(bind=>bind.replace(id,'223e4567-e89b-42d3-a456-426614174000'));

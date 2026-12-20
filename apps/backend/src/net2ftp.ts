@@ -28,6 +28,7 @@ export async function ensureNet2Ftp(project:any,limits:{maxRunning:number}):Prom
  const existing=await containerIfPresent(n.app);
  if(existing?.State?.Running){
   if(existing.Config?.Labels?.['zawertun.project']!==id||existing.Config?.Labels?.['zawertun.net2ftp']!=='app')throw new Error('Net2FTP resource ownership mismatch');
+  if(!await net2ftpInstance(id))throw Object.assign(new Error('NET2FTP_NOT_RUNNING'),{statusCode:409});
   return {path:`/_net2ftp/${id}/`};
  }
  if(existing)await stopNet2Ftp(id);
@@ -42,14 +43,14 @@ export async function ensureNet2Ftp(project:any,limits:{maxRunning:number}):Prom
   await docker.createVolume({Name:n.keys,Labels:{'zawertun.project':id,'zawertun.net2ftp':'keys'}});
   const sftp=await docker.createContainer({
    name:n.sftp,Image:'zawertun/net2ftp-sftp:local',Hostname:'zh-sftp',Env:[],Labels:{'zawertun.project':id,'zawertun.net2ftp':'sftp'},
-   ExposedPorts:{'2222/tcp':{}},HostConfig:{NetworkMode:'none',Binds:[`${hostRoot}/projects/${id}:/srv/files:rw`,`${n.keys}:/keys`,secretBind],ReadonlyRootfs:true,CapDrop:['ALL'],CapAdd:['CHOWN','DAC_OVERRIDE','SETUID','SETGID','SYS_CHROOT'],SecurityOpt:['no-new-privileges:true'],Memory:32*1024*1024,MemorySwap:32*1024*1024,NanoCpus:100000000,PidsLimit:24,Tmpfs:{'/tmp':'rw,nosuid,nodev,noexec,size=8m','/run/sshd':'rw,nosuid,nodev,noexec,size=1m','/run/auth':'rw,nosuid,nodev,noexec,size=1m,mode=700'},LogConfig:logConfig,RestartPolicy:{Name:'no'}}
+   ExposedPorts:{'2222/tcp':{}},NetworkingConfig:{EndpointsConfig:{[networks.privateName]:{Aliases:['zh-sftp']}}},HostConfig:{NetworkMode:networks.privateName,Binds:[`${hostRoot}/projects/${id}:/srv/files:rw`,`${n.keys}:/keys`,secretBind],ReadonlyRootfs:true,CapDrop:['ALL'],CapAdd:['CHOWN','DAC_OVERRIDE','SETUID','SETGID','SYS_CHROOT'],SecurityOpt:['no-new-privileges:true'],Memory:32*1024*1024,MemorySwap:32*1024*1024,NanoCpus:100000000,PidsLimit:24,Tmpfs:{'/tmp':'rw,nosuid,nodev,noexec,size=8m','/run/sshd':'rw,nosuid,nodev,noexec,size=1m','/run/auth':'rw,nosuid,nodev,noexec,size=1m,mode=700'},LogConfig:logConfig,RestartPolicy:{Name:'no'}}
   });
-  await docker.getNetwork(networks.privateName).connect({Container:sftp.id,EndpointConfig:{Aliases:['zh-sftp']}});await sftp.start();
+  await sftp.start();
   const app=await docker.createContainer({
    name:n.app,Image:'zawertun/net2ftp:local',Hostname:'net2ftp',Env:[`PROJECT_PATH=/_net2ftp/${id}`],Labels:{'zawertun.project':id,'zawertun.net2ftp':'app'},
-   ExposedPorts:{'8080/tcp':{}},HostConfig:{NetworkMode:'none',Binds:[secretBind],ReadonlyRootfs:true,CapDrop:['ALL'],SecurityOpt:['no-new-privileges:true'],Memory:128*1024*1024,MemorySwap:128*1024*1024,NanoCpus:250000000,PidsLimit:48,Tmpfs:{'/tmp':'rw,nosuid,nodev,noexec,size=32m,uid=82,gid=82','/var/www/html/temp':'rw,nosuid,nodev,noexec,size=32m,uid=82,gid=82','/var/www/html/logs':'rw,nosuid,nodev,noexec,size=4m,uid=82,gid=82'},LogConfig:logConfig,RestartPolicy:{Name:'no'}}
+   ExposedPorts:{'8080/tcp':{}},NetworkingConfig:{EndpointsConfig:{[networks.privateName]:{Aliases:['net2ftp']}}},HostConfig:{NetworkMode:networks.privateName,Binds:[secretBind],ReadonlyRootfs:true,CapDrop:['ALL'],SecurityOpt:['no-new-privileges:true'],Memory:128*1024*1024,MemorySwap:128*1024*1024,NanoCpus:250000000,PidsLimit:48,Tmpfs:{'/tmp':'rw,nosuid,nodev,noexec,size=32m,uid=82,gid=82','/var/www/html/temp':'rw,nosuid,nodev,noexec,size=32m,uid=82,gid=82','/var/www/html/logs':'rw,nosuid,nodev,noexec,size=4m,uid=82,gid=82'},LogConfig:logConfig,RestartPolicy:{Name:'no'}}
   });
-  await docker.getNetwork(networks.privateName).connect({Container:app.id,EndpointConfig:{Aliases:['net2ftp']}});await app.start();
+  await app.start();
   const gateway=await docker.createContainer({
    name:n.gateway,Image:'zawertun/net2ftp-gateway:local',Hostname:n.gateway,Env:[`PROJECT_ID=${id}`],Labels:{'zawertun.project':id,'zawertun.net2ftp':'gateway'},
    ExposedPorts:{'8080/tcp':{}},HostConfig:{NetworkMode:networks.ingressName,ReadonlyRootfs:true,CapDrop:['ALL'],SecurityOpt:['no-new-privileges:true'],Memory:16*1024*1024,MemorySwap:16*1024*1024,NanoCpus:100000000,PidsLimit:24,Tmpfs:{'/tmp':'rw,nosuid,nodev,noexec,size=8m,uid=101,gid=101'},LogConfig:logConfig,RestartPolicy:{Name:'no'}}
@@ -93,3 +94,13 @@ export async function stopNet2Ftp(projectId:string):Promise<boolean>{
 }
 
 export function net2FtpAvailable(project:any):boolean{return project?.runtime==='php'&&project?.execution_mode==='docker'&&project?.status==='running';}
+
+/** Only a live, labelled trio for the requested project can receive a browser session. */
+export async function net2ftpInstance(id:string):Promise<string|null>{
+ const n=names(id);
+ const roles=['app','gateway','sftp'] as const;
+ const states=await Promise.all(roles.map(role=>containerIfPresent(n[role])));
+ if(!states.every((info,index)=>info?.State.Running&&info.Id&&info.State.StartedAt&&info.Config.Labels?.['zawertun.project']===id&&
+  info.Config.Labels?.['zawertun.net2ftp']===roles[index]))return null;
+ return states.map(info=>info!.Id+':'+info!.State.StartedAt).join('/');
+}

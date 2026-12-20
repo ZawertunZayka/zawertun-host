@@ -5,7 +5,8 @@ import {eq,and,gt,or,isNotNull,lte,sql as expression} from 'drizzle-orm';
 import {randomUUID,randomBytes} from 'node:crypto';
 import {hashPassword,verifyPassword} from './passwords.js';
 import {z} from 'zod';
-import {config,microsoftConfig} from './config.js';
+import {net2ftpPublicRoutes} from './net2ftpLogin.js';
+import {config,microsoftConfig,net2FtpEnabled} from './config.js';
 import {isSchoolEmail,schoolDomain,microsoftCallbackPath} from './schoolAuthConfig.js';
 import {registerMicrosoftAuth,type IdentityProvider} from './microsoftAuth.js';
 import {accountUsername,allowedOrigin,loginIdentifier} from './security.js';
@@ -31,6 +32,7 @@ async function sendEmailVerification(user:{id:string,email:string,username:strin
  await deliver(user.email,user.username,token);
 }
 const commonPublicRoutes=new Set([
+ ...(net2FtpEnabled?net2ftpPublicRoutes:[]),
  '/api/public/status','/api/public/abuse','/api/health','/api/theme','/api/auth/options','/api/auth/login','/api/auth/emergency',
  '/api/auth/register','/api/auth/verify-email','/api/auth/resend-verification',
  '/api/auth/password/request','/api/auth/password/reset','/api/auth/microsoft/start',
@@ -73,6 +75,7 @@ export async function auth(app:FastifyInstance,microsoftProvider?:IdentityProvid
  registerAccountSecurityRoutes(app);
  if(microsoftConfig)registerMicrosoftAuth(app,microsoftConfig,microsoftProvider);
  app.get('/api/auth/options',async()=>({
+  ...(net2FtpEnabled?{net2ftp:true}:{}),
   mode:config.AUTH_MODE,
   registrationOpen:config.AUTH_MODE==='school_email'&&config.REGISTRATION_OPEN==='true',
   schoolDomain,

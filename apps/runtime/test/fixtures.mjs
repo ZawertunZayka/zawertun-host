@@ -23,7 +23,8 @@ export function net2ftpSpecs(){
   {
    name:`zh-n2f-sftp-${id}`,Image:'zawertun/net2ftp-sftp:local',Hostname:'zh-sftp',Env:[],
    Labels:{'zawertun.project':id,'zawertun.net2ftp':'sftp'},ExposedPorts:{'2222/tcp':{}},
-   HostConfig:{...security,NetworkMode:'none',
+   NetworkingConfig:{EndpointsConfig:{[`zh-n2f-${id}`]:{Aliases:['zh-sftp']}}},
+   HostConfig:{...security,NetworkMode:`zh-n2f-${id}`,
     Binds:[`/opt/zawertun-host/data/projects/${id}:/srv/files:rw`,`zh-n2f-keys-${id}:/keys`,secret],
     CapAdd:['CHOWN','DAC_OVERRIDE','SETUID','SETGID','SYS_CHROOT'],
     Memory:32*1024*1024,MemorySwap:32*1024*1024,NanoCpus:100000000,PidsLimit:24,
@@ -33,7 +34,8 @@ export function net2ftpSpecs(){
   {
    name:`zh-n2f-${id}`,Image:'zawertun/net2ftp:local',Hostname:'net2ftp',Env:[`PROJECT_PATH=/_net2ftp/${id}`],
    Labels:{'zawertun.project':id,'zawertun.net2ftp':'app'},ExposedPorts:{'8080/tcp':{}},
-   HostConfig:{...security,NetworkMode:'none',Binds:[secret],
+   NetworkingConfig:{EndpointsConfig:{[`zh-n2f-${id}`]:{Aliases:['net2ftp']}}},
+   HostConfig:{...security,NetworkMode:`zh-n2f-${id}`,Binds:[secret],
     Memory:128*1024*1024,MemorySwap:128*1024*1024,NanoCpus:250000000,PidsLimit:48,
     Tmpfs:{'/tmp':'rw,nosuid,nodev,noexec,size=32m,uid=82,gid=82','/var/www/html/temp':'rw,nosuid,nodev,noexec,size=32m,uid=82,gid=82','/var/www/html/logs':'rw,nosuid,nodev,noexec,size=4m,uid=82,gid=82'},
    },

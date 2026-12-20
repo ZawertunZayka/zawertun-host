@@ -1,6 +1,6 @@
 import {docker} from './dockerClient.js';
 export {docker} from './dockerClient.js';
-import {config} from './config.js';
+import {config,net2FtpEnabled} from './config.js';
 import {sql} from './db.js';
 import {SftpConfigurationStore} from './sftpConfiguration.js';
 import {provisionNativeSftp} from './nativeSftp.js';
@@ -50,7 +50,7 @@ async function applyProxyConfig(){
   }
  }
  const site=(host:string,body:string)=>`${host} {\n${body}\n}\n`;
- const net2ftpSites=rows.filter(p=>p.status==='running'&&activeIds.has(p.id)).map(p=>net2FtpProxySite(p.id)??'').join('');
+ const net2ftpSites=!net2FtpEnabled?'':rows.filter(p=>p.status==='running'&&activeIds.has(p.id)).map(p=>net2FtpProxySite(p.id)??'').join('');
  const strictCsp=`Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; connect-src 'self' wss:; img-src 'self' data:; form-action 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'"`;
  const panel=` handle /api/* {\n  header {\n   X-Frame-Options DENY\n   ${strictCsp}\n  }\n  reverse_proxy backend:3000\n }\n${net2ftpSites} handle {\n  header {\n   X-Frame-Options DENY\n   ${strictCsp}\n  }\n  @hashedAssets path /assets/*\n  header @hashedAssets Cache-Control "public, max-age=31536000, immutable"\n  @appShell not path /assets/*\n  header @appShell Cache-Control "no-cache"\n  root * /srv/frontend\n  try_files {path} /index.html\n  file_server\n }`;
  const headers=` header {\n  Permissions-Policy "camera=(), microphone=(), geolocation=()"\n  X-Content-Type-Options nosniff\n  Referrer-Policy same-origin\n  Strict-Transport-Security "max-age=31536000"\n }`;

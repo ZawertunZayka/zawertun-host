@@ -150,8 +150,9 @@ export function containerSpec(body,name,limits){
   expected={
    Image:'zawertun/net2ftp-sftp:local',Hostname:'zh-sftp',Env:[],
    Labels:{...labels,'zawertun.net2ftp':'sftp'},ExposedPorts:{'2222/tcp':{}},
+   NetworkingConfig:{EndpointsConfig:{[`zh-n2f-${id}`]:{Aliases:['zh-sftp']}}},
    HostConfig:{
-    ...hostConfig(32*mib,100000000,24),NetworkMode:'none',
+    ...hostConfig(32*mib,100000000,24),NetworkMode:`zh-n2f-${id}`,
     Binds:[`${projectBind}:/srv/files:rw`,`zh-n2f-keys-${id}:/keys`,secretBind],CapAdd:sftpCaps,
     Tmpfs:{'/tmp':'rw,nosuid,nodev,noexec,size=8m','/run/sshd':'rw,nosuid,nodev,noexec,size=1m','/run/auth':'rw,nosuid,nodev,noexec,size=1m,mode=700'},
    },
@@ -160,8 +161,9 @@ export function containerSpec(body,name,limits){
   expected={
    Image:'zawertun/net2ftp:local',Hostname:'net2ftp',Env:[`PROJECT_PATH=/_net2ftp/${id}`],
    Labels:{...labels,'zawertun.net2ftp':'app'},ExposedPorts:{'8080/tcp':{}},
+   NetworkingConfig:{EndpointsConfig:{[`zh-n2f-${id}`]:{Aliases:['net2ftp']}}},
    HostConfig:{
-    ...hostConfig(128*mib,250000000,48),NetworkMode:'none',Binds:[secretBind],
+    ...hostConfig(128*mib,250000000,48),NetworkMode:`zh-n2f-${id}`,Binds:[secretBind],
     Tmpfs:{'/tmp':'rw,nosuid,nodev,noexec,size=32m,uid=82,gid=82',
      '/var/www/html/temp':'rw,nosuid,nodev,noexec,size=32m,uid=82,gid=82',
      '/var/www/html/logs':'rw,nosuid,nodev,noexec,size=4m,uid=82,gid=82'},

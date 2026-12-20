@@ -1,7 +1,8 @@
 import postgres from 'postgres';
 import {drizzle} from 'drizzle-orm/postgres-js';
 import mysql from 'mysql2/promise';
-import {config} from './config.js';
+import {config,net2FtpEnabled} from './config.js';
+import {net2ftpLoginMigration} from './net2ftpLogin.js';
 import {projectRequestMigration} from './projectRequestSchema.js';
 import {sftpConfigurationMigration} from './sftpConfiguration.js';
 import {runtimeConfigurationMigration} from './runtimeConfiguration.js';
@@ -123,6 +124,7 @@ CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at);
 `);
   await tx.unsafe(projectRequestMigration);
   await tx.unsafe(sftpConfigurationMigration);
+  if(net2FtpEnabled)await tx.unsafe(net2ftpLoginMigration);
   await tx.unsafe(runtimeConfigurationMigration);
   if(config.STORAGE_MODE==='account'){
    // An account cap also applies to previously registered owners. Never raise

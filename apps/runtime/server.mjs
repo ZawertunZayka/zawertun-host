@@ -332,6 +332,10 @@ export class RuntimeBroker {
     // is provenance input only; fresh independent lookup below grants approval.
     containerSpec(pinned?{...body,Image:approved}:body,name,this.limits);
     await this.serialized(async()=>{
+     if(body.Labels?.['zawertun.net2ftp']){
+      const network=await this.network(body.HostConfig.NetworkMode);
+      requirePolicy(network.Name===body.HostConfig.NetworkMode&&network.Driver==='bridge');
+     }
      if(pinned){
       const image=await this.daemonJson('GET',`/images/${approved}/json`);
       requirePolicy(image.body?.Id===body.Image);
@@ -419,7 +423,7 @@ export class RuntimeBroker {
   const name=String(info.Name).replace(/^\//,'');
   if(request.method==='GET'&&action==='json'){
    this.json(reply,200,{
-    Id:info.Id,Name:info.Name,Image:info.Image,State:{Running:info.State.Running,Status:info.State.Status,ExitCode:info.State.ExitCode},
+    Id:info.Id,Name:info.Name,Image:info.Image,State:{Running:info.State.Running,Status:info.State.Status,ExitCode:info.State.ExitCode,StartedAt:info.State.StartedAt},
     Config:{Hostname:info.Config.Hostname,Labels:info.Config.Labels},
     NetworkSettings:{Networks:info.NetworkSettings.Networks,Ports:info.NetworkSettings.Ports},
    });return;

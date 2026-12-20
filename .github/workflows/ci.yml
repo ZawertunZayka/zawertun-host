@@ -201,7 +201,7 @@ jobs:
     timeout-minutes: 10
     strategy:
       matrix:
-        fixture: [accountSecurity, microsoftAuth, schoolEmail, support, retiredMessenger, publicApi, net2ftpGate, projectCapacity, projectRequests, sftpConfiguration, runtimeConfiguration, restoreAdmission, accountQuotaReconcile]
+        fixture: [accountSecurity, microsoftAuth, schoolEmail, support, retiredMessenger, publicApi, net2ftpGate, net2ftpLogin, projectCapacity, projectRequests, sftpConfiguration, runtimeConfiguration, restoreAdmission, accountQuotaReconcile]
     services:
       postgres:
         image: postgres:17-alpine
@@ -233,6 +233,9 @@ jobs:
           MESSAGE_STORAGE_MB: '1'
           FIXTURE: ${{ matrix.fixture }}
         run: |
+          if [ "$FIXTURE" = net2ftpLogin ]; then
+            export ZAWERTUN_DISPOSABLE_STACK=true NET2FTP_ENABLED=true AUTH_MODE=legacy
+          fi
           if [ "$FIXTURE" = microsoftAuth ]; then
             export AUTH_MODE=microsoft
             export MICROSOFT_CLIENT_ID=11111111-2222-4333-8444-555555555555
