@@ -9,9 +9,20 @@ permissions:
 jobs:
   net2ftp-isolation:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      - name: Build the panel and install Chromium for standalone login
+        run: |
+          npm ci --prefix apps/backend
+          npm ci --prefix apps/frontend
+          npm ci --prefix tests/browser
+          npm run build --prefix apps/frontend
+          cd tests/browser
+          npx playwright install --with-deps chromium
       - name: Two disposable Net2FTP projects with PHP-FPM, nginx and OpenSSH
         env:
           ZAWERTUN_DISPOSABLE_DOCKER_TESTS: '1'

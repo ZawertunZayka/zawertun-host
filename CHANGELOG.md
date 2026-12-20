@@ -3,6 +3,7 @@
 - Added disposable-only standalone Net2FTP sign-in and per-project password rotation in SFTP settings.
 - Fixed Net2FTP SFTP upload contents and Polish text encoding in the pinned client build.
 - Added real client browser tests and isolated PostgreSQL authorization tests.
+- Fixed HTTP 500 in the nginx gateway and added a two-project Docker test with Chromium.
 
 ## 2026-12-19 — Service recovery in the Ubuntu guest
 

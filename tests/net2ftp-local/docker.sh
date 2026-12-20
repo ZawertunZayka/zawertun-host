@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Independent of the browser fixture. Exercise the real nginx/FPM/OpenSSH
+# Run component and browser tests with the real nginx/FPM/OpenSSH
 # images with no published ports, shared key volumes or production files.
 set -euo pipefail
 umask 077
@@ -23,6 +23,7 @@ done
 declare -A gateway private sftp apps
 for side in a b; do
  id=$(cat /proc/sys/kernel/random/uuid)
+ if [[ $side == a ]]; then id=123e4567-e89b-42d3-a456-426614174000; fi
  private[$side]="private-$id"
  ingress="ingress-$id"
  for net in "${private[$side]}" "$ingress"; do
@@ -49,7 +50,7 @@ for side in a b; do
  apps[$side]=$app
  # Exercise the fixed private transport independently from FPM. Diagnostics
  # include only the exception type and source location, never arguments.
- docker exec "$app" php -d auto_prepend_file= -r '
+ docker exec "$app" php -d auto_prepend_file= -d error_reporting=24575 -r '
   require "/var/www/html/plugins/phpseclib/autoload.php";
   $ssh=new phpseclib3\Net\SFTP("zh-sftp",2222,4);
   try{
@@ -65,6 +66,7 @@ for side in a b; do
  ip=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$ingress\").IPAddress}}" "$gate")
  [[ $ip =~ ^[0-9.]+$ ]]
  gateway[$side]="http://$ip:8080/_net2ftp/$id"
+ if [[ $side == a ]]; then export LAB_INGRESS=$ip; fi
  docker network connect --alias zh-n2f-gateway "${private[$side]}" "$gate"
  docker exec -u 1000:1000 "${sftp[$side]}" touch "/srv/files/marker-$side.txt"
 done
@@ -99,7 +101,17 @@ for side in a b; do
  docker exec -u 1000:1000 "${sftp[$other]}" test ! -e "/srv/files/transfer-$side.bin"
  [[ $(docker network inspect -f '{{.Internal}} {{len .Containers}}' "${private[$side]}") == 'true 3' ]]
 done
-for c in "${containers[@]}"; do
+# The browser reaches the internal gateway through local Caddy forward_auth.
+docker exec -u 1000:1000 "${sftp[a]}" sh -ec 'mkdir /srv/files/sub; echo test >/srv/files/probe.txt'
+edge_image=$(awk '/^FROM caddy:/{print $2}' infra/caddy/Dockerfile)
+edge=$(docker create --network none "$edge_image")
+project_containers=("${containers[@]}")
+containers+=("$edge")
+docker cp "$edge:/usr/bin/caddy" "$work/caddy"
+export PATH="$work:$(pg_config --bindir):$PATH"
+LAB_SFTP_ID=${sftp[a]} ZAWERTUN_DISPOSABLE_STACK=true bash tests/net2ftp-local/run.sh
+docker exec -u 1000:1000 "${sftp[b]}" test ! -e /srv/files/sub
+for c in "${project_containers[@]}"; do
  [[ $(docker inspect -f '{{.HostConfig.ReadonlyRootfs}} {{.State.Running}} {{.State.OOMKilled}} {{len .HostConfig.PortBindings}}' "$c") == 'true true false 0' ]]
 done
 echo 'PASS two distinct Net2FTP projects, private networks, real gateways, binary upload and no published ports'

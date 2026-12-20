@@ -39,12 +39,22 @@ Skrypt sprawdza sumę oryginalnego ZIP, uruchamia tymczasową bazę, Fastify,
 Caddy z lokalnym TLS, wbudowany serwer PHP i serwer SFTP AsyncSSH. Funkcje
 uruchamiania i inspekcji Dockera zastępuje testową instancją. Chromium lub Firefox z ustawioną zmienną `PLAYWRIGHT_FIREFOX_EXECUTABLE` sprawdza
 osobne logowanie, izolację od panelu, przejście do katalogu, utworzenie
-podkatalogu, dokładną zawartość przesłanego pliku, edycję polskiego tekstu
-i wylogowanie. Osobny test PostgreSQL `net2ftpLogin` działa w CI.
+podkatalogu, dokładną zawartość przesłanego pliku, edycję polskiego tekstu,
+zmianę nazwy, usuwanie z potwierdzeniem i wylogowanie. Osobny test PostgreSQL `net2ftpLogin` działa w CI.
 
-Przed ewentualnym wdrożeniem wymagane są dalsze testy na osobnej VM z prawdziwym
-brokerem Docker, dwiema sieciami na projekt, nginx, PHP-FPM i OpenSSH, w tym
-równoległa praca dwóch projektów, awarie i limity zasobów. Sprawdź również
-Safari, operacje na plikach binarnych, zmianę nazw i usuwanie.
-Stary test `tests/browser/sandbox-cookie.mjs` nadal dokumentuje ograniczenie
-standardowych formularzy w iframe. Testy lokalne nie zatwierdzają produkcji.
+## Test z Dockerem w GitHub Actions
+
+Zadanie `net2ftp-isolation` w CI uruchamia dwie niezależne instancje klienta
+na jednorazowej maszynie Ubuntu 24.04. Każdy projekt ma nginx na wejściu,
+nginx z PHP-FPM i serwer OpenSSH oraz dwie osobne sieci wewnętrzne.
+Test sprawdza listy plików, ścieżki obcego projektu, przesyłanie danych
+binarnych i brak opublikowanych portów. Następnie uruchamia scenariusz
+Chromium przez Caddy z lokalnym TLS i Fastify dla pierwszego projektu.
+Dane i hasła są generowane wyłącznie na czas testu. Skrypt nie łączy się
+z serwerem szkoły. Tworzenie kontenerów i ich inspekcja przez właściwy
+broker pozostają poza zakresem tego scenariusza.
+
+Przed wdrożeniem sprawdź na osobnej VM cały cykl życia z brokerem Docker,
+równoległe sesje użytkowników, awarie i limity zasobów. Sprawdź również
+Safari. Stary test `tests/browser/sandbox-cookie.mjs` nadal dokumentuje
+ograniczenie standardowych formularzy w iframe. Testy nie zatwierdzają produkcji.

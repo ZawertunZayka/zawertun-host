@@ -3,10 +3,15 @@
 Chromium and Firefox passed the [loopback test](docs/NET2FTP.md) with the
 original Net2FTP 1.4b client, Caddy, Fastify, PostgreSQL, PHP CLI and AsyncSSH.
 The test verified navigation, directory creation, file bytes on disk, a Polish
-editor round trip and logout. It caught an upstream SFTP upload bug that
+editor round trip, rename, confirmed deletion and logout. It caught an upstream SFTP upload bug that
 stored a temporary filename. The build now specifies SOURCE_LOCAL_FILE.
-The Docker lifecycle was simulated in this test. Docker network isolation,
-nginx, PHP-FPM, OpenSSH and full project concurrency still need a separate VM.
+The Docker lifecycle was simulated in this test. The separate
+[Docker component test](https://github.com/ZawertunZayka/zawertun-host/actions/runs/50670505638/job/156353236037)
+passed with two nginx/PHP-FPM/OpenSSH stacks after moving upstream selection
+before nginx rewrite break. It checked independent listings, wrong-project
+routing, binary uploads and no published ports. CI also includes the browser
+scenario against a disposable gateway. Full broker lifecycle, concurrent
+sessions, failure recovery and resource pressure still need a separate VM.
 Production remains disabled.
 
 ## 2026-12-19 — Ubuntu guest with both databases and PHP-FPM
