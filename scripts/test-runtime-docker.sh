@@ -326,6 +326,31 @@ container_id=$(docker create --name "zh-p-$project" --hostname ci-php-lab \
   "$image_tag")
 docker start "$container_id" >/dev/null
 
+# docker stop can return before the list view and bridge teardown converge.
+# Establish the fixture precondition before running the strict audit ONCE.
+# Never retry discovery, change the fence, or log raw network metadata.
+await_stopped_fixture() {
+  local target=$1 bridge=$2 listed state network previous='' deadline=$((SECONDS+10))
+  while (( SECONDS < deadline )); do
+    state=$(docker inspect --type container --format '{{.Id}}:{{.State.Status}}:{{.State.Pid}}:{{.State.OOMKilled}}' "$target") || return 1
+    [[ $state == "$target:exited:0:false" ]] || {
+      echo 'Stopped fixture identity, PID, exit or OOM state is unexpected.' >&2
+      return 1
+    }
+    listed=$(docker ps --all --no-trunc --filter "id=$target" --format '{{.ID}}:{{.State}}') || return 1
+    network=$(docker network inspect --format '{{.Id}}:{{len .Containers}}:{{json .}}' "$bridge") || return 1
+    if [[ $listed == "$target:exited" && $network == "$bridge:0:"* ]]; then
+      if [[ $network == "$previous" ]]; then return 0; fi
+      previous=$network
+    else
+      previous=''
+    fi
+    sleep 0.2
+  done
+  echo 'Docker list and isolated bridge did not settle after stop.' >&2
+  return 1
+}
+
 probe_php() {
   for attempt in $(seq 1 30); do
     if docker exec "$container_id" php -r '
@@ -541,6 +566,7 @@ if ! "$sftp_keys_ready"; then
   echo 'Disposable native SFTP key initialization did not finish.' >&2; exit 1
 fi
 docker stop --time 5 "$sftp_container_id" >/dev/null
+await_stopped_fixture "$sftp_container_id" "$sftp_network_id"
 [[ $(docker inspect "$sftp_container_id" --format '{{.State.Running}}') == false ]] || exit 1
 export ZAWERTUN_TEST_SFTP_IMAGE_ID="$sftp_image_id"
 export ZAWERTUN_TEST_SFTP_CONTAINER_ID="$sftp_container_id"
@@ -687,6 +713,7 @@ runtime_binary="$root/rust/target/debug/zawertun-runtime-inspector"
 # Existing in-process profile test above remains intact. Its HTTP request/exec
 # probes have completed; this one isolated PHP workload is now explicitly idle.
 docker stop --time 5 "$container_id" >/dev/null
+await_stopped_fixture "$container_id" "$network_id"
 [[ $(docker inspect "$container_id" --format '{{.State.Running}}') == false ]] || exit 1
 if [[ ${ZAWERTUN_TEST_CRASH_DRAIN:-0} == 1 || ${ZAWERTUN_TEST_CRASH_RUNNING:-0} == 1 ]]; then
   # The normal lifecycle runs separately. This fresh fixture never clears
@@ -919,5 +946,6 @@ with subprocess.Popen(["docker", "exec", "-i", "--user", "1000:1000", sys.argv[2
 PYACTIVE
 [[ $(docker inspect "$container_id" --format '{{.State.StartedAt}}:{{.State.Pid}}') == "$before" ]] || exit 1
 docker stop --time 5 "$container_id" >/dev/null
+await_stopped_fixture "$container_id" "$network_id"
 [[ $(timeout --kill-after=5s 45s "$runtime_binary" --audit-stopped-recovery /var/run/docker.sock) == "$recovery_result" ]] || exit 1
 echo 'Verified pending manual stop, uninterrupted shell and unchanged PHP process during fenced reconstruction.'
