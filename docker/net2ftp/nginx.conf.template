@@ -20,6 +20,12 @@ http {
     location ~ ^/(skins/shinra|modules)/[a-zA-Z0-9_/-]+[a-zA-Z0-9_.-]*[.](js|css|gif|png|jpg|ico)$ {
       try_files $uri =404;
     }
+    # FPM's built-in ping does not execute the PHP client or read tenant data.
+    location = /_ready {
+      include /etc/nginx/fastcgi_params;
+      fastcgi_param SCRIPT_FILENAME /_ready;
+      fastcgi_pass 127.0.0.1:9000;
+    }
     location / { return 404; }
     location ~ ^/(client|index[.]php)?$ {
       rewrite ^ /index.php break;

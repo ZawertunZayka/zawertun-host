@@ -1,7 +1,7 @@
 ## 2026-12-24 — Offline development
 
 - Updated mysql2 to 3.27.0 for GHSA-f763-mv98-7rv9. Local backend typecheck,
-  261 tests and npm production audit passed.
+  262 tests and npm production audit passed.
 - Chromium and Firefox passed the standalone loopback test. The PostgreSQL
   fixture now checks racing logins, separate projects and password rotation
   between verification and grant issuance. It passed on local PostgreSQL 16.
@@ -9,7 +9,10 @@
   used the actual Node RuntimeBroker for two standalone stacks. Creation,
   restart, recreation and repeated cleanup passed. The first HTTP request
   after recreation received 502 before a bounded retry succeeded.
-  An additional test now stops just the SFTP companion and requests recovery.
+  The [partial recovery test](https://github.com/ZawertunZayka/zawertun-host/actions/runs/51596157085/job/159473268393)
+  also exposed a short 502 after recovery. Gateway health now probes PHP-FPM
+  through both nginx layers. The broker test requires a successful first GET
+  after each explicit start, recreation and recovery, without HTTP retries.
   Production remains disabled. No server changes during this offline work.
 - [WordPress 7.2 footprint](docs/CAPACITY_300.md) measured on a workstation.
   No capacity claim or change to project limits.

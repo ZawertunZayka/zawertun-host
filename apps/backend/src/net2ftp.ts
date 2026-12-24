@@ -1,3 +1,4 @@
+import {setTimeout as delay} from 'node:timers/promises';
 import {net2ftpState} from './net2ftpState.js';
 import {docker} from './dockerClient.js';
 import {unlink,rmdir} from 'node:fs/promises';
@@ -17,6 +18,22 @@ async function inspectCompanions(id:string){
  const [app,gateway,sftp]=await Promise.all([n.app,n.gateway,n.sftp].map(containerIfPresent));
  return net2ftpState(id,{app,gateway,sftp});
 }
+// Docker Running precedes actual availability of both nginx listeners and
+// the FPM pool. Check the same gateway ID throughout the bounded startup.
+async function waitForGateway(id:string,gatewayId:string){
+ const gate=docker.getContainer(gatewayId);
+ for(let attempt=0;attempt<24;attempt++){
+  const info=await gate.inspect();
+  if(!info.State.Running)break;
+  if(info.State.Health?.Status==='healthy'){
+   const now=await inspectCompanions(id);
+   if(now.parts.gateway?.Id===gatewayId&&now.instance)return;
+   break;
+  }
+  await delay(500);
+ }
+ throw Object.assign(new Error('NET2FTP_NOT_RUNNING'),{statusCode:409});
+}
 async function disconnectCaddyFromNetwork(networkName:string){
  const caddy=await docker.getContainer('zh-caddy').inspect().catch((e:any)=>{if(e.statusCode===404)return null;throw e;});
  if(caddy?.NetworkSettings?.Networks?.[networkName])await docker.getNetwork(networkName).disconnect({Container:'zh-caddy',Force:true});
@@ -26,7 +43,10 @@ export async function ensureNet2Ftp(project:any,limits:{maxRunning:number}):Prom
  const id=String(project.id);const n=names(id);
  if(project.runtime!=='php'||project.execution_mode!=='docker'||project.status!=='running')throw Object.assign(new Error('Net2FTP requires a running PHP container project'),{statusCode:409});
  const current=await inspectCompanions(id);
- if(current.instance)return {path:`/_net2ftp/${id}/`};
+ if(current.parts.gateway&&!current.partial){
+  if(!current.instance)await waitForGateway(id,current.parts.gateway.Id);
+  return {path:`/_net2ftp/${id}/`};
+ }
  // The owner requested a start under the runtime queue. Do not repair
  // anything from a public login attempt or from a session check.
  if(current.partial)await stopNet2Ftp(id);
@@ -55,8 +75,7 @@ export async function ensureNet2Ftp(project:any,limits:{maxRunning:number}):Prom
   });
   await gateway.start();
   await docker.getNetwork(networks.privateName).connect({Container:gateway.id,EndpointConfig:{Aliases:['zh-n2f-gateway']}});
-  const appState=await app.inspect(),gatewayState=await gateway.inspect(),sftpState=await sftp.inspect();
-  if(!appState.State.Running||!gatewayState.State.Running||!sftpState.State.Running)throw new Error('Net2FTP runtime failed to start');
+  await waitForGateway(id,gateway.id);
   return {path:`/_net2ftp/${id}/`};
  }catch(error){
   // Never tear down another start if exclusive secret creation failed.

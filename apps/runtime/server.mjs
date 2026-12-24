@@ -423,7 +423,9 @@ export class RuntimeBroker {
   const name=String(info.Name).replace(/^\//,'');
   if(request.method==='GET'&&action==='json'){
    this.json(reply,200,{
-    Id:info.Id,Name:info.Name,Image:info.Image,State:{Running:info.State.Running,Status:info.State.Status,ExitCode:info.State.ExitCode,StartedAt:info.State.StartedAt},
+    Id:info.Id,Name:info.Name,Image:info.Image,State:{Running:info.State.Running,Status:info.State.Status,ExitCode:info.State.ExitCode,StartedAt:info.State.StartedAt,
+     // Do not forward probe logs or host diagnostics across the broker.
+     ...(name.startsWith('zh-n2f-gateway-')?{Health:{Status:info.State.Health?.Status==='healthy'?'healthy':'unavailable'}}:{})},
     Config:{Hostname:info.Config.Hostname,Labels:info.Config.Labels},
     NetworkSettings:{Networks:info.NetworkSettings.Networks,Ports:info.NetworkSettings.Ports},
    });return;

@@ -184,10 +184,8 @@ proxy_ip=$(docker inspect -f "{{(index .NetworkSettings.Networks \"control-$toke
 for phase in start recreate recover; do
  lifecycle "$phase"
  for id in "$first" "$second"; do
-  for _ in {1..10}; do
-   if request "http://$proxy_ip:8080/_net2ftp/$id/client" >"$work/current" && grep -q "marker-$id.txt" "$work/current"; then break; fi
-   sleep 1
-  done
+  # No retries here. Provisioning must not report readiness prematurely.
+  request "http://$proxy_ip:8080/_net2ftp/$id/client" >"$work/current"
   grep -q "marker-$id.txt" "$work/current"
   [[ $id == "$first" ]] && foreign=$second || foreign=$first
   ! grep -q "marker-$foreign.txt" "$work/current" || exit 1

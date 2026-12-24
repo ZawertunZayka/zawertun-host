@@ -58,6 +58,13 @@ po zatrzymaniu SFTP oraz dwukrotne sprzątanie. Samo logowanie nie naprawia
 kontenerów. Właściciel ponownie uruchamia klienta z panelu. Niepełne
 informacje o właścicielu lub roli blokują odtworzenie.
 
+Po zmianie kontroli gotowości przebuduj obrazy net2ftp, net2ftp-gateway,
+runtime i backend razem. Wymagany jest Docker z obsługą
+`HEALTHCHECK --start-interval`. Stary gateway bez sygnału gotowości nie
+otrzyma sesji. Na stanowisku testowym zatrzymaj poprzednią instancję przed
+aktualizacją. Nowa instancja sprawdza wbudowany ping FPM przez oba serwery
+nginx. Test wymaga odpowiedzi na pierwsze żądanie po zgłoszeniu gotowości.
+
 Przed wdrożeniem sprawdź na osobnej VM pełną ścieżkę od panelu przez broker Docker,
 równoległe sesje użytkowników, awarie i limity zasobów. Sprawdź również
 Safari. Stary test `tests/browser/sandbox-cookie.mjs` nadal dokumentuje

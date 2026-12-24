@@ -2,7 +2,7 @@ export const companionRoles=['app','gateway','sftp'] as const;
 type Role=typeof companionRoles[number];
 type Companion={
  Id:string;
- State:{Running:boolean;StartedAt:string};
+ State:{Running:boolean;StartedAt:string;Health?:{Status:string}};
  Config:{Labels:Record<string,string>};
 };
 
@@ -25,6 +25,6 @@ export function net2ftpState(project:string,parts:Record<Role,Companion|null>){
  return {
   parts,
   partial:identities.size>0&&generation.length<companionRoles.length,
-  instance:generation.length===companionRoles.length?generation.join('/'):null,
+  instance:generation.length===companionRoles.length&&parts.gateway?.State.Health?.Status==='healthy'?generation.join('/'):null,
  };
 }
