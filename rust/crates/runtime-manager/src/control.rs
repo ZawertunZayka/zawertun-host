@@ -30,6 +30,9 @@ struct Project {
     owner: Uuid,
     lifecycle: Lifecycle,
     operation: Mutex<()>,
+    // Wait out only the transient Unknown during a wake's identity check.
+    // Stop and intent changes must never wait for readers of this gate.
+    inspection: tokio::sync::RwLock<()>,
     intent_gate: std::sync::Mutex<()>,
     epoch: std::sync::atomic::AtomicU64,
     command_fenced: std::sync::atomic::AtomicBool,
@@ -352,6 +355,7 @@ impl<O: ContainerOperations, G: StartGuard> RuntimeControl<O, G> {
                 owner,
                 lifecycle: Lifecycle::new(project, desired, Observed::Unknown),
                 operation: Mutex::new(()),
+                inspection: tokio::sync::RwLock::new(()),
                 intent_gate: std::sync::Mutex::new(()),
                 epoch: std::sync::atomic::AtomicU64::new(0),
                 command_fenced: std::sync::atomic::AtomicBool::new(false),
@@ -476,6 +480,7 @@ impl<O: ContainerOperations, G: StartGuard> RuntimeControl<O, G> {
     ) -> Result<(), ControlError> {
         let entry = self.project(owner, project).await?;
         self.guard.authorize_start(project, owner).await?;
+        let _inspection = entry.inspection.read().await;
         let _intent = entry
             .intent_gate
             .lock()
@@ -510,6 +515,7 @@ impl<O: ContainerOperations, G: StartGuard> RuntimeControl<O, G> {
             return Err(ControlError::Busy);
         }
         self.guard.authorize_start(project, owner).await?;
+        let _inspection = entry.inspection.read().await;
         let _intent = entry
             .intent_gate
             .lock()
@@ -537,7 +543,14 @@ impl<O: ContainerOperations, G: StartGuard> RuntimeControl<O, G> {
         if entry.command_fenced.load(Ordering::SeqCst) {
             return Err(ControlError::Busy);
         }
-        let snapshot = entry.lifecycle.snapshot().map_err(map_lifecycle)?;
+        let started = tokio::time::Instant::now();
+        let snapshot = {
+            let _inspection = tokio::time::timeout(wait, entry.inspection.read())
+                .await
+                .map_err(|_| ControlError::Busy)?;
+            entry.lifecycle.snapshot().map_err(map_lifecycle)?
+        };
+        let wait = wait.saturating_sub(started.elapsed());
         if snapshot.desired != Desired::Enabled {
             return Err(ControlError::Disabled);
         }
@@ -564,6 +577,7 @@ impl<O: ContainerOperations, G: StartGuard> RuntimeControl<O, G> {
                     .authorize_start(project, owner)
                     .await
                     .map_err(|_| ())?;
+                let inspection = entry.inspection.write().await;
                 // Reinspect immediately before starting. Identity/drift errors close
                 // admissions; a stale local Running value must never grant a lease.
                 entry
@@ -585,6 +599,7 @@ impl<O: ContainerOperations, G: StartGuard> RuntimeControl<O, G> {
                     lifecycle: entry.lifecycle.clone(),
                     ticket: Some(ticket),
                 };
+                drop(inspection);
                 if guard.authorize_start(project, owner).await.is_err() {
                     // This operation has not touched Docker; the verified
                     // stopped state remains known even when admission fails.

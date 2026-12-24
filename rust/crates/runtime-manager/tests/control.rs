@@ -32,6 +32,7 @@ struct Fake {
     directory: tempfile::TempDir,
     running: AtomicBool,
     fail_start: AtomicBool,
+    block_inspect: AtomicBool,
     fail_inspect: AtomicBool,
     fail_stop: AtomicBool,
     panic_start: AtomicBool,
@@ -54,6 +55,7 @@ impl Default for Fake {
             directory: tempfile::tempdir().unwrap(),
             running: AtomicBool::new(false),
             fail_start: AtomicBool::new(false),
+            block_inspect: AtomicBool::new(false),
             fail_inspect: AtomicBool::new(false),
             fail_stop: AtomicBool::new(false),
             panic_start: AtomicBool::new(false),
@@ -89,6 +91,10 @@ impl ContainerOperations for Adapter {
     async fn inspect(&self, _: Uuid, supplied_owner: Uuid) -> Result<ProjectState, ControlError> {
         if supplied_owner != owner() {
             return Err(ControlError::NotFound);
+        }
+        if self.0.block_inspect.swap(false, Ordering::SeqCst) {
+            self.0.entered.notify_one();
+            self.0.release.acquire().await.unwrap().forget();
         }
         if self.0.fail_inspect.load(Ordering::SeqCst) {
             return Err(ControlError::DockerUnavailable);
@@ -680,4 +686,46 @@ async fn changed_durable_intent_during_queue_wait_denies_docker_start() {
     fake.authorized.store(true, Ordering::SeqCst);
     control.start(owner(), project(), WAIT).await.unwrap();
     assert_eq!(fake.starts.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn parallel_requests_wait_for_verified_identity_without_reusing_stale_running() {
+    for fail in [false, true] {
+        let (control, fake, _) = setup().await;
+        control.reconcile(owner(), project()).await.unwrap();
+        control.start(owner(), project(), WAIT).await.unwrap();
+        fake.entered.notified().await; // initial Docker start
+        fake.block_inspect.store(true, Ordering::SeqCst);
+        let wake = tokio::spawn({
+            let control = control.clone();
+            async move { control.start(owner(), project(), WAIT).await }
+        });
+        tokio::time::timeout(WAIT, fake.entered.notified())
+            .await
+            .unwrap();
+        assert_eq!(
+            control.start(owner(), project(), Duration::ZERO).await,
+            Err(ControlError::Busy)
+        );
+        let (lease, second, ()) = tokio::join!(
+            control.acquire(owner(), project(), LeaseKind::Http),
+            control.start(owner(), project(), WAIT),
+            async {
+                tokio::task::yield_now().await;
+                fake.fail_inspect.store(fail, Ordering::SeqCst);
+                fake.release.add_permits(1);
+            }
+        );
+        let first = wake.await.unwrap();
+        if fail {
+            assert!(first.is_err());
+            assert!(matches!(lease, Err(ControlError::NeedsReconcile)));
+            assert_eq!(second, Err(ControlError::NeedsReconcile));
+        } else {
+            first.unwrap();
+            second.unwrap();
+            assert!(lease.is_ok());
+        }
+        assert_eq!(fake.starts.load(Ordering::SeqCst), 1);
+    }
 }
