@@ -1,4 +1,5 @@
-import {provisionTenant} from './mariaTenant.js';
+import {assertDatabaseSlot,createProjectDatabase} from './projectDatabase.js';
+import {checkWordPressRequest,checkWordPressSpace,installWordPress,wordpressInput} from './wordpress.js';
 import {healthSnapshot} from './health.js';
 import {sftpPublicKey} from './sftpConfiguration.js';
 import {FastifyInstance} from 'fastify';
@@ -6,7 +7,7 @@ import {z} from 'zod';
 import {db,sql,maria,audit,encrypt,decrypt} from './db.js';
 import {projects,databases,domains,users,sessions,project_members,audit_logs} from './schema.js';
 import {and,desc,eq} from 'drizzle-orm';
-import {randomUUID,randomBytes} from 'node:crypto';
+import {randomUUID} from 'node:crypto';
 import {verifyPassword} from './passwords.js';
 import {owned,ownedForManagement,admin,fail,authenticatedUser} from './auth.js';
 import {slug,packages,safePath,allowedOrigin,projectTerminalOptions} from './security.js';
@@ -140,16 +141,40 @@ export async function routes(app:FastifyInstance,terminalRuntime?:TerminalRuntim
   reply.clearCookie('__Host-zh',{path:'/',secure:true,httpOnly:true,sameSite:'strict'});return {ok:true};
  }));
  app.post('/api/projects',async(req:any,reply)=>exclusive(async()=>{
-  const input=z.object({name:z.string().min(1).max(60),slug,runtime:z.enum(['static','php']),execution_mode:z.unknown().optional(),capacity_request_id:z.uuid().optional()}).parse(req.body);
-  const {execution_mode:modeInput,capacity_request_id,...b}=input;const execution_mode=normalizeExecutionMode(b.runtime,modeInput);
+  const input=z.object({name:z.string().min(1).max(60),slug,runtime:z.enum(['static','php']),execution_mode:z.unknown().optional(),capacity_request_id:z.uuid().optional(),wordpress:wordpressInput.optional()}).parse(req.body);
+  const {execution_mode:modeInput,capacity_request_id,wordpress,...b}=input;const execution_mode=normalizeExecutionMode(b.runtime,modeInput);
+  if(wordpress){
+   checkWordPressRequest(config.WORDPRESS_ENABLED==='true',b.runtime,execution_mode,b.name);
+   const image=await docker.getImage('zawertun/php:local').inspect();
+   if(image.Config?.Labels?.['zawertun.wordpress']!=='true')throw fail(409,'WORDPRESS_DISABLED');
+   await assertDatabaseSlot(sql,req.user.id,config.MAX_DATABASES);
+  }
   const p=await reserveProject(sql,{ownerId:req.user.id,name:b.name,slug:b.slug,runtime:b.runtime,executionMode:execution_mode,memoryMb:config.PROJECT_MEMORY_MB,userStorageMb:config.USER_STORAGE_MB,projectStorageMb:config.PROJECT_STORAGE_MB,capacityRequestId:capacity_request_id},projectCapacityLimits);
+  if(p.reservation_replay&&wordpress)throw fail(409,'PROJECT_REQUEST_MISMATCH');
   if(p.reservation_replay){const {reservation_replay,...result}=p;reply.code(200);return result;}
   const phase={runtimeConfirmed:false,finalizationAttempted:false};
   try{
    await withProjectContainer(p,()=>runningSlot());
    await storage({op:'allocate',id:p.id,size:p.storage_mb});
-   await storage({op:'write',id:p.id,path:b.runtime==='php'?'index.php':'index.html',content:b.runtime==='php'?'<?php echo "Zawertun Host works!"; ?>':'<!doctype html><title>Zawertun Host</title><h1>Zawertun Host works!</h1>'});
-   await withProjectContainer(p,async()=>{await createRuntime(p);phase.runtimeConfirmed=true;});
+   if(wordpress)checkWordPressSpace(await storage({op:'usage',id:p.id}));
+   else await storage({op:'write',id:p.id,path:b.runtime==='php'?'index.php':'index.html',content:b.runtime==='php'?'<?php echo "Zawertun Host works!"; ?>':'<!doctype html><title>Zawertun Host</title><h1>Zawertun Host works!</h1>'});
+   await withProjectContainer(p,async()=>{
+    const containerId=await createRuntime(p);
+    phase.runtimeConfirmed=true;
+    if(!wordpress)return;
+    const container=docker.getContainer(containerId);
+    try{
+     const credentials=await createProjectDatabase(sql,maria,encrypt,p,config.MAX_DATABASES,true);
+     await installWordPress(container,{...credentials,login:wordpress.login,adminPassword:wordpress.password,
+      email:wordpress.email,title:p.name,hostname:p.slug+'.'+config.BASE_DOMAIN});
+    }catch(error){
+     // Stop only this immutable, newly approved container. Keep its files and
+     // registered DB private and recoverable even after an uncertain ACK.
+     await container.stop({t:5}).catch(()=>req.log.error({projectId:p.id},'WordPress stop pending'));
+     await sql`update projects set status='provision_failed' where id=${p.id} and user_id=${p.user_id} and container_id=${containerId} and status='creating'`.catch(()=>{});
+     throw error;
+    }
+   });
    phase.finalizationAttempted=true;
    await finalizeProjectProvisioning(sql,p,`${p.slug}.${config.BASE_DOMAIN}`);
    await reloadProxy();
@@ -163,6 +188,7 @@ export async function routes(app:FastifyInstance,terminalRuntime?:TerminalRuntim
    throw error;
   }
   p.status='running';
+  if(wordpress)await audit(req.user.id,`wordpress.install:${p.id}`).catch(()=>req.log.error({projectId:p.id},'WordPress audit pending'));
   await audit(req.user.id,`project.create:${p.id}`).catch(()=>req.log.error({projectId:p.id},'Project creation audit could not be recorded'));
   reply.code(201);return p;
  }));
@@ -192,12 +218,8 @@ export async function routes(app:FastifyInstance,terminalRuntime?:TerminalRuntim
  app.delete('/api/projects/:id/files',async(req:any)=>{const p=await owned(req,'files');requireProvisionedFileMutation(p);return storage({id:p.id,op:'delete',path:safePath(req.query.path)});});
  app.get('/api/projects/:id/database',async(req:any)=>{const p=await owned(req,'databases');requireProjectContainer(p);if(req.query?.summary==='1'){const [{count}]=await sql`select count(*)::int as count from databases where project_id=${p.id}`;return {count};}return (await db.select().from(databases).where(eq(databases.project_id,p.id))).map(d=>({id:d.id,db_name:d.db_name,db_user:d.db_user,password:decrypt(d.encrypted_password),host:'database',port:3306,phpmyadmin:`https://db.${config.BASE_DOMAIN}`}));});
  app.post('/api/projects/:id/database',async(req:any,reply)=>exclusive(async()=>{
-  const p=await owned(req,'databases');requireProjectContainer(p);const [{count}]=await sql`select count(*)::int as count from databases d join projects p on p.id=d.project_id where p.user_id=${p.user_id}`;
-  if(count>=config.MAX_DATABASES)throw fail(409,'Database quota reached');
-  const name='p'+p.id.replaceAll('-','').slice(0,12)+'x'+randomBytes(3).toString('hex'),password=randomBytes(24).toString('hex');
-  await provisionTenant(maria,name,password,async()=>{
-   await db.insert(databases).values({id:randomUUID(),project_id:p.id,db_name:name,db_user:name,encrypted_password:encrypt(password)});
-  });
+  const p=await owned(req,'databases');requireProjectContainer(p);
+  await createProjectDatabase(sql,maria,encrypt,p,config.MAX_DATABASES);
   await audit(req.user.id,`database.create:${p.id}`);reply.code(201);return {ok:true};
  }));
  app.post('/api/projects/:id/packages',async(req:any)=>exclusive(async()=>{

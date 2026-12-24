@@ -121,6 +121,7 @@ export async function provisionProjectRuntime(
   }
   completing=true;
   await configurations.complete(p.id,operation.generation,created.id);
+  return created.id;
  }catch(error){
   const rejectedCompletion=knownConfigurationCodes.has((error as {code?:string})?.code??'');
   // An unknown completion may already have committed. Neither this workflow nor

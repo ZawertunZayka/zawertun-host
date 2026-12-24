@@ -494,7 +494,7 @@ def dispatch_locked(b):
   if img.exists(): mount(ident)
   else: raise ValueError('Project filesystem not mounted')
  if b['op']=='usage':
-  s=os.statvfs(root);return {'used':(s.f_blocks-s.f_bfree)*s.f_frsize,'total':s.f_blocks*s.f_frsize,'available':s.f_bavail*s.f_frsize}
+  s=os.statvfs(root);return {'used':(s.f_blocks-s.f_bfree)*s.f_frsize,'total':s.f_blocks*s.f_frsize,'available':s.f_bavail*s.f_frsize,'files_available':s.f_favail}
  return fileop(root,b,owner)
 
 class BoundedStorageServer(socketserver.ThreadingMixIn,socketserver.UnixStreamServer):

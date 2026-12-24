@@ -1,3 +1,4 @@
+import {createProjectDatabase} from '../src/projectDatabase.js';
 import {randomUUID} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
@@ -35,6 +36,19 @@ test('runtime approval is generation-fenced, privately durable and atomic with p
 
   await assert.rejects(a.assertApplied(legacyRunning,other),code('RUNTIME_CONFIGURATION_NOT_FOUND'));
   await assert.rejects(a.assertApplied(project,owner),code('RUNTIME_CONFIGURATION_NEEDS_RECOVERY'));
+  // A manual database and WordPress contend for the last owner slot,
+  // through separate Postgres clients and different projects.
+  await first.unsafe('CREATE TABLE databases(id uuid primary key, project_id uuid references projects(id), db_name text, db_user text, encrypted_password text)');
+  const ddl:string[]=[];
+  const maria={query:async(statement:string)=>{ddl.push(statement);return [[],[]];}} as any;
+  const installDb=(user_id:string)=>createProjectDatabase(first,maria,()=>'encrypted',{id:project,user_id},1,true);
+  await assert.rejects(installDb(other),/PROJECT_PROVISIONING_STATE_CHANGED/);
+  const contenders=await Promise.allSettled([installDb(owner),createProjectDatabase(second,maria,()=>'encrypted',{id:legacyRunning,user_id:owner},1)]);
+  assert.equal(contenders.filter(x=>x.status==='fulfilled').length,1);
+  assert.equal(contenders.filter(x=>x.status==='rejected'&&x.reason.message==='Database quota reached').length,1);
+  assert.equal(ddl.filter(statement=>statement.startsWith('CREATE DATABASE')).length,1);
+  assert.deepEqual(Array.from(await first`select encrypted_password from databases`),[{encrypted_password:'encrypted'}]);
+  await first`drop table databases`;
   const failedGuard=await create('provision_failed');
   await assert.rejects(a.assertApplied(failedGuard,owner),code('RUNTIME_CONFIGURATION_NEEDS_RECOVERY'));
 
