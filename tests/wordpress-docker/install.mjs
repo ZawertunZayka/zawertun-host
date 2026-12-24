@@ -39,9 +39,9 @@ async function ready(action){
   }
  }
 }
-async function page(path,form){
+async function page(path,form,auth={}){
  const host=await address(php);
- const headers={host:options.hostname};
+ const headers={host:options.hostname,...auth};
  if(form)headers['content-type']='application/x-www-form-urlencoded';
  return new Promise((resolve,reject)=>{
   const req=request({host,port:8080,path,method:form?'POST':'GET',headers,agent:false},response=>{
@@ -91,6 +91,26 @@ async function test(){
   const login=await page('/wp-login.php',{log:options.login,pwd:options.adminPassword});
   check(login.status===302&&login.cookies.some(cookie=>cookie.startsWith('wordpress_logged_in_')));
   console.log('PASS reinstall blocked, original content and credentials survive PHP restart');
+  stage='verify secure session and obtain WordPress REST nonce';
+  const loggedIn=login.cookies.find(value=>value.startsWith('wordpress_logged_in_'));
+  check(/; secure/i.test(loggedIn)&&/; httponly/i.test(loggedIn));
+  const cookie=login.cookies.map(value=>value.split(';')[0]).join('; ');
+  const nonce=await page('/wp-admin/admin-ajax.php?action=rest-nonce',undefined,{cookie});
+  check(nonce.status===200&&/^[a-z0-9]{10}$/i.test(nonce.body));
+  stage='save and read a private draft while the homepage is served';
+  const rest='/?rest_route=/wp/v2/posts';
+  const auth={cookie,'X-WP-Nonce':nonce.body};
+  const title='Zadanie '+randomBytes(8).toString('hex');
+  const [saved]=await Promise.all([page(rest,{title,status:'draft'},auth),home()]);
+  check(saved.status===201);
+  const post=JSON.parse(saved.body);
+  check(post.status==='draft'&&post.title.rendered===title);
+  const path=rest+'/'+post.id;
+  const draft=await page(path,undefined,auth);
+  check(draft.status===200&&JSON.parse(draft.body).title.rendered===title);
+  const anonymous=await page(path);
+  check([401,403,404].includes(anonymous.status)&&!anonymous.body.includes(title));
+  console.log('PASS secure session, authenticated draft save during a homepage request and anonymous denial');
  }finally{await connection.end();}
 }
 // SQL, Docker, HTTP errors can include credentials, cookies or source. Only
