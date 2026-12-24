@@ -1,3 +1,9 @@
+## 24 grudnia 2026 — Bramka PHP
+
+- [x] Ograniczony czas wybudzenia, równoległa inspekcja i zwrot miejsca po odmowie wydania dzierżawy.
+- [x] Scenariusz automatycznego uśpienia i dwóch równoległych żądań w jednorazowym środowisku Docker.
+- [ ] Pełne 600 s bezczynności i fala żądań do wielu projektów na izolowanym serwerze z limitem 4 CPU i 13 GiB.
+
 ## 24 grudnia 2026 — WordPress
 
 - [x] Instalacja z lokalnego obrazu, weryfikacja ZIP, limit bazy wspólny z panelem i próba zapisu szkicu po restarcie.

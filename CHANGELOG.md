@@ -1,3 +1,8 @@
+## 2026-12-24 — PHP runtime preview
+
+- Bound pre-dispatch wait, coordinate overlapping identity checks and reclaim confirmed lease refusals.
+- Extend the disposable Docker exercise with idle sleep and parallel HTTP wake.
+
 ## 2026-12-24
 
 - Add an optional offline Polish WordPress template for new PHP sites.

@@ -1,3 +1,16 @@
+## 2026-12-24 — Managed PHP gateway and wake coordination
+
+The experimental gateway now returns a Polish 503 with Retry-After after
+12 seconds before dispatch. Late leases still settle. Concurrent wakes
+wait for a fresh Docker identity check. An explicit local refusal after
+a successful wake can be acknowledged without abandoning an activity slot.
+Uncertain Docker outcomes still require reconciliation.
+
+The disposable Docker job now requires a real idle stop followed by two
+parallel GETs through the same gateway. [Reproduction and scope](docs/RUST_CORE.md).
+The Node broker remains the production writer. No production deployment
+or 300-site capacity result is implied.
+
 ## 2026-12-24 — Optional offline WordPress template
 
 Disabled by default. [Setup and rollback](docs/WORDPRESS.md). A SHA-256

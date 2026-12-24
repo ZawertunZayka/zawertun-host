@@ -1,3 +1,27 @@
+## 24 grudnia 2026 — Równoległe wybudzanie PHP
+
+Bramka ma 12 s do przekazania żądania, w tym kolejkę, odbiór formularza,
+wybudzenie i ponowną autoryzację. Po przekroczeniu czasu zwraca 503
+z Retry-After 5. Spóźniona odpowiedź koordynatora nie uruchamia skryptu.
+Bramka nadal czeka na rozliczenie operacji i nie zwiększa limitu kolejki.
+
+Podczas ponownej inspekcji Docker odczyty stanu tego projektu czekają
+na wynik. Błąd inspekcji nadal wymaga uzgodnienia stanu. Po potwierdzonym
+wybudzeniu odmowa wydania dzierżawy przed rozpoczęciem pracy może zostać
+potwierdzona przez klienta. Brak potwierdzenia operacji Docker ani aktywna
+dzierżawa nie uprawniają do odzyskania miejsca przez upływ czasu.
+
+Test w zadaniu rust-docker-adoption uruchamia scripts/test-runtime-docker.sh
+na jednorazowym runnerze GitHub. Po próbie z Caddy koordynator sam usypia
+PHP. Test sprawdza identyfikator kontenera, stan OOM i niezmieniony wpis
+PostgreSQL po zatrzymaniu i po dwóch równoległych GET bez ponowienia.
+Łącznie most ma potwierdzić 13 wymian. Próby awarii pozostają oddzielne.
+Tylko w teście skracamy próg do 60 s. Dla próby pełnych 600 s ustaw
+ZAWERTUN_TEST_IDLE_SECONDS=600 w pierwszym kroku testu Docker i zapewnij
+co najmniej 30 minut na zadanie. Wynik pełnej próby wymaga osobnego pomiaru.
+Nie zmieniamy progu produkcyjnego ani właściciela zapisu. Wycofanie zmian
+nie wymaga migracji bazy danych.
+
 ## 24 grudnia 2026 — Szablon WordPress
 
 [Instalator](WORDPRESS.md) korzysta z istniejącego właściciela operacji
