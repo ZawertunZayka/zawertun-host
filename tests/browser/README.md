@@ -24,6 +24,8 @@ Zestaw sprawdza także, że skrypt pozostawiony pod dawnym adresem service worke
 
 Scenariusz Net2FTP odrzuca zewnętrzny adres iframe i sprawdza, że poprawna ścieżka pozostaje w origin aktualnego panelu z zachowaniem sandboxa. Zawartość tej ramki w tym zestawie jest fixture testowym.
 
+Scenariusz WordPress sprawdza widoczność szablonu wyłącznie w projektach PHP po włączeniu funkcji, próg wolnego miejsca i liczby plików, wymagany adres e-mail, walidację danych administratora oraz usunięcie danych logowania przy przełączeniu na podstawowy szablon. Nie instaluje samego WordPressa.
+
 Wyniki i zrzuty ekranów trafiają do ignorowanego katalogu `test-results/`. Przed publikacją potrzebne są oddzielne testy pełnego stosu i zatwierdzonego szkolnego dostawcy tożsamości.
 
 ## Próba przeglądarkowa z rzeczywistym stosem w VM

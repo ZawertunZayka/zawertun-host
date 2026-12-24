@@ -29,6 +29,11 @@ const messages:Record<string,string>={
  'SFTP_POLICY_DRIFT': 'Środowisko SFTP zmieniło się podczas operacji. Skontaktuj się z administratorem.',
  'SFTP_RUNTIME_UNCONFIRMED': 'Nie potwierdzono bezpiecznego uruchomienia SFTP. Skontaktuj się z administratorem.',
 
+ 'WORDPRESS_DISABLED': 'Instalacja WordPressa jest wyłączona. Wybierz podstawowy szablon PHP.',
+ 'WORDPRESS_RUNTIME': 'WordPress wymaga projektu PHP w kontenerze Docker.',
+ 'WORDPRESS_SPACE': 'Zwolnij miejsce na WordPressa. Potrzeba co najmniej 200 MiB i miejsca na 5000 plików.',
+ 'WORDPRESS_EMAIL': 'Podaj prawidłowy adres e-mail administratora WordPressa.',
+ 'WORDPRESS_INSTALL_FAILED': 'Nie udało się zainstalować WordPressa. Sprawdź listę projektów i skontaktuj się z administratorem.',
  'PROJECT_REQUEST_NOT_FOUND': 'Nie znaleziono wniosku.',
  'PROJECT_REQUEST_CONFLICT': 'Masz już aktywny wniosek tego typu.',
  'PROJECT_REQUEST_DAILY_LIMIT': 'Możesz złożyć najwyżej 5 wniosków dziennie.',
@@ -91,6 +96,7 @@ const messages:Record<string,string>={
 };
 
 export function humanError(error:any):string{
+ if(error?.code==='WORDPRESS_SPACE')return messages.WORDPRESS_SPACE;
  if(error?.status===507)return 'Brakuje miejsca na zapis danych. Sprawdź wykorzystanie dysku konta lub skontaktuj się z administratorem.';
  const code=String(error?.code||error?.message||'');
  if(code==='PROJECT_REQUEST_DAILY_LIMIT')return messages[code];
