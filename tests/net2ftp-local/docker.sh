@@ -181,7 +181,7 @@ fi
 echo 'PASS runtime broker ping'
 proxy_ip=$(docker inspect -f "{{(index .NetworkSettings.Networks \"control-$token\").IPAddress}}" "$proxy")
 [[ $proxy_ip =~ ^[0-9.]+$ ]]
-for phase in start recreate; do
+for phase in start recreate recover; do
  lifecycle "$phase"
  for id in "$first" "$second"; do
   for _ in {1..10}; do

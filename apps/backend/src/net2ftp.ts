@@ -1,3 +1,4 @@
+import {net2ftpState} from './net2ftpState.js';
 import {docker} from './dockerClient.js';
 import {unlink,rmdir} from 'node:fs/promises';
 import {createNet2FtpNetworks,createNet2FtpSecret} from './net2ftpCredentials.js';
@@ -8,15 +9,14 @@ const secretRoot='/run/zawertun-net2ftp-secrets';
 const hostRoot='/opt/zawertun-host/data';
 const names=(id:string)=>{
  if(!idPattern.test(id))throw new Error('Invalid project id');
- return {app:`zh-n2f-${id}`,sftp:`zh-n2f-sftp-${id}`,gateway:`zh-n2f-gateway-${id}`,keys:`zh-n2f-keys-${id}`,secret:`zh-n2f-secret-${id}`};
+ return {app:`zh-n2f-${id}`,sftp:`zh-n2f-sftp-${id}`,gateway:`zh-n2f-gateway-${id}`,keys:`zh-n2f-keys-${id}`};
 };
 const containerIfPresent=async(name:string)=>docker.getContainer(name).inspect().catch((e:any)=>{if(e.statusCode===404)return null;throw e;});
-const removeContainer=async(name:string,id:string,kind:string)=>{
- const c=docker.getContainer(name),info=await c.inspect().catch((e:any)=>{if(e.statusCode===404)return null;throw e;});
- if(!info)return;
- if(info.Config?.Labels?.['zawertun.project']!==id||info.Config?.Labels?.['zawertun.net2ftp']!==kind)throw new Error('Net2FTP resource ownership mismatch');
- await c.remove({force:true});
-};
+async function inspectCompanions(id:string){
+ const n=names(id);
+ const [app,gateway,sftp]=await Promise.all([n.app,n.gateway,n.sftp].map(containerIfPresent));
+ return net2ftpState(id,{app,gateway,sftp});
+}
 async function disconnectCaddyFromNetwork(networkName:string){
  const caddy=await docker.getContainer('zh-caddy').inspect().catch((e:any)=>{if(e.statusCode===404)return null;throw e;});
  if(caddy?.NetworkSettings?.Networks?.[networkName])await docker.getNetwork(networkName).disconnect({Container:'zh-caddy',Force:true});
@@ -25,13 +25,11 @@ async function disconnectCaddyFromNetwork(networkName:string){
 export async function ensureNet2Ftp(project:any,limits:{maxRunning:number}):Promise<{path:string}>{
  const id=String(project.id);const n=names(id);
  if(project.runtime!=='php'||project.execution_mode!=='docker'||project.status!=='running')throw Object.assign(new Error('Net2FTP requires a running PHP container project'),{statusCode:409});
- const existing=await containerIfPresent(n.app);
- if(existing?.State?.Running){
-  if(existing.Config?.Labels?.['zawertun.project']!==id||existing.Config?.Labels?.['zawertun.net2ftp']!=='app')throw new Error('Net2FTP resource ownership mismatch');
-  if(!await net2ftpInstance(id))throw Object.assign(new Error('NET2FTP_NOT_RUNNING'),{statusCode:409});
-  return {path:`/_net2ftp/${id}/`};
- }
- if(existing)await stopNet2Ftp(id);
+ const current=await inspectCompanions(id);
+ if(current.instance)return {path:`/_net2ftp/${id}/`};
+ // The owner requested a start under the runtime queue. Do not repair
+ // anything from a public login attempt or from a session check.
+ if(current.partial)await stopNet2Ftp(id);
  const active=await docker.listContainers({filters:JSON.stringify({label:['zawertun.net2ftp=app'],status:['running']})});
  if(active.length>=limits.maxRunning)throw Object.assign(new Error('Net2FTP capacity reached'),{statusCode:409});
  let secretCreated=false;
@@ -61,9 +59,8 @@ export async function ensureNet2Ftp(project:any,limits:{maxRunning:number}):Prom
   if(!appState.State.Running||!gatewayState.State.Running||!sftpState.State.Running)throw new Error('Net2FTP runtime failed to start');
   return {path:`/_net2ftp/${id}/`};
  }catch(error){
-  await Promise.allSettled([removeContainer(n.gateway,id,'gateway'),removeContainer(n.app,id,'app'),removeContainer(n.sftp,id,'sftp')]);
-  await stopNet2Ftp(id).catch(()=>{});
-  if(secretCreated)await removeSecret(id);
+  // Never tear down another start if exclusive secret creation failed.
+  if(secretCreated)await stopNet2Ftp(id).catch(()=>{});
   throw error;
  }
 }
@@ -75,12 +72,13 @@ async function removeSecret(id:string){
 
 export async function stopNet2Ftp(projectId:string):Promise<boolean>{
  const id=projectId,n=names(id);
- const [app,gateway]=await Promise.all([containerIfPresent(n.app),containerIfPresent(n.gateway)]);
- const proxyChanged=app?.State?.Running===true&&gateway?.State?.Running===true&&
-  app.Config?.Labels?.['zawertun.project']===id&&app.Config?.Labels?.['zawertun.net2ftp']==='app'&&
-  gateway.Config?.Labels?.['zawertun.project']===id&&gateway.Config?.Labels?.['zawertun.net2ftp']==='gateway';
+ const {parts}=await inspectCompanions(id);
+ const proxyChanged=!!(parts.app||parts.gateway);
  await disconnectCaddyFromNetwork(`zh-n2f-in-${id}`);
- await removeContainer(n.gateway,id,'gateway');await removeContainer(n.app,id,'app');await removeContainer(n.sftp,id,'sftp');
+ // Names can be reused. Only remove the IDs returned by the ownership check.
+ for(const info of [parts.gateway,parts.app,parts.sftp]){
+  if(info)await docker.getContainer(info.Id).remove({force:true});
+ }
  for(const networkName of [`zh-n2f-${id}`,`zh-n2f-in-${id}`]){
   const network=docker.getNetwork(networkName),info=await network.inspect().catch((e:any)=>{if(e.statusCode===404)return null;throw e;});
   if(info){if(info.Labels?.['zawertun.project']!==id)throw new Error('Net2FTP network ownership mismatch');await network.remove();}
@@ -97,10 +95,5 @@ export function net2FtpAvailable(project:any):boolean{return project?.runtime===
 
 /** Only a live, labelled trio for the requested project can receive a browser session. */
 export async function net2ftpInstance(id:string):Promise<string|null>{
- const n=names(id);
- const roles=['app','gateway','sftp'] as const;
- const states=await Promise.all(roles.map(role=>containerIfPresent(n[role])));
- if(!states.every((info,index)=>info?.State.Running&&info.Id&&info.State.StartedAt&&info.Config.Labels?.['zawertun.project']===id&&
-  info.Config.Labels?.['zawertun.net2ftp']===roles[index]))return null;
- return states.map(info=>info!.Id+':'+info!.State.StartedAt).join('/');
+ return (await inspectCompanions(id)).instance;
 }

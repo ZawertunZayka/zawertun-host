@@ -61,6 +61,18 @@ if(phase==='start'){
  assert.equal(await net2ftpInstance(other),peer);
  await start(id);await connect(id);
  assert.notEqual(await net2ftpInstance(id),restarted);
+}else if(phase==='recover'){
+ const before=await net2ftpInstance(id),peer=await net2ftpInstance(other);
+ assert.ok(before&&peer);
+ // Fail just the SFTP companion while the app and gateway remain up.
+ await docker.getContainer('zh-n2f-sftp-'+id).stop({t:2});
+ assert.equal(await net2ftpInstance(id),null);
+ assert.equal(await net2ftpInstance(other),peer);
+ await start(id);
+ await connect(id);
+ const after=await net2ftpInstance(id);
+ assert.ok(after&&after!==before);
+ assert.equal(await net2ftpInstance(other),peer);
 }else{
  assert.equal(phase,'remove');
  await remove(id);await remove(other);
