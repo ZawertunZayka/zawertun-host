@@ -57,3 +57,16 @@ test('unconfirmed Docker output and stderr always fail closed without leaking di
  for(const f of [fixture(ok,1),fixture(frame('ZSTI_WP_OK\n',2)),fixture(frame(job.adminPassword)),fixture(Buffer.alloc(513)),fixture(ok.subarray(0,10)),fixture(Buffer.alloc(0))])
   await assert.rejects(f.run(),{message:'WORDPRESS_INSTALL_FAILED',statusCode:503});
 });
+
+test('only one installation queues at once and failure releases its slot',async()=>{
+ const {wordpressAdmission}=await import('../src/wordpress.js');
+ const admit=wordpressAdmission();
+ let release!:()=>void;
+ const wait=new Promise<void>(resolve=>{release=resolve;});
+ const first=admit(true,async()=>{await wait;throw Error('interrupted');},()=>false);
+ assert.equal(await admit(true,async()=>assert.fail('second installer admitted'),()=>false),false);
+ assert.equal(await admit(false,async()=>true,()=>false),true);
+ release();
+ await assert.rejects(first,/interrupted/);
+ assert.equal(await admit(true,async()=>true,()=>false),true);
+});

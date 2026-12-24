@@ -29,6 +29,7 @@ const messages:Record<string,string>={
  'SFTP_POLICY_DRIFT': 'Środowisko SFTP zmieniło się podczas operacji. Skontaktuj się z administratorem.',
  'SFTP_RUNTIME_UNCONFIRMED': 'Nie potwierdzono bezpiecznego uruchomienia SFTP. Skontaktuj się z administratorem.',
 
+ 'WORDPRESS_BUSY': 'Trwa inna instalacja WordPressa. Spróbuj ponownie za 15 sekund.',
  'WORDPRESS_DISABLED': 'Instalacja WordPressa jest wyłączona. Wybierz podstawowy szablon PHP.',
  'WORDPRESS_RUNTIME': 'WordPress wymaga projektu PHP w kontenerze Docker.',
  'WORDPRESS_SPACE': 'Zwolnij miejsce na WordPressa. Potrzeba co najmniej 200 MiB i miejsca na 5000 plików.',

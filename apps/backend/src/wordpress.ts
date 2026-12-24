@@ -69,3 +69,16 @@ export async function installWordPress(container:Pick<Docker.Container,'exec'>,j
   throw fail(503,'WORDPRESS_INSTALL_FAILED');
  }
 }
+
+// At most one heavy installation may enter the single writer queue. A class
+// submitting simultaneously must not leave dozens of secret-bearing jobs there
+// after the browser has given up. Regular project operations retain their queue.
+export function wordpressAdmission(){
+ let occupied=false;
+ return async function admit<T,B>(requested:boolean,operation:()=>Promise<T>,busy:()=>B){
+  if(!requested)return operation();
+  if(occupied)return busy();
+  occupied=true;
+  try{return await operation();}finally{occupied=false;}
+ };
+}

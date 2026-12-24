@@ -6,6 +6,7 @@ const labels:Record<string,string>={
  'project.stop':'Zatrzymano projekt',
  'project.restart':'Uruchomiono ponownie projekt',
  'project.delete':'Usunięto projekt',
+ 'wordpress.install':'Zainstalowano WordPressa',
  'database.create':'Utworzono bazę danych',
  'packages.rebuild':'Zmieniono pakiety projektu',
  'sftp.key':'Zaktualizowano dostęp SFTP',

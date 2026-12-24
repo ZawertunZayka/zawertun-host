@@ -22,6 +22,12 @@ test('Net2FTP release gate rejects start and frame authorization while preservin
   await sql`insert into projects(id,user_id,name,slug,runtime,execution_mode,status) values
    (${project},${owner},'Net2FTP gate fixture',${'gate-'+project.slice(0,8)},'static','static','running')`;
   await routes(app);
+  const wp=await app.inject({method:'POST',url:'/api/projects',payload:{
+   name:'Blog',slug:'szkolny-blog',runtime:'php',wordpress:{login:'redaktor',password:randomUUID(),email:'admin@example.org'}
+  }});
+  assert.equal(wp.statusCode,409);
+  assert.equal(wp.json().message,'WORDPRESS_DISABLED');
+  assert.equal((await sql`select count(*)::int as count from projects where user_id=${owner}`)[0].count,1);
   for(const [method,suffix] of [['POST','/net2ftp'],['GET','/net2ftp/authorize']] as const){
    const own=await app.inject({method,url:'/api/projects/'+project+suffix});
    assert.equal(own.statusCode,503);

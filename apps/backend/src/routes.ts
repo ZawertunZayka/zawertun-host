@@ -1,5 +1,5 @@
 import {assertDatabaseSlot,createProjectDatabase} from './projectDatabase.js';
-import {checkWordPressRequest,checkWordPressSpace,installWordPress,wordpressInput} from './wordpress.js';
+import {checkWordPressRequest,checkWordPressSpace,installWordPress,wordpressAdmission,wordpressInput} from './wordpress.js';
 import {healthSnapshot} from './health.js';
 import {sftpPublicKey} from './sftpConfiguration.js';
 import {FastifyInstance} from 'fastify';
@@ -140,7 +140,8 @@ export async function routes(app:FastifyInstance,terminalRuntime?:TerminalRuntim
   });
   reply.clearCookie('__Host-zh',{path:'/',secure:true,httpOnly:true,sameSite:'strict'});return {ok:true};
  }));
- app.post('/api/projects',async(req:any,reply)=>exclusive(async()=>{
+ const admitTemplate=wordpressAdmission();
+ app.post('/api/projects',async(req:any,reply)=>admitTemplate(req.body?.wordpress!==undefined,()=>exclusive(async()=>{
   const input=z.object({name:z.string().min(1).max(60),slug,runtime:z.enum(['static','php']),execution_mode:z.unknown().optional(),capacity_request_id:z.uuid().optional(),wordpress:wordpressInput.optional()}).parse(req.body);
   const {execution_mode:modeInput,capacity_request_id,wordpress,...b}=input;const execution_mode=normalizeExecutionMode(b.runtime,modeInput);
   if(wordpress){
@@ -191,7 +192,7 @@ export async function routes(app:FastifyInstance,terminalRuntime?:TerminalRuntim
   if(wordpress)await audit(req.user.id,`wordpress.install:${p.id}`).catch(()=>req.log.error({projectId:p.id},'WordPress audit pending'));
   await audit(req.user.id,`project.create:${p.id}`).catch(()=>req.log.error({projectId:p.id},'Project creation audit could not be recorded'));
   reply.code(201);return p;
- }));
+ }),()=>reply.header('Retry-After','15').code(503).send({error:'WORDPRESS_BUSY'})));
  app.get('/api/projects/:id',async(req:any)=>{const p=await owned(req);return {...p,...req.projectAccess,net2ftp_enabled:net2FtpEnabled,status:await projectStatus(p,async()=>(await inspect(p.id))?.State.Status??null),hostname:`${p.slug}.${config.BASE_DOMAIN}`,disk:config.STORAGE_MODE==='account'&&p.user_id!==req.user.id&&req.user.role!=='admin'?null:await storage({op:'usage',id:p.id}).catch(()=>null)};});
  for(const action of ['start','stop','restart'] as const)app.post(`/api/projects/:id/${action}`,async(req:any)=>exclusive(async()=>{
   const p=await owned(req,'project_control');
