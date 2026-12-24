@@ -1,5 +1,17 @@
 # Zawertun Engine — architektura i granice odbioru
 
+## Szablon WordPress
+
+Obraz PHP może zawierać jedną zweryfikowaną polską dystrybucję.
+Instalator kopiuje pliki wyłącznie do pustego katalogu nowego projektu.
+Jedno żądanie instalacji naraz może wejść do kolejki zapisu. Pozostałe
+dostają HTTP 503 z Retry-After. Tworzenie bazy w panelu i przez szablon
+korzysta z tej samej blokady właściciela w PostgreSQL. Rejestracja bazy
+kończy się przed kopiowaniem plików. Broker uruchamia instalator po
+niezmiennym ID kontenera. Dopiero znacznik sukcesu i kod wyjścia 0
+pozwalają na końcowe sprawdzenie właściciela i publikację domeny.
+[Obsługa awarii i ograniczenia](docs/WORDPRESS.md).
+
 ## Kolejka PHP i stan aktywności
 
 Planista wlicza oczekiwanie na blokadę do czasu przydzielonego klientowi.

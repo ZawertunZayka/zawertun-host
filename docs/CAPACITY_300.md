@@ -4,8 +4,8 @@
 
 Wariant do pilotażu to jeden WordPress jako jeden z dwóch projektów ucznia.
 Korzysta ze wspólnej puli 512 MiB właściciela, jednego miejsca PHP i osobnej
-bazy MariaDB z ograniczonym użytkownikiem. Nie ma jeszcze automatycznej
-instalacji w panelu. Limit 100 PHP obejmuje też pozostałe aplikacje PHP.
+bazy MariaDB z ograniczonym użytkownikiem. Panel udostępnia [opcjonalną instalację](WORDPRESS.md)
+z lokalnego obrazu. Limit 100 PHP obejmuje też pozostałe aplikacje PHP.
 Przy 300 już rozmieszczonych stronach dodatkowe 300 instalacji wymagałoby
 600 miejsc łącznie, w tym 400 PHP dla profilu 200 statycznych i 100 PHP.
 
@@ -29,10 +29,16 @@ podczas instalacji i 40 MiB przy każdej stronie. Każda odpowiedź zawierała
 tytuł witryny. Nowa baza miała 12 tabel. To pomiar alokacji PHP, nie RSS
 kontenera. Nie sprawdza działania HTTP, TLS, PHP-FPM, edytora ani obciążenia HDD.
 
-Przed włączeniem potrzebny jest test na obrazie hostingu (PHP 8.3, MariaDB
-11.4), weryfikacja rozszerzeń i aktualizacji przy odciętej sieci, obsługa
-HTTPS za proxy, zakaz wykonywania PHP w katalogu przesyłanych mediów oraz
-test równoległego logowania i zapisu wpisów. [Wymagania WordPress](https://wordpress.org/about/requirements/).
+[Test obrazu na jednorazowym runnerze GitHub](https://github.com/ZawertunZayka/zawertun-host/actions/runs/51601047166/job/159489610061)
+dla 0c818cd potwierdził instalację z lokalnej kopii przez RuntimeBroker,
+odpowiedź HTTP PHP-FPM 8.3 i nginx, ochronę konfiguracji, odmowę ponownej
+instalacji i logowanie po restarcie z MariaDB 11.4. Obowiązywał limit
+128 MiB i 0,25 CPU dla jednego projektu. Nie mierzono przepustowości
+szkolnego HDD ani wydajności całej klasy.
+
+[Drugi test na 9a64fa1](https://github.com/ZawertunZayka/zawertun-host/actions/runs/51601462978/job/159491011422)
+sprawdził dodatkowo ciasteczko Secure i HttpOnly, zapis szkicu przez API
+WordPress podczas odczytu strony głównej i odmowę odczytu szkicu bez sesji.
 
 ## Restart usług w KVM
 

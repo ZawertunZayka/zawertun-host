@@ -1,3 +1,19 @@
+## 2026-12-24 — Optional offline WordPress template
+
+Disabled by default. [Setup and rollback](docs/WORDPRESS.md). A SHA-256
+verified Polish ZIP is staged outside Git before the image build. Creation
+uses the existing PHP slot, shared disk, MariaDB quota and runtime broker.
+Local checks passed for TypeScript, 267 backend tests, 41 runtime tests,
+four cache tests, frontend build and Chromium.
+
+The [Docker test at 9a64fa1](https://github.com/ZawertunZayka/zawertun-host/actions/runs/51601462978/job/159491011422)
+passed on a disposable runner. It installed through the broker, refused a
+second install, restarted PHP, logged in and saved a draft during a public
+read. Anonymous draft access was denied. The [PostgreSQL race](https://github.com/ZawertunZayka/zawertun-host/actions/runs/51601462978/job/159491011802)
+and [disabled API](https://github.com/ZawertunZayka/zawertun-host/actions/runs/51601462978/job/159491012094)
+also passed. These are separate tests. The browser uses a fixture API.
+No deployment or target HDD capacity claim.
+
 ## 2026-12-24 — Offline development
 
 - Updated mysql2 to 3.27.0 for GHSA-f763-mv98-7rv9. Local backend typecheck,

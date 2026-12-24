@@ -1,3 +1,9 @@
+## 24 grudnia 2026 — WordPress
+
+- [x] Instalacja z lokalnego obrazu, weryfikacja ZIP, limit bazy wspólny z panelem i próba zapisu szkicu po restarcie.
+- [ ] Pełna próba przez panel szkolny, Caddy i TLS na dwóch kontach, z aktualizacją kopii ucznia i odtworzeniem poprzedniej wersji.
+- [ ] Pomiar równoległej pracy klasy na reprezentatywnym dysku przed zwiększeniem dostępności.
+
 ## 19 grudnia 2026 — Usługi po restarcie
 
 - [x] Trwałość danych PostgreSQL i MariaDB oraz wykonanie PHP-FPM na VM po odtworzeniu pul.

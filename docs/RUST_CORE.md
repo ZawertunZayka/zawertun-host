@@ -1,3 +1,11 @@
+## 24 grudnia 2026 — Szablon WordPress
+
+[Instalator](WORDPRESS.md) korzysta z istniejącego właściciela operacji
+Docker. Zmiana dotyczy ścieżki Node RuntimeBroker. Nie uruchamia drugiego
+procesu zapisującego ani nie przełącza projektów na eksperymentalny runtime
+Rust. Przed przejęciem zapisu przez Rust trzeba sprawdzić obsługę tej
+operacji i zachowanie w razie utraty potwierdzenia.
+
 ## 19 grudnia 2026 — Odtworzenie usług w VM
 
 [Próba 300 pul z PostgreSQL, MariaDB i PHP-FPM](test-results/reboot-services-2026-12-19.md)

@@ -14,11 +14,17 @@ Alternatywną rejestrację szkolnym e-mailem operator udostępnia po uzgodnieniu
 
 Wybierz typ PHP albo stronę statyczną, nazwę oraz wolny poddomenowy identyfikator. Nowe PHP korzysta z osobnego kontenera. Nowe strony statyczne udostępniają pliki bez kontenera i terminala. Istniejące projekty w dawnym trybie zachowują swoje narzędzia. Dostępne narzędzia zależą od wybranego trybu.
 
-Podgląd limitu dysku uwzględnia pozostały przydział konta, liczbę wolnych slotów i limit jednego projektu. Domyślnie nowe konto otrzymuje jeden projekt i wspólną kwotę 500 MiB, z limitem jednego projektu 500 MiB. Operator może zachować wyższe indywidualne uprawnienia istniejących kont. Logiczne limity platformy to 200 stron statycznych i 100 PHP, razem 300; utworzenie zależy również od rzeczywistego wolnego dysku. Platforma ma dodatkowy wspólny budżet miejsca i uruchomień. Serwer sprawdza te limity ponownie przy każdej operacji. Pełny budżet może chwilowo uniemożliwić utworzenie lub uruchomienie kolejnego projektu.
+W profilu szkolnym możesz mieć do dwóch stron i łącznie 512 MiB na ich pliki. Miejsce zajmują zapisane dane obu stron. W starszym trybie dysk jest przydzielany osobno na projekt. Panel pokazuje aktywne limity. Utworzenie projektu zależy też od liczby wolnych miejsc na platformie i stanu serwera.
 
 Plik startowy strony umieść jako `index.html` albo `index.php`. Menedżer plików pozwala tworzyć katalogi, edytować kod i przesyłać pliki. Pojedynczy przesyłany lub pobierany plik ma limit 20 MiB, a edytor kodu obsługuje pliki UTF-8 do 2 MiB. Rozpakowanie ZIP ma dodatkowo limit 1000 wpisów i 100 MiB łącznie po rozpakowaniu. Archiwum nie może zawierać ścieżek wychodzących poza projekt ani specjalnych plików. Przy dużej trwającej operacji poczekaj na jej zakończenie przed kolejną próbą przesyłania.
 
 Zatrzymanie projektu powoduje niedostępność strony do ponownego uruchomienia. Przed usunięciem pobierz potrzebne pliki i eksport baz. Potwierdzenie usunięcia obejmuje projekt i jego bazy. Ewentualne archiwum techniczne operatora nie zastępuje własnej kopii.
+
+## WordPress
+
+Jeśli administrator udostępnił szablon, wybierz **PHP 8.3** oraz **WordPress po polsku**. Podaj tytuł strony w polu nazwy projektu, osobny login, adres e-mail i nowe hasło do WordPressa. Nie używaj hasła szkolnego. Po utworzeniu strony dodaj do jej adresu `/wp-admin/` i zaloguj się danymi WordPressa. Hosting nie zapewnia wysyłki linku do zmiany hasła.
+
+WordPress wykorzystuje jedno miejsce PHP, jedną bazę i część dysku konta. Instalacja wymaga 200 MiB wolnego miejsca i miejsca na 5000 plików. Nie zastępuje istniejącej strony. Jeśli instalacja została przerwana, sprawdź listę projektów i skontaktuj się z pomocą przed kolejną próbą.
 
 ## Bazy i współpraca
 

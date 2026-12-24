@@ -17,6 +17,7 @@ Interfejs i zasady ponownego użycia komponentów: [DESIGN.md](DESIGN.md).
 - [Aktualizacja istniejącej instalacji](docs/UPDATES.md)
 - [Kopie i odtwarzanie](docs/BACKUPS.md)
 - [Cloudflare Tunnel](docs/CLOUDFLARE_TUNNEL.md)
+- [WordPress po polsku — przygotowanie pakietu offline](docs/WORDPRESS.md)
 - [Instrukcja ucznia](docs/USER_GUIDE.md)
 - [Administracja](docs/ADMINISTRATION.md)
 - [Audyt](AUDIT.md), [bezpieczeństwo](SECURITY.md) i [historia zmian](CHANGELOG.md)

@@ -1,3 +1,17 @@
+## WordPress template
+
+Keep `WORDPRESS_ENABLED=false` outside the pilot until the update and
+rollback procedure for existing sites has been exercised. The ZIP is pinned
+by SHA-256. A changed upstream file requires a separately reviewed pin.
+Only the approved base PHP image with the template label can run the
+fixed installer through the broker. Its input uses non-TTY stdin.
+The student chooses a separate password and an email stored in WordPress.
+The project owns its DB credential in wp-config.php. File editors and shell
+users must be trusted with that credential. The nginx policy blocks HTTP
+access to the config and PHP execution under wp-content/uploads.
+A tenant can change application code. Container, network and filesystem
+isolation remain mandatory. See [operator notes](docs/WORDPRESS.md).
+
 ## Net2FTP standalone test boundary
 
 The separate project password does not create a hosting account or a panel

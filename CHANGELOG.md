@@ -1,5 +1,9 @@
 ## 2026-12-24
 
+- Add an optional offline Polish WordPress template for new PHP sites.
+- Share database quota admission between manual and template provisioning.
+- Verify restart, administrator login and draft privacy in isolated Docker.
+
 - Update mysql2 to 3.27.0 for GHSA-f763-mv98-7rv9.
 - Recover incomplete Net2FTP stacks on explicit start, recheck all three
   container identities and reject ambiguous state before cleanup.
