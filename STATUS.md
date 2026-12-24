@@ -11,6 +11,17 @@ parallel GETs through the same gateway. [Reproduction and scope](docs/RUST_CORE.
 The Node broker remains the production writer. No production deployment
 or 300-site capacity result is implied.
 
+- Local checks passed for TypeScript, 270 backend tests, Rust formatting,
+  Clippy, 339 workspace tests, the separate Unix adapter and ledger microbenchmark.
+- [Transport comparison](docs/test-results/gateway-2026-12-24.md) includes
+  overload failures. No measured speedup at pool size 64.
+- [First Docker run](https://github.com/ZawertunZayka/zawertun-host/actions/runs/51608173712/job/159513466606)
+  confirmed sleep at 60 s, parallel wake, 13 HTTP exchanges and active shell
+  protection. A subsequent stopped recovery audit refused an unstable
+  inventory immediately after the fixture stopped PHP. The lab now checks
+  the stopped PID, OOM flag, list view and two identical empty bridge snapshots
+  before the audit. No automatic retries of failed audits.
+
 ## 2026-12-24 — Optional offline WordPress template
 
 Disabled by default. [Setup and rollback](docs/WORDPRESS.md). A SHA-256
