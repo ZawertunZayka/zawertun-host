@@ -1,3 +1,19 @@
+## 2026-12-24 — Offline development
+
+- Updated mysql2 to 3.27.0 for GHSA-f763-mv98-7rv9. Local backend typecheck,
+  261 tests and npm production audit passed.
+- Chromium and Firefox passed the standalone loopback test. The PostgreSQL
+  fixture now checks racing logins, separate projects and password rotation
+  between verification and grant issuance. It passed on local PostgreSQL 16.
+- [Docker CI](https://github.com/ZawertunZayka/zawertun-host/actions/runs/51595592346/job/159471377443)
+  used the actual Node RuntimeBroker for two standalone stacks. Creation,
+  restart, recreation and repeated cleanup passed. The first HTTP request
+  after recreation received 502 before a bounded retry succeeded.
+  An additional test now stops just the SFTP companion and requests recovery.
+  Production remains disabled. No server changes during this offline work.
+- [WordPress 7.2 footprint](docs/CAPACITY_300.md) measured on a workstation.
+  No capacity claim or change to project limits.
+
 ## 2026-12-20 — Net2FTP standalone login in the disposable stack
 
 Chromium and Firefox passed the [loopback test](docs/NET2FTP.md) with the

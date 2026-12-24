@@ -51,10 +51,14 @@ Test sprawdza listy plików, ścieżki obcego projektu, przesyłanie danych
 binarnych i brak opublikowanych portów. Następnie uruchamia scenariusz
 Chromium przez Caddy z lokalnym TLS i Fastify dla pierwszego projektu.
 Dane i hasła są generowane wyłącznie na czas testu. Skrypt nie łączy się
-z serwerem szkoły. Tworzenie kontenerów i ich inspekcja przez właściwy
-broker pozostają poza zakresem tego scenariusza.
+z serwerem szkoły. W ostatniej części osobny test
+uruchamia obraz backendu z dostępem tylko do gniazda RuntimeBroker.
+Sprawdza izolację dwóch projektów, ponowne uruchomienie, odtworzenie
+po zatrzymaniu SFTP oraz dwukrotne sprzątanie. Samo logowanie nie naprawia
+kontenerów. Właściciel ponownie uruchamia klienta z panelu. Niepełne
+informacje o właścicielu lub roli blokują odtworzenie.
 
-Przed wdrożeniem sprawdź na osobnej VM cały cykl życia z brokerem Docker,
+Przed wdrożeniem sprawdź na osobnej VM pełną ścieżkę od panelu przez broker Docker,
 równoległe sesje użytkowników, awarie i limity zasobów. Sprawdź również
 Safari. Stary test `tests/browser/sandbox-cookie.mjs` nadal dokumentuje
 ograniczenie standardowych formularzy w iframe. Testy nie zatwierdzają produkcji.

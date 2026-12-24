@@ -1,5 +1,39 @@
 # Odbiór szkolnej pojemności 200 statycznych + 100 PHP
 
+## WordPress jako projekt PHP — pomiar lokalny 24 grudnia 2026
+
+Wariant do pilotażu to jeden WordPress jako jeden z dwóch projektów ucznia.
+Korzysta ze wspólnej puli 512 MiB właściciela, jednego miejsca PHP i osobnej
+bazy MariaDB z ograniczonym użytkownikiem. Nie ma jeszcze automatycznej
+instalacji w panelu. Limit 100 PHP obejmuje też pozostałe aplikacje PHP.
+Przy 300 już rozmieszczonych stronach dodatkowe 300 instalacji wymagałoby
+600 miejsc łącznie, w tym 400 PHP dla profilu 200 statycznych i 100 PHP.
+
+Wersja 7.2 z [polskiego archiwum](https://pl.wordpress.org/download/) miała
+4230 plików. SHA-256 badanego ZIP wynosił
+`4443820b6a1d39c84b2c55bbaabfa91377ad8472a5c6e139956646156841a81f`.
+Porównano dwa nowe obrazy plikowe 512 MiB w tmpfs, bez montowania.
+Użyto mke2fs 1.47.4, opcji `-m 0 -E nodiscard -d` oraz odpowiednio pustego
+katalogu i katalogu z rozpakowaną dystrybucją. Odczyt `dumpe2fs -h`
+przy bloku 4096 bajtów dał 124687 i 86707 wolnych bloków oraz 32756
+i 27946 wolnych inode. Różnica to 148,36 MiB oraz 4810 inode.
+Pozostało 338,70 MiB przed dodaniem mediów, rozszerzeń, plików drugiej
+strony i plików roboczych aktualizacji. 300 takich kopii zużyłoby około
+43,46 GiB wewnątrz pul kont, bez baz danych.
+
+W osobnej przestrzeni nazw bez sieci, PHP CLI 8.2.12 i MariaDB 10.4.32
+przez lokalny socket, wykonano wp_install oraz pięć wywołań index.php
+w osobnych procesach. Przy memory_limit 64M, wyłączonym cron, aktualizacjach
+i ruchu zewnętrznym szczyt memory_get_peak_usage(true) wyniósł 42,5 MiB
+podczas instalacji i 40 MiB przy każdej stronie. Każda odpowiedź zawierała
+tytuł witryny. Nowa baza miała 12 tabel. To pomiar alokacji PHP, nie RSS
+kontenera. Nie sprawdza działania HTTP, TLS, PHP-FPM, edytora ani obciążenia HDD.
+
+Przed włączeniem potrzebny jest test na obrazie hostingu (PHP 8.3, MariaDB
+11.4), weryfikacja rozszerzeń i aktualizacji przy odciętej sieci, obsługa
+HTTPS za proxy, zakaz wykonywania PHP w katalogu przesyłanych mediów oraz
+test równoległego logowania i zapisu wpisów. [Wymagania WordPress](https://wordpress.org/about/requirements/).
+
 ## Restart usług w KVM
 
 [Odtworzenie dwóch baz i jednego PHP-FPM](test-results/reboot-services-2026-12-19.md)

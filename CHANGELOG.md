@@ -1,3 +1,10 @@
+## 2026-12-24
+
+- Update mysql2 to 3.27.0 for GHSA-f763-mv98-7rv9.
+- Recover incomplete Net2FTP stacks on explicit start, recheck all three
+  container identities and reject ambiguous state before cleanup.
+- Test broker isolation and session races on disposable data.
+
 ## 2026-12-20
 
 - Added disposable-only standalone Net2FTP sign-in and per-project password rotation in SFTP settings.
