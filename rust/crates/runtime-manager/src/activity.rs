@@ -154,7 +154,7 @@ impl ActivityBook {
         {
             entry.phase = match result {
                 Ok(lease) => Phase::Active(lease),
-                // No Docker operation was admitted and no lease exists. Retain the
+                // No unresolved wake, no lease, no dispatched work. Retain the
                 // negative acknowledgement beyond the client polling deadline (65s),
                 // then allow the next reservation to reclaim an abandoned slot.
                 Err(true) => Phase::Rejected(Instant::now() + Duration::from_secs(90)),

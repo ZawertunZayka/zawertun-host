@@ -311,7 +311,21 @@ async fn start_activity<O: ContainerOperations, G: StartGuard, S: DesiredStore>(
                                 break commands
                                     .acquire(owner, project, kind.lease())
                                     .await
-                                    .map_err(|_| false)
+                                    // Wake has settled. A local refusal before
+                                    // issuing a lease cannot have dispatched work.
+                                    // Keep uncertain state fenced for recovery.
+                                    .map_err(|error| {
+                                        matches!(
+                                            error,
+                                            CommandError::NotFound
+                                                | CommandError::Local(
+                                                    ControlError::Busy
+                                                        | ControlError::Disabled
+                                                        | ControlError::CommandFenced
+                                                        | ControlError::NotFound
+                                                )
+                                        )
+                                    });
                             }
                             // These results guarantee this attempt made no Docker
                             // mutation. Never retry ambiguous outcomes.
@@ -660,10 +674,21 @@ mod tests {
     #[derive(Clone)]
     struct ActivityOperations {
         running: Arc<std::sync::atomic::AtomicBool>,
+        refuse_next_lease: Arc<std::sync::atomic::AtomicBool>,
         starts: Arc<AtomicUsize>,
         stops: Arc<AtomicUsize>,
         gate: Arc<Semaphore>,
         entered: Arc<tokio::sync::Notify>,
+    }
+    impl StartGuard for ActivityOperations {
+        async fn authorize_start(&self, _: Uuid, _: Uuid) -> Result<(), ControlError> {
+            if self.running.load(Ordering::SeqCst)
+                && self.refuse_next_lease.swap(false, Ordering::SeqCst)
+            {
+                return Err(ControlError::Busy);
+            }
+            Ok(())
+        }
     }
     impl ContainerOperations for ActivityOperations {
         async fn inspect(&self, _: Uuid, _: Uuid) -> Result<ProjectState, ControlError> {
@@ -690,7 +715,7 @@ mod tests {
     async fn activity_fixture() -> (
         tempfile::TempDir,
         ActivityOperations,
-        DurableCommands<ActivityOperations, Store, Store>,
+        DurableCommands<ActivityOperations, ActivityOperations, Store>,
     ) {
         activity_fixture_with_scheduler(Scheduler::new(1, 8, Duration::from_secs(2)).unwrap()).await
     }
@@ -700,7 +725,7 @@ mod tests {
     ) -> (
         tempfile::TempDir,
         ActivityOperations,
-        DurableCommands<ActivityOperations, Store, Store>,
+        DurableCommands<ActivityOperations, ActivityOperations, Store>,
     ) {
         let directory = tempfile::tempdir().unwrap();
         std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -719,6 +744,7 @@ mod tests {
         );
         let operations = ActivityOperations {
             running: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            refuse_next_lease: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             starts: Arc::new(AtomicUsize::new(0)),
             stops: Arc::new(AtomicUsize::new(0)),
             gate: Arc::new(Semaphore::new(0)),
@@ -728,7 +754,7 @@ mod tests {
             operations.clone(),
             scheduler,
             WriterLock::acquire(&File::open(directory.path()).unwrap()).unwrap(),
-            store.clone(),
+            operations.clone(),
         );
         controller
             .register(id(2), id(1), LocalDesired::Enabled)
@@ -781,6 +807,22 @@ mod tests {
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
         panic!("start never settled")
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn refused_lease_after_confirmed_wake_can_be_acknowledged() {
+        let (_directory, operations, commands) = activity_fixture().await;
+        let book = commands.activity_book();
+        let app = router(commands, 42);
+        operations.gate.add_permits(1);
+        operations.refuse_next_lease.store(true, Ordering::SeqCst);
+        let token = start_http(&app).await;
+        assert_eq!(settled(&book, token).await, "rejected");
+        assert!(book.complete(id(2), id(1), token).await.is_ok());
+        let next = start_http(&app).await;
+        assert_eq!(settled(&book, next).await, "active");
+        assert!(book.complete(id(2), id(1), next).await.is_ok());
+        assert_eq!(operations.starts.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test(start_paused = true)]
