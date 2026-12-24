@@ -259,3 +259,66 @@ test('multipart response waits for the private descriptor to close',async t=>{
  });
  assert.equal(closed,true);
 });
+
+test('timeout during final authorization sends no form bytes to PHP',{timeout:5000},async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ let release!:()=>void,started!:()=>void,done!:()=>void;
+ const wait=new Promise<void>(r=>{release=r;});
+ const ready=new Promise<void>(r=>{started=r;});
+ const released=new Promise<void>(r=>{done=r;});
+ let lookups=0,finished=0;
+ let upstream!:import('node:net').Socket;
+ const php=await listen(t,()=>assert.fail('expired POST reached PHP'));
+ const port=await listen(t,managedGateway(managedHttpReader({
+  resolve:async host=>{
+   if(++lookups===4){started();await wait;}
+   return {host,owner:'o',project:'p',epoch:'e',revision:'1',container:'a'.repeat(64),
+    runtime:'php',mode:'docker',status:'running',eligible:true};
+  },
+  acquire:async()=>({async confirmFinished(){finished++;done();}}),
+  connect:async()=>{
+   upstream=createConnection(php,'127.0.0.1');
+   await once(upstream,'connect');
+   return upstream;
+  },
+ }),true));
+ const submission=request({host:'127.0.0.1',port,method:'POST',agent:false,headers:{
+  Host:'a.example.test',Origin:'https://a.example.test','Content-Type':'application/x-www-form-urlencoded','Content-Length':3,
+ }});
+ const response=once(submission,'response');
+ submission.end('a=1');
+ try{
+  await ready;
+  t.mock.timers.tick(12000);
+  const [res]=await response;
+  res.resume();
+  assert.equal(res.statusCode,503);
+  assert.equal(res.headers['retry-after'],'5');
+  assert.equal(finished,0);
+ }finally{release();}
+ await released;
+ assert.equal(upstream.destroyed,true);
+ assert.deepEqual([lookups,upstream.bytesWritten,finished],[4,0,1]);
+});
+
+test('the startup timer cannot replace a dispatched PHP response with a retry',{timeout:5000},async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ let dispatched=0,finished=0;
+ const php=await listen(t,(_req,res)=>{
+  dispatched++;
+  t.mock.timers.tick(13000);
+  assert.equal(finished,0);
+  res.end('gotowe');
+ });
+ const port=await listen(t,managedGateway(managedHttpReader({
+  resolve:async host=>({host,owner:'o',project:'p',epoch:'e',revision:'1',container:'a'.repeat(64),
+   runtime:'php',mode:'docker',status:'running',eligible:true}),
+  acquire:async()=>({async confirmFinished(){finished++;}}),
+  connect:async()=>{const s=createConnection(php,'127.0.0.1');await once(s,'connect');return s;},
+ })));
+ const result=await call(port);
+ assert.equal(result.status,200);
+ assert.equal(result.headers['retry-after'],undefined);
+ assert.equal(result.body,'gotowe');
+ assert.deepEqual([dispatched,finished],[1,1]);
+});

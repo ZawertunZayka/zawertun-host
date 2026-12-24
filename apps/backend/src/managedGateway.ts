@@ -1,6 +1,7 @@
 import {collectForm,validateForm,multipartType,spoolForm,UploadBusy,type Upload} from './managedForm.js';
 import {browserSession} from './managedSession.js';
 import {once} from 'node:events';
+import {performance} from 'node:perf_hooks';
 import type {RequestListener} from 'node:http';
 import {managedHttpReader,PhpBusy} from './managedHttp.js';
 
@@ -90,6 +91,23 @@ export function managedGateway(read:ReturnType<typeof managedHttpReader>,allowFo
     return error(refusal,'Nie można przyjąć formularza. Sprawdź adres i rozmiar danych.');
    }
   }
+  // Caddy waits 50s for headers. Budget 12s for admission, upload, wake
+  // and authorization, 30s for PHP and 5s for lease completion. Never race
+  // the reader promise: shutdown and queue limits must cover late results.
+  const startupMs=12000;
+  const deadline=performance.now()+startupMs;
+  const expire=()=>{
+   if(client.signal.aborted)return;
+   if(!req.complete)res.shouldKeepAlive=false;
+   error(503,'Uruchomienie projektu trwa zbyt długo. Spróbuj ponownie za chwilę.');
+   client.abort();
+  };
+  const timer=setTimeout(expire,startupMs);
+  const beforeDispatch=()=>{
+   clearTimeout(timer);
+   // A busy event loop can run the final lookup continuation before timers.
+   if(performance.now()>=deadline)expire();
+  };
   let upload:Upload|undefined;
   let reserved=false;
   let leave:(()=>void)|undefined;
@@ -104,7 +122,7 @@ export function managedGateway(read:ReturnType<typeof managedHttpReader>,allowFo
     upload=await spoolForm(req,client.signal,uploadDir!);
     return upload;
    }:undefined;
-   const reading=read({form,session:browserSession(req.headers.cookie),host:req.headers.host??'',method:req.method??'',path:req.url??'',signal:client.signal},
+   const reading=read({beforeDispatch,form,session:browserSession(req.headers.cookie),host:req.headers.host??'',method:req.method??'',path:req.url??'',signal:client.signal},
     async(_,chunk)=>{
      if(!res.write(chunk))await once(res,'drain',{signal:client.signal});
     },
@@ -136,6 +154,7 @@ export function managedGateway(read:ReturnType<typeof managedHttpReader>,allowFo
    if(e instanceof Error&&e.message==='RUNTIME_ACTIVITY_UNAVAILABLE')return error(503,'Środowisko PHP jest chwilowo niedostępne.');
    error(502,'Nie udało się pobrać odpowiedzi projektu.');
   }finally{
+   clearTimeout(timer);
    leave?.();
   }
  };

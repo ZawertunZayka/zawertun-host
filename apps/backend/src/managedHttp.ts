@@ -10,7 +10,7 @@ type Binding={
  project:string; owner:string; epoch:string; revision:string; container:string; host:string;
  runtime:string; mode:string; status:string; eligible:boolean;
 };
-type Read={form?:()=>Promise<Buffer|Upload>;session?:string;host:string;method:string;path:string;signal:AbortSignal};
+type Read={beforeDispatch?:()=>void;form?:()=>Promise<Buffer|Upload>;session?:string;host:string;method:string;path:string;signal:AbortSignal};
 type Sink=(response:IncomingMessage,chunk:Buffer)=>Promise<void>;
 type Client=ReturnType<typeof runtimeActivityClient>;
 type HttpLease={confirmFinished():Promise<void>;attachHttp?:(container:string,signal:AbortSignal)=>Promise<Socket>};
@@ -50,7 +50,7 @@ export function managedHttpReader({acquire,resolve,connect}:Dependencies){
  const sessions=managedSessions();
  const owners=new Map<string,number>();
  let pending=0;
- return async function read({form:collect,session,host,path,method,signal}:Read,sink:Sink,onHeaders?:(response:IncomingMessage,cookie?:string)=>void){
+ return async function read({beforeDispatch,form:collect,session,host,path,method,signal}:Read,sink:Sink,onHeaders?:(response:IncomingMessage,cookie?:string)=>void){
   if(pending>=32)throw new PhpBusy();
   if(method==='POST'){
    if(typeof collect!=='function')unavailable();
@@ -106,6 +106,10 @@ export function managedHttpReader({acquire,resolve,connect}:Dependencies){
     const deadline=AbortSignal.timeout(30000);
     const delivery=AbortSignal.any([signal,deadline]);
     const cookie=sessions.upstream(binding,session);
+    // Hand off the startup deadline synchronously, before request() can
+    // schedule any HTTP bytes. A late successful wake still owns a lease.
+    beforeDispatch?.();
+    signal.throwIfAborted();
     const response=await new Promise<IncomingMessage>((accept,reject)=>{
      const req=request({method,path,host,headers:{Host:host,Connection:'close',...(cookie?{Cookie:cookie}:{}),
        ...(form?{'Content-Type':Buffer.isBuffer(form)?formType:form.type,'Content-Length':form.length,Origin:'https://'+host}:{})},
