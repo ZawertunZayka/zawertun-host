@@ -25,7 +25,13 @@ test('standalone net2ftp grants access to one running PHP project only',async()=
   registerErrorHandler(app);
   await auth(app);
   let container='instance-a';
-  registerNet2ftpLogin(app,{connection:sql,origins:[origin],start:async()=>{},running:async()=>container});
+  let duringInspection:(()=>Promise<void>)|undefined;
+  registerNet2ftpLogin(app,{connection:sql,origins:[origin],start:async()=>{},running:async()=>{
+   const action=duringInspection;
+   duringInspection=undefined;
+   await action?.();
+   return container;
+  }});
   const panel=randomUUID(),foreign=randomUUID();
   await sql`insert into users(id,username,email,password_hash,terms_version) values
    (${owner},${login},${owner+'@example.invalid'},'fixture',${CURRENT_TERMS_VERSION}),
@@ -77,6 +83,17 @@ test('standalone net2ftp grants access to one running PHP project only',async()=
   assert.equal((await configure(second)).statusCode,200);
   assert.equal((await enter()).statusCode,401);
   const scoped=login+'/'+slug;
+  // One project has exactly one winning session, even when requests
+  // race. Another project's session must remain valid throughout.
+  const [a,b,independent]=await Promise.all([enter(scoped),enter(scoped),enter(scoped+'-two')]);
+  const issuedCookie=(reply:typeof a)=>{
+   assert.equal(reply.statusCode,200);
+   return issued.name+'='+reply.cookies[0].value;
+  };
+  const collisions=await Promise.all([session(issuedCookie(a)),session(issuedCookie(b))]);
+  assert.deepEqual(collisions.map(r=>r.statusCode).sort(),[200,401]);
+  const otherCookie=issuedCookie(independent);
+  assert.equal((await session(otherCookie)).json().slug,slug+'-two');
   const next=await enter(scoped);
   assert.equal(next.statusCode,200);
   assert.equal((await session()).statusCode,401);
@@ -87,6 +104,9 @@ test('standalone net2ftp grants access to one running PHP project only',async()=
   await sql`update net2ftp_access set expires_at=now()-interval '1 second' where project_id=${id}`;
   assert.equal((await session(issued.name+'='+before.cookies[0].value)).statusCode,401);
   const prior=await enter(scoped);
+  // Rotate after verification but before the matching grant is committed.
+  duringInspection=async()=>{assert.equal((await configure(id,panel,randomUUID())).statusCode,200);};
+  assert.equal((await enter(scoped)).statusCode,401);
   const replacement=randomUUID();
   assert.equal((await configure(id,panel,replacement)).statusCode,200);
   assert.equal((await session(issued.name+'='+prior.cookies[0].value)).statusCode,401);
@@ -98,5 +118,6 @@ test('standalone net2ftp grants access to one running PHP project only',async()=
   assert.equal((await app.inject({method:'DELETE',url:access(id),headers:{origin,cookie:sessionCookie+'='+panel}})).statusCode,200);
   assert.equal((await session(issued.name+'='+active.cookies[0].value)).statusCode,401);
   assert.equal((await enter(scoped,replacement)).statusCode,401);
+  assert.equal((await session(otherCookie)).statusCode,200);
  }finally{await app.close();await sql.end();await maria.end()}
 });
