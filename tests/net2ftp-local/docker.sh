@@ -10,9 +10,11 @@ work=$(mktemp -d)
 token=$(cat /proc/sys/kernel/random/uuid)
 containers=()
 networks=()
+volumes=()
 cleanup(){
  trap - EXIT
  for id in "${containers[@]}"; do docker rm -f "$id" >/dev/null || true; done
+ for vol in "${volumes[@]}"; do docker volume rm "$vol" >/dev/null || true; done
  for net in "${networks[@]}"; do docker network rm "$net" >/dev/null || true; done
  rm -rf -- "$work"
 }
@@ -134,11 +136,13 @@ for id in "$first" "$second"; do
  sudo -n install -d -o 1000 -g 1000 -m 750 "$root/data/projects/$id"
  sudo -n touch "$root/data/projects/$id/marker-$id.txt"
 done
-# Socket and writer directories are private to the fixture and disappear on
-# successful teardown. Do not truncate or reuse an installed writer lease.
-sudo -n mkdir -m 700 "$root/socket" "$root/writer"
+# Match Compose's named volumes. Only the broker gets the daemon socket.
+sockets=$(docker volume create "zh-lab-sockets-$token")
+volumes+=("$sockets")
+writer=$(docker volume create "zh-lab-writer-$token")
+volumes+=("$writer")
 broker=$(docker run -d --network none "${flags[@]}" -v /var/run/docker.sock:/var/run/docker.sock \
- -v "$root/socket:/run/zawertun-runtime" -v "$root/writer:/run/zawertun-writer" "lab-broker:$token")
+ -v "$sockets:/run/zawertun-runtime" -v "$writer:/run/zawertun-writer" "lab-broker:$token")
 containers+=("$broker")
 control=$(docker network create --internal "control-$token")
 networks+=("$control")
@@ -156,16 +160,25 @@ proxy=$(docker run -d --name zh-caddy --network "$control" -v "$work/Caddyfile:/
 containers+=("$proxy")
 lifecycle(){
  docker run --rm --network none "${flags[@]}" --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m \
-  -v "$root/socket:/run/zawertun-runtime:ro" -v "$root/data/net2ftp-secrets:/run/zawertun-net2ftp-secrets" \
+  -v "$sockets:/run/zawertun-runtime:ro" -v "$root/data/net2ftp-secrets:/run/zawertun-net2ftp-secrets" \
   -v "$PWD/tests/net2ftp-local/broker.mjs:/app/broker.mjs:ro" \
   -e ZAWERTUN_DISPOSABLE_STACK=true -e NET2FTP_ENABLED=true "lab-api:$token" \
   node --import tsx broker.mjs "$first" "$second" "$1"
 }
-for _ in {1..40}; do
- if sudo -n test -S "$root/socket/runtime.sock"; then break; fi
- sleep .25
+ready=false
+for _ in {1..30}; do
+ if docker exec "$broker" node -e "require('node:http').get({socketPath:'/run/zawertun-runtime/runtime.sock',path:'/_ping'},r=>{r.resume();process.exit(r.statusCode===200?0:1)}).on('error',()=>process.exit(1))" >/dev/null 2>&1; then
+  ready=true
+  break
+ fi
+ sleep 1
 done
-sudo -n test -S "$root/socket/runtime.sock"
+if ! "$ready"; then
+ docker inspect -f 'Broker {{.State.Status}} code={{.State.ExitCode}} oom={{.State.OOMKilled}}' "$broker"
+ docker logs --tail 8 "$broker" 2>&1 | grep -E 'writer|Runtime requires|Error:|denied' || true
+ exit 1
+fi
+echo 'PASS runtime broker ping'
 proxy_ip=$(docker inspect -f "{{(index .NetworkSettings.Networks \"control-$token\").IPAddress}}" "$proxy")
 [[ $proxy_ip =~ ^[0-9.]+$ ]]
 for phase in start recreate; do
@@ -187,7 +200,5 @@ for id in "$first" "$second"; do
 done
 sudo -n rmdir "$root/data/projects" "$root/data/net2ftp-secrets" "$root/data"
 docker stop "$broker" >/dev/null
-sudo -n unlink "$root/writer/private/docker-writer.lock"
-if sudo -n test -S "$root/socket/runtime.sock"; then sudo -n unlink "$root/socket/runtime.sock"; fi
-sudo -n rmdir "$root/socket" "$root/writer/private" "$root/writer" "$root"
+sudo -n rmdir "$root"
 echo 'PASS real RuntimeBroker, Caddy, isolated project lifecycle and repeated cleanup'
