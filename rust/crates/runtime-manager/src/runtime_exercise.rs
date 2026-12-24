@@ -746,9 +746,16 @@ pub async fn run(socket: &str, mode: Mode) -> Result<(), String> {
         .activate_commands_after_quiescence(store.clone(), CommandConfig::default())
         .await
         .map_err(|error| format!("disposable command activation rejected: {error:?}"))?;
+    let idle_test = match env::var("ZAWERTUN_TEST_IDLE_SECONDS") {
+        Ok(value) if value == "60" => Some(60),
+        Ok(value) if value == "600" => Some(600),
+        Err(env::VarError::NotPresent) => None,
+        _ => return Err("invalid disposable idle timeout".into()),
+    };
     let supervisor = commands
         .idle_supervisor(SupervisorConfig {
             interval: Duration::from_secs(1),
+            idle_timeout: Duration::from_secs(idle_test.unwrap_or(600)),
             ..SupervisorConfig::default()
         })
         .map_err(|error| format!("disposable supervisor rejected: {error:?}"))?;
@@ -774,7 +781,7 @@ pub async fn run(socket: &str, mode: Mode) -> Result<(), String> {
         .await
     });
     // Own the daemon-style loop; the fixture must not drive individual sweeps.
-    // Only the scan interval is shortened. The real 600-second idle policy stays.
+    // The short idle timeout is restricted to this disposable exercise.
     let (supervisor_shutdown, supervisor_requested) = tokio::sync::watch::channel(false);
     let (reports, mut observed_sweeps) = tokio::sync::watch::channel(SweepReport::default());
     let supervisor_task = tokio::spawn(supervisor.run_reporting(supervisor_requested, reports));
@@ -789,7 +796,31 @@ pub async fn run(socket: &str, mode: Mode) -> Result<(), String> {
         use zawertun_runtime_inspector::http_bridge::{self,HttpPin};
         let pins=std::collections::HashMap::from([(project,HttpPin{owner,container:container_id.clone(),network:network_id.clone()})]);
         let bridge=tokio::spawn(http_bridge::listen(listener,commands.clone(),docker.clone(),pins,unsafe { libc::geteuid() },stop_http));
+        let admitted = tokio::time::Instant::now();
         signal_terminal(&lab.join("http-admitted"))?;
+        if let Some(seconds) = idle_test {
+            wait_for_signal(&lab.join("edge-finished"), 85).await?;
+            wait_for_idle_stop(&mut observed_sweeps, admitted, seconds).await?;
+            for running in [false, true] {
+                if running {
+                    wait_for_signal(&lab.join("idle-awake"), 45).await?;
+                }
+                let actual = docker.inspect_container(&container_id, None).await
+                    .map_err(|_| "idle cycle inspection failed")?;
+                let state = actual.state.ok_or("idle cycle state unavailable")?;
+                let intent = store.load(project, owner).await.map_err(|_| "idle cycle intent unavailable")?;
+                if actual.id.as_ref() != Some(&container_id)
+                    || state.running != Some(running)
+                    || state.oom_killed != Some(false)
+                    || intent != records[0].intent
+                    || intent.desired != Desired::Enabled
+                {
+                    return Err("idle cycle changed PHP identity, state or intent".into());
+                }
+                signal_terminal(&lab.join(if running { "idle-verified" } else { "idle-stopped" }))?;
+            }
+            eprintln!("idle_sleep_seconds={seconds} parallel_http_rewake=2 intent_unchanged=true");
+        }
         wait_for_signal(&lab.join("http-finished"),95).await?;
         let term_path = lab.join("terminal.sock");
         let (listener, terminal_socket) = PrivateSocket::bind(&term_path)
@@ -864,7 +895,8 @@ pub async fn run(socket: &str, mode: Mode) -> Result<(), String> {
         let served=tokio::time::timeout(Duration::from_secs(5),bridge).await
             .map_err(|_|"HTTP bridge drain timeout")?.map_err(|_|"HTTP bridge failed")??;
         // One composed gateway wake, a Caddy read, eight reader exchanges and the draining request.
-        if served!=11 {return Err(format!("expected eleven confirmed HTTP exchanges, got {served}"));}
+        let expected = if idle_test.is_some() {13} else {11};
+        if served!=expected {return Err(format!("expected {expected} confirmed HTTP exchanges, got {served}"));}
         terminal_socket.remove().map_err(|_|"terminal socket cleanup failed")?;
         http_socket.remove().map_err(|_|"HTTP socket cleanup failed")?;
         eprintln!("private_http_bridge=true relayed={served}");
@@ -958,4 +990,28 @@ async fn verify_active_sweeps(
         }
     }
     Ok(())
+}
+
+async fn wait_for_idle_stop(
+    sweeps: &mut tokio::sync::watch::Receiver<SweepReport>,
+    admitted: tokio::time::Instant,
+    seconds: u64,
+) -> Result<(), String> {
+    tokio::time::timeout(Duration::from_secs(seconds + 35), async {
+        loop {
+            let report = *sweeps.borrow_and_update();
+            if report.failed != 0 || report.timed_out != 0 || report.manual_stopped != 0 {
+                return Err(format!("disposable idle sweep failed: {report:?}"));
+            }
+            if report.stopped != 0 {
+                if report.stopped != 1 || admitted.elapsed() < Duration::from_secs(seconds) {
+                    return Err("unexpected or premature PHP idle stop".into());
+                }
+                return Ok(());
+            }
+            sweeps.changed().await.map_err(|_| "idle reports closed")?;
+        }
+    })
+    .await
+    .map_err(|_| "PHP did not sleep before the idle deadline")?
 }

@@ -691,6 +691,7 @@ docker stop --time 5 "$container_id" >/dev/null
 if [[ ${ZAWERTUN_TEST_CRASH_DRAIN:-0} == 1 || ${ZAWERTUN_TEST_CRASH_RUNNING:-0} == 1 ]]; then
   # The normal lifecycle runs separately. This fresh fixture never clears
   # the dirty marker or reuses an earlier manager's socket directory.
+  unset ZAWERTUN_TEST_IDLE_SECONDS
   "$runtime_binary" --exercise-php-runtime /var/run/docker.sock > "$lab_root/writer.log" &
   terminal_pid=$!
   (
@@ -734,6 +735,10 @@ if [[ ${ZAWERTUN_TEST_CRASH_DRAIN:-0} == 1 || ${ZAWERTUN_TEST_CRASH_RUNNING:-0} 
 fi
 # Only the gateway socket directory is mounted. No project network, runtime
 # control socket, manager credentials or backend source enters the edge.
+# The crash fixtures above deliberately interrupt the first HTTP session.
+# Exercise the complete idle cycle only in the uninterrupted lab.
+export ZAWERTUN_TEST_IDLE_SECONDS=${ZAWERTUN_TEST_IDLE_SECONDS:-60}
+case "$ZAWERTUN_TEST_IDLE_SECONDS" in 60|600) ;; *) exit 64 ;; esac
 edge_image=$(awk '/^FROM caddy:/{print $2}' infra/caddy/Dockerfile)
 [[ $edge_image =~ ^caddy:[a-z0-9.-]+@sha256:[0-9a-f]{64}$ ]]
 ZAWERTUN_LAB_DOCKER_TIMEOUT_SECONDS=120 docker pull "$edge_image" >/dev/null
@@ -790,10 +795,10 @@ edge_pid=$!
 (
   unset ZAWERTUN_AUDIT_DATABASE_URL
   cd apps/backend
-  exec timeout --kill-after=5s 170s node --import tsx test/terminalDocker.integration.ts --managed
+  exec timeout --kill-after=5s "$((170+ZAWERTUN_TEST_IDLE_SECONDS+45))s" node --import tsx test/terminalDocker.integration.ts --managed
 ) &
 terminal_pid=$!
-exercise_result=$(timeout --kill-after=10s 180s "$runtime_binary" --exercise-php-runtime /var/run/docker.sock)
+exercise_result=$(timeout --kill-after=10s "$((180+ZAWERTUN_TEST_IDLE_SECONDS+45))s" "$runtime_binary" --exercise-php-runtime /var/run/docker.sock)
 wait "$edge_pid"
 edge_pid=
 wait "$terminal_pid"

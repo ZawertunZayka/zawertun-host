@@ -127,7 +127,7 @@ if(read&&resolve&&sql){
  const gatewayDir=root+'/reader';
  const gateway=await openRuntimeGateway(sql,{runtimeDirectory:root,directory:gatewayDir,baseDomain:'example.test'});
  try{
-  for(const [name,status] of [['www.example.test',404],[host,200]] as const){
+  const checkPage=async(name:string,status:number)=>{
    const response=await new Promise<import('node:http').IncomingMessage>((accept,reject)=>{
     request({socketPath:gateway.socketPath,headers:{Host:name},path:'/',agent:false,
      signal:AbortSignal.timeout(45000)},accept).on('error',reject).end();
@@ -139,9 +139,19 @@ if(read&&resolve&&sql){
    assert.ok(response.complete);
    if(status===200)assert.equal(body,'ZSTI Docker lab OK');
    else assert.doesNotMatch(body,/ZSTI Docker lab OK/);
-  }
+  };
+  await checkPage('www.example.test',404);
+  await checkPage(host,200);
   await writeFile(root+'/edge-ready','',{flag:'wx',mode:0o600});
   await waitFor(root+'/edge-finished',55);
+  if(env.ZAWERTUN_TEST_IDLE_SECONDS){
+   assert.match(env.ZAWERTUN_TEST_IDLE_SECONDS,/^(60|600)$/);
+   await waitFor(root+'/idle-stopped',Number(env.ZAWERTUN_TEST_IDLE_SECONDS)+40);
+   // Both requests must traverse the same still-open gateway, without retries.
+   await Promise.all([checkPage(host,200),checkPage(host,200)]);
+   await writeFile(root+'/idle-awake','',{flag:'wx',mode:0o600});
+   await waitFor(root+'/idle-verified',15);
+  }
  }finally{await gateway.close();}
  console.log('restricted_gateway_woke_php=true reserved_panel_refused=true');
  const [permissions]=await sql`select current_user as username,
