@@ -26,3 +26,4 @@ docs/host-audit.txt
 
 # Rust build artifacts (the workspace lockfile remains tracked).
 /rust/target/
+/docker/php/wordpress/*.zip
