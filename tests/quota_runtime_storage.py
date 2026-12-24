@@ -13,6 +13,7 @@ from shared_account_pool import require_lab, command, digest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from account_quota_journal import private_file
+from migrate_shared_account import require_offline, PoolRecoveryRequired
 import quota_abort
 import quota_activate
 import quota_candidate
@@ -94,6 +95,20 @@ def detach():
     # Preserve the original and the replacement on the disposable runner.
 
 
+def stop_for_cutover(*containers):
+    # docker stop may finish before systemd has retired the container scope.
+    # Only wait before entering the migration, never replay a publication.
+    runtime.docker('stop', *containers)
+    for attempt in range(41):
+        try:
+            require_offline()
+            return
+        except PoolRecoveryRequired as error:
+            if str(error) != 'Active Docker scopes remain' or attempt == 40:
+                raise
+            time.sleep(0.25)
+
+
 def start_database(pg):
     runtime.docker('start', pg)
     for _ in range(60):
@@ -126,7 +141,7 @@ def cutover(batch, evidence, pg, broker, direction):
     assert pg == os.environ['ZH_NATIVE_POSTGRES_ID'] and broker == os.environ['ZH_NATIVE_BROKER_ID']
     assert runtime.observe(True)[1] == set()
     original = digest(BASE / 'projects' / php / 'native-fixture.bin')
-    runtime.docker('stop', broker, pg)
+    stop_for_cutover(broker, pg)
     assert not runtime.docker('ps', '-q').strip()
     detach()
     activation.ENV_PATH, activation.POLICY_PATH = HOME / 'settings', HOME / 'policy'
@@ -143,7 +158,7 @@ def cutover(batch, evidence, pg, broker, direction):
     start_database(pg)
     document = sql('prepare', (evidence / 'inputs.json').read_bytes())
     write(evidence / 'plan.json', document)
-    runtime.docker('stop', pg)
+    stop_for_cutover(pg)
     moved = quota_images.run('publish', *args, prepared['journal_sha256'], inputs)
     assert moved['moved'] == 1 and moved['fenced']
     assert quota_inputs.export(*args, 'zawertun', 'published') == inputs
@@ -154,7 +169,7 @@ def cutover(batch, evidence, pg, broker, direction):
         # The replacement is already in place. Prove that SQL is still at
         # the source revision before putting back the original filesystem.
         write(evidence / 'sql-source.sha256', sql('verify-source', document))
-        runtime.docker('stop', pg)
+        stop_for_cutover(pg)
         proofs = prepared['journal_sha256'], inputs, digest(evidence / 'plan.json')
         assert quota_abort.run('check', *args, *proofs)['remaining'] == 1
         assert quota_abort.run('restore', *args, *proofs)['restored'] == 1
@@ -166,7 +181,7 @@ def cutover(batch, evidence, pg, broker, direction):
         write(evidence / 'db-summary.json', result)
         summary = digest(evidence / 'db-summary.json')
         write(evidence / 'sql-apply.sha256', sql('verify-apply', document, summary))
-        runtime.docker('stop', pg)
+        stop_for_cutover(pg)
         quota_activate.run('apply', *args, digest(evidence / 'plan.json'), summary)
         assert quota_close.run('capture', *release) == 'captured_fenced'
         assert quota_close.run('commit', *release) == 'archived'

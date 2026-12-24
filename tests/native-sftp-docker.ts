@@ -201,7 +201,8 @@ async function main(){
     assert.equal(handoff.stdout.trim(),'handoff_ok');
    }catch(error){
     const lines=[...String((error as {stderr?:string}).stderr).matchAll(/(?:quota_[a-z_]+|shared_account_storage|account_quota_[a-z_]+)\.py", line (\d+)/g)];
-    console.error('Maintenance lab failure at fixture/runtime lines',lines.map(match=>match[1]).join(','));
+    const reason=String((error as {stderr?:string}).stderr).match(/PoolRecoveryRequired: (Active Docker scopes remain|Stop all Docker containers before offline migration|Docker live-restore tasks remain active|Docker service state is unknown or transitioning|Stop storage broker before migration)$/m);
+    console.error('Maintenance lab failure at fixture/runtime lines',lines.map(match=>match[1]).join(','),reason?.[1]??'details suppressed');
     throw error;
    }
    phase='SFTP after '+direction;
