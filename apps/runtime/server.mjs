@@ -387,7 +387,8 @@ export class RuntimeBroker {
     requirePolicy(url.search==='');
     const response=await this.daemonJson('GET',`/images/${match[1]}/json`);
     requirePolicy(typeof response.body?.Id==='string'&&/^sha256:[0-9a-f]{64}$/.test(response.body.Id));
-    this.json(reply,200,{Id:response.body.Id});return;
+    const wordpress=match[1]==='zawertun/php:local'&&response.body.Config?.Labels?.['zawertun.wordpress']==='true';
+    this.json(reply,200,{Id:response.body.Id,...(wordpress?{Config:{Labels:{'zawertun.wordpress':'true'}}}:{})});return;
    }
    match=/^\/containers\/([^/]+)\/(json|start|stop|restart|kill|logs|exec)$/.exec(path);
    if(match){await this.containerRequest(request,reply,match[1],match[2],url,bytes);return;}
@@ -467,8 +468,8 @@ export class RuntimeBroker {
    if(!/^[0-9a-f]{64}$/.test(result.body?.Id)){this.drainUncertain=true;throw denied();}
    this.trackExecution(result.body.Id);
    this.executions.set(result.body.Id,{
-    container:info.Id,caddy:name==='zh-caddy',
-    expires:now+(name==='zh-caddy'?60000:31*60*1000),
+    container:info.Id,caddy:name==='zh-caddy',installer:body.Tty===false,
+    expires:now+(name==='zh-caddy'?60000:body.Tty===false?180000:31*60*1000),
    });
    this.json(reply,result.statusCode,result.body);return;
    }finally{this.pendingExecutions--;}
@@ -536,7 +537,7 @@ export class RuntimeBroker {
    return;
   }
   if(request.method==='POST'&&action==='resize'){
-   requirePolicy(!execution.caddy);
+   requirePolicy(!execution.caddy&&!execution.installer);
    const query=Object.fromEntries(url.searchParams);
    requirePolicy(Object.keys(query).sort().join(',')==='h,w'&&/^\d{1,3}$/.test(query.h)&&/^\d{1,3}$/.test(query.w));
    requirePolicy(Number(query.h)>=5&&Number(query.h)<=100&&Number(query.w)>=20&&Number(query.w)<=300);
@@ -559,7 +560,11 @@ export class RuntimeBroker {
    const bodyPromise=upgradedBody(request,socket,head);
    const [bytes]=await Promise.all([bodyPromise,this.container(execution.container)]);
    // Validate the body before accepting the bidirectional terminal stream.
-   exact(jsonBody(bytes),{hijack:true,stdin:true,Tty:true});
+   exact(jsonBody(bytes),{hijack:true,stdin:true,Tty:!execution.installer});
+   if(execution.installer){
+    requirePolicy(!execution.started);
+    execution.started=true;
+   }
    releaseExecution=this.beginExecution(match[1]);
    const finish=this.daemonLifetime('POST');
    upstream=http.request({socketPath:this.socketPath,method:'POST',timeout:30000,path:`/exec/${match[1]}/start`,
@@ -569,9 +574,9 @@ export class RuntimeBroker {
     socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n');
     if(buffer.length)socket.write(buffer);
     socket.pipe(remote);remote.pipe(socket);
-    const close=()=>{releaseExecution();this.executions.delete(match[1]);socket.destroy();remote.destroy();};
+    const close=()=>{releaseExecution();if(!execution.installer)this.executions.delete(match[1]);socket.destroy();remote.destroy();};
     socket.on('error',close);remote.on('error',close);socket.on('close',close);remote.on('close',close);
-    const expiry=setTimeout(close,30*60*1000);expiry.unref();socket.on('close',()=>clearTimeout(expiry));
+    const expiry=setTimeout(close,execution.installer?120000:30*60*1000);expiry.unref();socket.on('close',()=>clearTimeout(expiry));
     if(socket.destroyed)close();
    });
    upstream.on('response',response=>{this.executionResponse(response,releaseExecution);response.once('end',()=>finish(false));response.once('error',()=>finish(true));response.once('close',()=>{if(!response.readableEnded)finish(true);});response.resume();socket.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');});

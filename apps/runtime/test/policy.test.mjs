@@ -125,3 +125,15 @@ test('package builds reject arbitrary archives and RUN instructions',()=>{
  archive.write('FROM alpine\nRUN mount /dev/sda /host\n',512);
  assert.throws(()=>validatePackageBuild(archive,new URLSearchParams()),{statusCode:403});
 });
+
+test('WordPress exec accepts only the enabled local PHP image and fixed unprivileged CLI',()=>{
+ const labels={'zawertun.project':id,'zawertun.approved-image-ref':'zawertun/php:local','zawertun.wordpress':'true'};
+ const container={Name:'/zh-p-'+id,State:{Running:true},Config:{Labels:labels}};
+ const spec={Cmd:['php','/usr/local/lib/zsti-install-wordpress.php'],User:'1000:1000',WorkingDir:'/var/www/html',
+  AttachStdin:true,AttachStdout:true,AttachStderr:true,Tty:false};
+ assert.deepEqual(execSpec(container,spec),spec);
+ for(const change of [{User:'root'},{Cmd:['php','index.php']},{Tty:true},{Env:[]},{Privileged:true}])
+  assert.throws(()=>execSpec(container,{...spec,...change}),{statusCode:403});
+ for(const change of [{'zawertun.wordpress':'false'},{'zawertun.approved-image-ref':'zawertun/static:local'}])
+  assert.throws(()=>execSpec({...container,Config:{Labels:{...labels,...change}}},spec),{statusCode:403});
+});

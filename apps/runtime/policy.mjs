@@ -213,6 +213,14 @@ export function execSpec(container,body){
  });
  const target=containerIdentity(container);
  requirePolicy(target.kind==='p');
+ if(body?.Tty===false){
+  requirePolicy(container.Config?.Labels?.['zawertun.approved-image-ref']==='zawertun/php:local'
+   &&container.Config.Labels['zawertun.wordpress']==='true'&&container.State?.Running===true);
+  return exact(body,{
+   Cmd:['php','/usr/local/lib/zsti-install-wordpress.php'],User:'1000:1000',WorkingDir:'/var/www/html',
+   AttachStdin:true,AttachStdout:true,AttachStderr:true,Tty:false,
+  });
+ }
  const slug=container.Config?.Hostname;
  requirePolicy(/^[a-z][a-z0-9-]{1,30}[a-z0-9]$/.test(slug));
  return exact(body,{
