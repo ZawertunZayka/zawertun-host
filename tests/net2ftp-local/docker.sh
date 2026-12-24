@@ -115,3 +115,79 @@ for c in "${project_containers[@]}"; do
  [[ $(docker inspect -f '{{.HostConfig.ReadonlyRootfs}} {{.State.Running}} {{.State.OOMKilled}} {{len .HostConfig.PortBindings}}' "$c") == 'true true false 0' ]]
 done
 echo 'PASS two distinct Net2FTP projects, private networks, real gateways, binary upload and no published ports'
+
+# Use the production backend image without Docker access, two random project
+# roots and a real broker. The previous browser fixture used a fixed gateway.
+root=/opt/zawertun-host
+[[ ! -e $root && ! -L $root ]] || exit 64
+for kind in net2ftp net2ftp-sftp net2ftp-gateway; do
+ if docker image inspect "zawertun/$kind:local" >/dev/null 2>&1; then exit 64; fi
+ docker tag "lab-$kind:$token" "zawertun/$kind:local"
+done
+docker build --quiet -t "lab-broker:$token" apps/runtime
+docker build --quiet -t "lab-api:$token" apps/backend
+first=$(cat /proc/sys/kernel/random/uuid)
+second=$(cat /proc/sys/kernel/random/uuid)
+sudo -n mkdir -m 700 "$root"
+sudo -n mkdir -m 700 "$root/data" "$root/data/projects" "$root/data/net2ftp-secrets"
+for id in "$first" "$second"; do
+ sudo -n install -d -o 1000 -g 1000 -m 750 "$root/data/projects/$id"
+ sudo -n touch "$root/data/projects/$id/marker-$id.txt"
+done
+# Socket and writer directories are private to the fixture and disappear on
+# successful teardown. Do not truncate or reuse an installed writer lease.
+sudo -n mkdir -m 700 "$root/socket" "$root/writer"
+broker=$(docker run -d --network none "${flags[@]}" -v /var/run/docker.sock:/var/run/docker.sock \
+ -v "$root/socket:/run/zawertun-runtime" -v "$root/writer:/run/zawertun-writer" "lab-broker:$token")
+containers+=("$broker")
+control=$(docker network create --internal "control-$token")
+networks+=("$control")
+cat > "$work/Caddyfile" <<EOF_EDGE
+{
+ admin off
+}
+:8080 {
+ reverse_proxy /_net2ftp/$first/* zh-n2f-gateway-$first:8080
+ reverse_proxy /_net2ftp/$second/* zh-n2f-gateway-$second:8080
+}
+EOF_EDGE
+chmod 444 "$work/Caddyfile"
+proxy=$(docker run -d --name zh-caddy --network "$control" -v "$work/Caddyfile:/etc/caddy/Caddyfile:ro" "$edge_image")
+containers+=("$proxy")
+lifecycle(){
+ docker run --rm --network none "${flags[@]}" --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m \
+  -v "$root/socket:/run/zawertun-runtime:ro" -v "$root/data/net2ftp-secrets:/run/zawertun-net2ftp-secrets" \
+  -v "$PWD/tests/net2ftp-local/broker.mjs:/app/broker.mjs:ro" \
+  -e ZAWERTUN_DISPOSABLE_STACK=true -e NET2FTP_ENABLED=true "lab-api:$token" \
+  node --import tsx broker.mjs "$first" "$second" "$1"
+}
+for _ in {1..40}; do
+ if sudo -n test -S "$root/socket/runtime.sock"; then break; fi
+ sleep .25
+done
+sudo -n test -S "$root/socket/runtime.sock"
+proxy_ip=$(docker inspect -f "{{(index .NetworkSettings.Networks \"control-$token\").IPAddress}}" "$proxy")
+[[ $proxy_ip =~ ^[0-9.]+$ ]]
+for phase in start recreate; do
+ lifecycle "$phase"
+ for id in "$first" "$second"; do
+  for _ in {1..10}; do
+   if request "http://$proxy_ip:8080/_net2ftp/$id/client" >"$work/current" && grep -q "marker-$id.txt" "$work/current"; then break; fi
+   sleep 1
+  done
+  grep -q "marker-$id.txt" "$work/current"
+  [[ $id == "$first" ]] && foreign=$second || foreign=$first
+  ! grep -q "marker-$foreign.txt" "$work/current" || exit 1
+ done
+done
+lifecycle remove
+for id in "$first" "$second"; do
+ sudo -n unlink "$root/data/projects/$id/marker-$id.txt"
+ sudo -n rmdir "$root/data/projects/$id"
+done
+sudo -n rmdir "$root/data/projects" "$root/data/net2ftp-secrets" "$root/data"
+docker stop "$broker" >/dev/null
+sudo -n unlink "$root/writer/private/docker-writer.lock"
+if sudo -n test -S "$root/socket/runtime.sock"; then sudo -n unlink "$root/socket/runtime.sock"; fi
+sudo -n rmdir "$root/socket" "$root/writer/private" "$root/writer" "$root"
+echo 'PASS real RuntimeBroker, Caddy, isolated project lifecycle and repeated cleanup'
